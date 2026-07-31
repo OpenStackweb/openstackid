@@ -46,7 +46,7 @@ use Illuminate\Support\Facades\URL;
 final class OIDCProtocolTestCase extends OpenStackIDBaseTestCase
 {
     // Seeded login user's password (database/seeds/TestSeeder.php).
-    private const SEED_PASSWORD = '1Qaz2wsx!';
+    private const SEED_PASSWORD = '1Qaz2wsx!9';
 
     /**
      * @var string
