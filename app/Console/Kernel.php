@@ -34,6 +34,7 @@ class Kernel extends ConsoleKernel
         Commands\CreateRawUser::class,
         Commands\CreateOAuth2TestClient::class,
         Commands\GetLatestOtp::class,
+        Commands\FacebookDataDeletionBackfill::class,
         Commands\SpammerProcess\RebuildUserSpammerEstimator::class,
         Commands\SpammerProcess\UserSpammerProcessor::class,
     ];
