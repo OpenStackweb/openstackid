@@ -316,10 +316,11 @@ final class UserService extends AbstractService implements IUserService
     {
         $password_changed = false;
         $own_session = false;
+        $email_changed = false;
         $two_factor_change = null;
         $acting_admin = null;
 
-        $user = $this->tx_service->transaction(function () use ($id, $payload, &$password_changed, &$own_session, &$two_factor_change, &$acting_admin) {
+        $user = $this->tx_service->transaction(function () use ($id, $payload, &$password_changed, &$own_session, &$email_changed, &$two_factor_change, &$acting_admin) {
 
             $user = $this->repository->getById($id);
 
@@ -428,6 +429,7 @@ final class UserService extends AbstractService implements IUserService
             if ($former_email != $user->getEmail()) {
                 Log::warning(sprintf("UserService::update use id %s - email changed old %s - email new %s", $id, $former_email, $user->getEmail()));
                 $user->clearEmailVerification();
+                $email_changed = true;
             }
 
             if ($former_password != $user->getPassword()) {
@@ -441,14 +443,13 @@ final class UserService extends AbstractService implements IUserService
             if ($two_factor_change === true && !$user->isTwoFactorMethodEnabled(User::MFAMethod_OTP))
                 throw new ValidationException("Two-factor authentication requires a verified email address.");
 
-            // dispatched only after every refusal above: the listener flushes and queues the
-            // verification mail (and the flush queues the audit action), and a queued job
-            // survives the rollback of this transaction
-            if ($former_email != $user->getEmail())
-                Event::dispatch(new UserEmailUpdated($user->getId()));
-
             return $user;
         });
+
+        // the verification token and the email are generated once the new email is stored
+        if ($email_changed) {
+            Event::dispatch(new UserEmailUpdated($user->getId()));
+        }
 
         if ($password_changed) {
             // Session::regenerate() also rotates the CSRF token: PUT users/me returns the new
