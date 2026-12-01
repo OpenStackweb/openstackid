@@ -26,7 +26,9 @@ use App\Mail\MonitoredSecurityGroupNotificationEmail;
 use App\Services\AbstractService;
 use App\Services\Auth\IRecoveryCodeService;
 use App\Services\Auth\ITwoFactorAuditService;
+use App\Services\Auth\ITwoFactorRateLimitService;
 use App\Services\Auth\IUserIdentifierGeneratorService;
+use Auth\Exceptions\TwoFactorRateLimitedException;
 use Auth\Group;
 use Auth\IUserNameGeneratorService;
 use Auth\Repositories\IUserRepository;
@@ -94,6 +96,11 @@ final class UserService extends AbstractService implements IUserService
     private $server_ctx;
 
     /**
+     * @var ITwoFactorRateLimitService
+     */
+    private $rate_limit_service;
+
+    /**
      * @var IUserIdentifierGeneratorService
      */
     private $identifier_service;
@@ -121,6 +128,7 @@ final class UserService extends AbstractService implements IUserService
      * @param IClientRepository $client_repository
      * @param IRecoveryCodeService $recovery_code_service
      * @param ITwoFactorAuditService $two_factor_audit_service
+     * @param ITwoFactorRateLimitService $rate_limit_service
      */
     public function __construct
     (
@@ -134,10 +142,12 @@ final class UserService extends AbstractService implements IUserService
         IUserIdentifierGeneratorService $identifier_service,
         IClientRepository $client_repository,
         IRecoveryCodeService $recovery_code_service,
-        ITwoFactorAuditService $two_factor_audit_service
+        ITwoFactorAuditService $two_factor_audit_service,
+        ITwoFactorRateLimitService $rate_limit_service
     )
     {
         parent::__construct($tx_service);
+        $this->rate_limit_service = $rate_limit_service;
         $this->recovery_code_service = $recovery_code_service;
         $this->two_factor_audit_service = $two_factor_audit_service;
         $this->repository = $repository;
@@ -306,6 +316,48 @@ final class UserService extends AbstractService implements IUserService
     }
 
     /**
+     * Checks the current password of a password change. A wrong or missing one counts against the
+     * password_confirm limit of the acting user, the same counter 2fa/disable and
+     * recovery-codes/regenerate use (SDS idp-mfa.md section 4.12), so the password cannot be
+     * guessed through the user update. The counter is keyed by the acting user resolved by
+     * update() and not by Auth::id(): it is also set on the OAuth2 route, where there is no
+     * session. Same as the 2fa.rate middleware, the attempt is reserved first and given back when
+     * the password is right: a successful change never counts, and a user over the limit gets the
+     * 429 without learning if the password was right.
+     * @param User $user user to update
+     * @param User|null $current_user acting user
+     * @param array $payload
+     * @throws ValidationException
+     * @throws TwoFactorRateLimitedException
+     */
+    private function checkCurrentPassword(User $user, ?User $current_user, array $payload): void
+    {
+        $action = ITwoFactorRateLimitService::ActionPasswordConfirm;
+        // no acting user (console / service account): nobody to throttle
+        $subject = !is_null($current_user) ? (int)$current_user->getId() : null;
+
+        if (!is_null($subject)) {
+            $attempts = $this->rate_limit_service->consume($action, $subject);
+            if ($attempts > $this->rate_limit_service->getLimit($action)) {
+                throw new TwoFactorRateLimitedException(
+                    $this->rate_limit_service->getRetryAfterSeconds($action, $subject),
+                    $this->rate_limit_service->getLimit($action),
+                    ITwoFactorRateLimitService::RATE_LIMIT_MESSAGE
+                );
+            }
+        }
+
+        if (!isset($payload['current_password']))
+            throw new ValidationException(sprintf("current_password is needed to update user password."));
+
+        if (!$user->checkPassword(trim($payload['current_password'])))
+            throw new ValidationException(sprintf("current_password is not correct."));
+
+        if (!is_null($subject))
+            $this->rate_limit_service->refund($action, $subject);
+    }
+
+    /**
      * @param int $id
      * @param array $payload
      * @return IEntity
@@ -337,12 +389,7 @@ final class UserService extends AbstractService implements IUserService
             if ($should_ask_4_cur_password_validation) {
                 if (isset($payload["password"]) && !empty($payload["password"])) {
                     // changing password
-                    if (!isset($payload['current_password']))
-                        throw new ValidationException(sprintf("current_password is needed to update user password."));
-
-                    if (!$user->checkPassword(trim($payload['current_password']))) {
-                        throw new ValidationException(sprintf("current_password is not correct."));
-                    }
+                    $this->checkCurrentPassword($user, $current_user, $payload);
                 }
             }
 

@@ -21,6 +21,7 @@ use App\Http\Exceptions\HTTP403ForbiddenException;
 use App\Http\Utils\HTMLCleaner;
 use App\ModelSerializers\SerializerRegistry;
 use App\ModelSerializers\SerializerUtils;
+use Auth\Exceptions\TwoFactorRateLimitedException;
 use Auth\Repositories\IUserRepository;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request as LaravelRequest;
@@ -317,6 +318,9 @@ final class OAuth2UserApiController extends OAuth2ProtectedController
             $user = $this->openid_user_service->update($id, $this->curateUpdatePayload($payload));
 
             return $this->updated(SerializerRegistry::getInstance()->getSerializer($user, SerializerRegistry::SerializerType_Private)->serialize());
+        } catch (TwoFactorRateLimitedException $ex0) {
+            Log::warning($ex0);
+            return $this->error429($ex0->getRetryAfterSeconds(), $ex0->getLimit());
         } catch (ValidationException $ex1) {
             Log::warning($ex1);
             return $this->error412($ex1->getMessages());
