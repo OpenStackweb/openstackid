@@ -52,7 +52,7 @@
     "regenerator-runtime": "^0.14.1",
     "sass": "^1.108.2",
     "sass-loader": "^12.6.0",
-    "style-loader": "^3.3.1",
+    "style-loader": "^4.0.0",
     "superagent": "8.0.9",
     "timesync": "^1.0.5",
     "urijs": "^1.19.1",
