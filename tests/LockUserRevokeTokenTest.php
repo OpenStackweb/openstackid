@@ -65,29 +65,50 @@ final class LockUserRevokeTokenTest extends OpenStackIDBaseTestCase
     }
 
     /**
-     * Runs the auth code flow (offline access) for the current user.
-     * @return array [access_token, refresh_token]
+     * Runs the authorization endpoint (offline access) for the current user.
+     * @return \Illuminate\Http\Response|\Illuminate\Http\RedirectResponse
      */
-    private function issueTokens(): array
+    private function authorize()
     {
         Session::put("openid.authorization.response", IAuthService::AuthorizationResponse_AllowOnce);
 
-        $response = $this->action("POST", "OAuth2\OAuth2ProviderController@auth", [
+        return $this->action("POST", "OAuth2\OAuth2ProviderController@auth", [
             OAuth2Protocol::OAuth2Protocol_ClientId     => self::ClientId,
             OAuth2Protocol::OAuth2Protocol_RedirectUri  => 'https://www.test.com/oauth2',
             OAuth2Protocol::OAuth2Protocol_ResponseType => OAuth2Protocol::OAuth2Protocol_ResponseType_Code,
             OAuth2Protocol::OAuth2Protocol_Scope        => sprintf('%s/resource-server/read', $this->current_realm),
             OAuth2Protocol::OAuth2Protocol_AccessType   => OAuth2Protocol::OAuth2Protocol_AccessType_Offline,
         ], [], [], []);
+    }
 
+    /**
+     * @return string the authorization code issued to the current user
+     */
+    private function issueCode(): string
+    {
+        $response = $this->authorize();
         $query = [];
         parse_str(parse_url($response->getTargetUrl())['query'], $query);
+        $this->assertArrayHasKey('code', $query);
+        return $query['code'];
+    }
 
-        $response = $this->action("POST", "OAuth2\OAuth2ProviderController@token", [
-            'code'         => $query['code'],
+    private function exchangeCode(string $code)
+    {
+        return $this->action("POST", "OAuth2\OAuth2ProviderController@token", [
+            'code'         => $code,
             'redirect_uri' => 'https://www.test.com/oauth2',
             'grant_type'   => OAuth2Protocol::OAuth2Protocol_GrantType_AuthCode,
         ], [], [], [], $this->clientAuthHeader());
+    }
+
+    /**
+     * Runs the auth code flow (offline access) for the current user.
+     * @return array [access_token, refresh_token]
+     */
+    private function issueTokens(): array
+    {
+        $response = $this->exchangeCode($this->issueCode());
 
         $this->assertResponseStatus(200);
         $content = json_decode($response->getContent());
@@ -169,6 +190,45 @@ final class LockUserRevokeTokenTest extends OpenStackIDBaseTestCase
         $response = $this->refresh($refresh_token);
         $this->assertResponseStatus(400);
         $this->assertEquals(OAuth2Protocol::OAuth2Protocol_Error_InvalidGrant, json_decode($response->getContent())->error);
+    }
+
+    // -------------------------------------------------------------------------
+    // No new tokens for a locked user
+    // -------------------------------------------------------------------------
+
+    /**
+     * An authorization code issued before the lock cannot be exchanged once the account is locked.
+     */
+    public function testAuthorizationCodeIssuedBeforeLockIsRejected(): void
+    {
+        $code = $this->issueCode();
+
+        app(IUserService::class)->lockUser($this->user->getId(), false);
+
+        $this->asClientOnly();
+        $response = $this->exchangeCode($code);
+        $this->assertResponseStatus(400);
+        $this->assertEquals(OAuth2Protocol::OAuth2Protocol_Error_InvalidGrant, json_decode($response->getContent())->error);
+    }
+
+    /**
+     * A web session opened before the lock does not get new authorization codes: the session is ended
+     * and the request goes to the login.
+     */
+    public function testWebSessionOfLockedUserDoesNotGetNewAuthorizationCodes(): void
+    {
+        // sanity check: the session gets a code while the user is active
+        $this->issueCode();
+
+        app(IUserService::class)->lockUser($this->user->getId(), false);
+
+        $this->be($this->user, 'web');
+        $response = $this->authorize();
+
+        $query = [];
+        parse_str(parse_url($response->getTargetUrl(), PHP_URL_QUERY) ?? '', $query);
+        $this->assertArrayNotHasKey('code', $query);
+        $this->assertFalse($this->app['auth']->guard('web')->check());
     }
 
     // -------------------------------------------------------------------------
