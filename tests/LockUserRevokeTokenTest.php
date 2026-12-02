@@ -314,6 +314,41 @@ final class LockUserRevokeTokenTest extends OpenStackIDBaseTestCase
     }
 
     // -------------------------------------------------------------------------
+    // The owner of an account cannot change its admin fields
+    // -------------------------------------------------------------------------
+
+    /**
+     * A locked user with a session opened before the lock cannot reactivate itself through /users/me.
+     */
+    public function testLockedUserCannotReactivateItselfThroughMe(): void
+    {
+        app(IUserService::class)->lockUser($this->user->getId(), false);
+
+        $this->be($this->user, 'web');
+        $this->put('/admin/api/v1/users/me', ['active' => 1]);
+
+        EntityManager::refresh($this->user);
+        $this->assertFalse($this->user->isActive());
+    }
+
+    /**
+     * /users/me updates the profile but ignores active and email_verified.
+     */
+    public function testUserCannotChangeItsAdminFieldsThroughMe(): void
+    {
+        $this->assertTrue($this->user->isActive());
+        $this->assertTrue($this->user->isEmailVerified());
+
+        $this->put('/admin/api/v1/users/me', ['active' => 0, 'email_verified' => 0, 'first_name' => 'Renamed'])
+            ->assertResponseStatus(201);
+
+        EntityManager::refresh($this->user);
+        $this->assertEquals('Renamed', $this->user->getFirstName());
+        $this->assertTrue($this->user->isActive());
+        $this->assertTrue($this->user->isEmailVerified());
+    }
+
+    // -------------------------------------------------------------------------
     // Revoke every token of a user
     // -------------------------------------------------------------------------
 

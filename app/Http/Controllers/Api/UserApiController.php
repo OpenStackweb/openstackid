@@ -35,6 +35,11 @@ use Utils\Services\ILogService;
  */
 final class UserApiController extends APICRUDController
 {
+    /**
+     * fields only a server admin can set (PUT /admin/api/v1/users/{id}), never the user through /users/me
+     */
+    const AdminOnlyFields = ['active', 'email_verified', 'groups'];
+
 
     use RequestProcessor;
 
@@ -257,7 +262,13 @@ final class UserApiController extends APICRUDController
         if (!Auth::check())
             return $this->error403();
 
-        return $this->update(Auth::user()->getId());
+        $payload = $this->getUpdatePayload();
+        // the admin fields of an account are not editable by its owner: otherwise a locked user with a live
+        // session could reactivate itself (as OAuth2UserApiController does for the OAuth2 "me" endpoint)
+        foreach (self::AdminOnlyFields as $field)
+            unset($payload[$field]);
+
+        return $this->_update(Auth::user()->getId(), $payload);
     }
 
     public function revokeAllMyTokens()
