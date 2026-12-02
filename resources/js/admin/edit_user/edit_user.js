@@ -856,21 +856,10 @@ const EditUserPage = ({
                                 </Button>
                             </Grid>
                             <Divider/>
-                            <Grid item container alignItems="center" justifyContent="space-between">
+                            <Grid item container>
                                 <Typography component="h1" variant="h5">
                                     User Access Tokens
                                 </Typography>
-                                {/* the page is a single <form>: this must not be a submit button */}
-                                <Button
-                                    variant="contained"
-                                    className={styles.button}
-                                    disableElevation
-                                    type="button"
-                                    id="revoke-all-user-tokens"
-                                    onClick={confirmRevokeAllTokens}
-                                >
-                                    Revoke all tokens
-                                </Button>
                             </Grid>
                             <Grid item container alignItems="center" justifyContent="center">
                                 <UserAccessTokensGrid
@@ -882,6 +871,19 @@ const EditUserPage = ({
                                     tokensListChanged={accessTokensListRefresh}
                                     onRevoke={confirmRevocation}
                                 />
+                            </Grid>
+                            <Grid item container alignItems="center" justifyContent="center">
+                                {/* the page is a single <form>: this must not be a submit button */}
+                                <Button
+                                    variant="contained"
+                                    className={styles.button_danger}
+                                    disableElevation
+                                    type="button"
+                                    id="revoke-all-user-tokens"
+                                    onClick={confirmRevokeAllTokens}
+                                >
+                                    Revoke all tokens
+                                </Button>
                             </Grid>
                             <Divider/>
                             <Grid item container>
