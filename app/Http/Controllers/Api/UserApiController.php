@@ -15,6 +15,7 @@
 use App\Http\Controllers\APICRUDController;
 use App\Http\Controllers\Traits\RequestProcessor;
 use App\Http\Controllers\UserValidationRulesFactory;
+use App\Jobs\AddUserAction;
 use App\ModelSerializers\SerializerRegistry;
 use Auth\Repositories\IUserRepository;
 use Auth\User;
@@ -27,6 +28,7 @@ use models\exceptions\EntityNotFoundException;
 use models\exceptions\ValidationException;
 use OAuth2\Services\ITokenService;
 use OpenId\Services\IUserService;
+use Utils\IPHelper;
 use Utils\Services\ILogService;
 
 /**
@@ -193,6 +195,36 @@ final class UserApiController extends APICRUDController
             if(!$user instanceof User)
                 throw new EntityNotFoundException();
             $this->token_service->revokeAccessToken(trim($value), true, $user);
+            return $this->deleted();
+        });
+    }
+
+    /**
+     * Revokes every access and refresh token held by the given user (server admin only).
+     * @param $id
+     * @return mixed
+     */
+    public function revokeAllTokens($id)
+    {
+        return $this->processRequest(function () use ($id) {
+            $user = $this->repository->getById(intval($id));
+            if (!$user instanceof User)
+                throw new EntityNotFoundException();
+
+            $this->token_service->revokeUsersToken($user->getId());
+
+            $current_user = Auth::user();
+            AddUserAction::dispatch
+            (
+                $user->getId(),
+                IPHelper::getUserIp(),
+                sprintf
+                (
+                    "All tokens revoked by user %s (%s)",
+                    $current_user instanceof User ? $current_user->getEmail() : 'N/A',
+                    $current_user instanceof User ? $current_user->getId() : 'N/A'
+                )
+            );
             return $this->deleted();
         });
     }

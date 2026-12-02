@@ -16,6 +16,7 @@ use App\Events\UserEmailUpdated;
 use App\Events\UserPasswordResetSuccessful;
 use App\Jobs\AddUserAction;
 use App\Jobs\RevokeUserGrantsOnSessionRevocation;
+use App\Jobs\RevokeUserGrantsOnUserLocked;
 use App\Jobs\PublishUserDeleted;
 use App\Jobs\PublishUserUpdated;
 use App\libs\Auth\Factories\UserFactory;
@@ -185,16 +186,24 @@ final class UserService extends AbstractService implements IUserService
 
     /**
      * @param int $user_id
+     * @param bool $revoke_tokens revoke the OAuth2 grants the user holds (administrative lock);
+     *                            the lock caused by failed login attempts does not revoke them
      * @return User
      * @throws EntityNotFoundException
      */
-    public function lockUser(int $user_id): User
+    public function lockUser(int $user_id, bool $revoke_tokens = true): User
     {
-        return $this->tx_service->transaction(function () use ($user_id) {
+        $user = $this->tx_service->transaction(function () use ($user_id) {
             $user = $this->repository->getById($user_id);
             if (!$user instanceof User) throw new EntityNotFoundException();
             return $user->lock();
         });
+
+        // dispatched once the lock is committed
+        if ($revoke_tokens)
+            RevokeUserGrantsOnUserLocked::dispatch($user)->afterResponse();
+
+        return $user;
     }
 
     /**
