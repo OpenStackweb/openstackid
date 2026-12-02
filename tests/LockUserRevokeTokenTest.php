@@ -1,0 +1,273 @@
+<?php namespace Tests;
+/**
+ * Copyright 2026 OpenStack Foundation
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ * http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ **/
+
+use App\Jobs\RevokeUserGrantsOnUserLocked;
+use Auth\User;
+use Illuminate\Support\Facades\Config;
+use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Facades\Session;
+use LaravelDoctrine\ORM\Facades\EntityManager;
+use OAuth2\OAuth2Protocol;
+use OAuth2\Services\ITokenService;
+use OpenId\Services\IUserService;
+use Utils\Services\IAuthService;
+use Utils\Services\UtilsServiceCatalog;
+
+/**
+ * Class LockUserRevokeTokenTest
+ * Locking a user cuts off the tokens it holds:
+ *  - the refresh token grant rejects an inactive owner
+ *  - the administrative lock revokes the tokens the user holds (the automatic one does not)
+ *  - a server admin can revoke every token of a user with one call
+ * @package Tests
+ */
+final class LockUserRevokeTokenTest extends OpenStackIDBaseTestCase
+{
+    private const ClientId     = '.-_~87D8/Vcvr6fvQbH4HyNgwTlfSyQ3x.openstack.client';
+    private const ClientSecret = 'ITc/6Y5N7kOtGKhgITc/6Y5N7kOtGKhgITc/6Y5N7kOtGKhgITc/6Y5N7kOtGKhg';
+
+    private User $user;
+
+    private string $current_realm;
+
+    protected function prepareForTests(): void
+    {
+        parent::prepareForTests();
+        // do not depend on the SSL_ENABLED of the environment (the ssl middleware would redirect to https)
+        Config::set('server.ssl_enabled', false);
+        $this->current_realm = Config::get('app.url');
+        $this->user = EntityManager::getRepository(User::class)->findOneBy(['email' => 'sebastian@tipit.net']);
+        Session::start();
+        $this->be($this->user, 'web');
+    }
+
+    public function createApplication()
+    {
+        $app = parent::createApplication();
+        $app->singleton(UtilsServiceCatalog::ServerConfigurationService, StubServerConfigurationService::class);
+        return $app;
+    }
+
+    private function clientAuthHeader(): array
+    {
+        return ["HTTP_Authorization" => " Basic " . base64_encode(self::ClientId . ':' . self::ClientSecret)];
+    }
+
+    /**
+     * Runs the auth code flow (offline access) for the current user.
+     * @return array [access_token, refresh_token]
+     */
+    private function issueTokens(): array
+    {
+        Session::put("openid.authorization.response", IAuthService::AuthorizationResponse_AllowOnce);
+
+        $response = $this->action("POST", "OAuth2\OAuth2ProviderController@auth", [
+            OAuth2Protocol::OAuth2Protocol_ClientId     => self::ClientId,
+            OAuth2Protocol::OAuth2Protocol_RedirectUri  => 'https://www.test.com/oauth2',
+            OAuth2Protocol::OAuth2Protocol_ResponseType => OAuth2Protocol::OAuth2Protocol_ResponseType_Code,
+            OAuth2Protocol::OAuth2Protocol_Scope        => sprintf('%s/resource-server/read', $this->current_realm),
+            OAuth2Protocol::OAuth2Protocol_AccessType   => OAuth2Protocol::OAuth2Protocol_AccessType_Offline,
+        ], [], [], []);
+
+        $query = [];
+        parse_str(parse_url($response->getTargetUrl())['query'], $query);
+
+        $response = $this->action("POST", "OAuth2\OAuth2ProviderController@token", [
+            'code'         => $query['code'],
+            'redirect_uri' => 'https://www.test.com/oauth2',
+            'grant_type'   => OAuth2Protocol::OAuth2Protocol_GrantType_AuthCode,
+        ], [], [], [], $this->clientAuthHeader());
+
+        $this->assertResponseStatus(200);
+        $content = json_decode($response->getContent());
+        $this->assertNotEmpty($content->access_token);
+        $this->assertNotEmpty($content->refresh_token);
+
+        return [$content->access_token, $content->refresh_token];
+    }
+
+    /**
+     * Each HTTP request (or queue worker) of production starts with an empty entity manager: reload the user
+     * so the tokens issued by the previous steps of the test are seen.
+     */
+    private function freshRequestContext(): void
+    {
+        EntityManager::refresh($this->user);
+        $this->be($this->user, 'web');
+    }
+
+    /**
+     * The token endpoint and the introspection endpoint are called by clients (client credentials),
+     * never with a web session of the user.
+     */
+    private function asClientOnly(): void
+    {
+        $this->app['auth']->forgetGuards();
+    }
+
+    private function refresh(string $refresh_token)
+    {
+        $this->asClientOnly();
+        return $this->action("POST", "OAuth2\OAuth2ProviderController@token", [
+            'refresh_token' => $refresh_token,
+            'grant_type'    => OAuth2Protocol::OAuth2Protocol_GrantType_RefreshToken,
+        ], [], [], [], $this->clientAuthHeader());
+    }
+
+    private function introspect(string $access_token)
+    {
+        $this->asClientOnly();
+        return $this->action("POST", "OAuth2\OAuth2ProviderController@introspection", [
+            'token' => $access_token,
+        ], [], [], [], $this->clientAuthHeader());
+    }
+
+    /**
+     * Runs the queued jobs the lock scheduled (the queue is faked on tests).
+     */
+    private function runRevokeJob(): void
+    {
+        app()->terminate();
+        Queue::assertPushed(RevokeUserGrantsOnUserLocked::class);
+        $job = Queue::pushed(RevokeUserGrantsOnUserLocked::class)->first();
+        // a worker runs the job on a fresh entity manager: drop the user's tokens collection
+        // loaded before the tokens were issued
+        $this->freshRequestContext();
+        $job->handle(app(ITokenService::class));
+    }
+
+    // -------------------------------------------------------------------------
+    // Refresh token grant
+    // -------------------------------------------------------------------------
+
+    /**
+     * A refresh token issued before the account was locked gets invalid_grant.
+     * No job is run here: the grant itself must reject the inactive owner.
+     */
+    public function testRefreshTokenGrantRejectedWhenOwnerIsLocked(): void
+    {
+        [, $refresh_token] = $this->issueTokens();
+
+        // sanity check: the refresh token works while the user is active
+        $this->refresh($refresh_token);
+        $this->assertResponseStatus(200);
+
+        // automatic lock: nothing is revoked, only the account is deactivated
+        app(IUserService::class)->lockUser($this->user->getId(), false);
+
+        $response = $this->refresh($refresh_token);
+        $this->assertResponseStatus(400);
+        $this->assertEquals(OAuth2Protocol::OAuth2Protocol_Error_InvalidGrant, json_decode($response->getContent())->error);
+    }
+
+    // -------------------------------------------------------------------------
+    // Lock revokes the tokens
+    // -------------------------------------------------------------------------
+
+    /**
+     * After an administrative lock (DELETE /admin/api/v1/users/{id}/locked) the access tokens issued
+     * before it introspect as invalid_token and the refresh token is rejected.
+     */
+    public function testAdministrativeLockRevokesUserTokens(): void
+    {
+        [$access_token, $refresh_token] = $this->issueTokens();
+
+        $this->introspect($access_token);
+        $this->assertResponseStatus(200);
+
+        $this->be($this->user, 'web');
+        $this->delete(sprintf('/admin/api/v1/users/%s/locked', $this->user->getId()))
+            ->assertResponseStatus(201);
+
+        $this->runRevokeJob();
+
+        $response = $this->introspect($access_token);
+        $this->assertResponseStatus(400);
+        $this->assertEquals(OAuth2Protocol::OAuth2Protocol_Error_InvalidToken, json_decode($response->getContent())->error);
+
+        $response = $this->refresh($refresh_token);
+        $this->assertResponseStatus(400);
+        $this->assertEquals(OAuth2Protocol::OAuth2Protocol_Error_InvalidGrant, json_decode($response->getContent())->error);
+    }
+
+    /**
+     * The lock caused by failed login attempts must not sign the user out of every application.
+     */
+    public function testAutomaticLockDoesNotScheduleTokensRevocation(): void
+    {
+        app(IUserService::class)->lockUser($this->user->getId(), false);
+        app()->terminate();
+
+        Queue::assertNotPushed(RevokeUserGrantsOnUserLocked::class);
+    }
+
+    public function testAdministrativeLockSchedulesTokensRevocation(): void
+    {
+        app(IUserService::class)->lockUser($this->user->getId());
+        app()->terminate();
+
+        Queue::assertPushed(RevokeUserGrantsOnUserLocked::class);
+    }
+
+    // -------------------------------------------------------------------------
+    // Revoke every token of a user
+    // -------------------------------------------------------------------------
+
+    /**
+     * A server admin revokes every token of a user with one API call.
+     */
+    public function testServerAdminRevokesAllTokensOfAUser(): void
+    {
+        [$access_token, $refresh_token] = $this->issueTokens();
+
+        $this->freshRequestContext();
+        $this->delete(sprintf('/admin/api/v1/users/%s/tokens', $this->user->getId()))
+            ->assertResponseStatus(204);
+
+        $response = $this->introspect($access_token);
+        $this->assertResponseStatus(400);
+        $this->assertEquals(OAuth2Protocol::OAuth2Protocol_Error_InvalidToken, json_decode($response->getContent())->error);
+
+        $this->refresh($refresh_token);
+        $this->assertResponseStatus(400);
+    }
+
+    public function testRevokeAllTokensOfUnknownUserReturns404(): void
+    {
+        $this->be($this->user, 'web');
+        $this->delete('/admin/api/v1/users/99999999/tokens')
+            ->assertResponseStatus(404);
+    }
+
+    public function testNonAdminCannotRevokeAllTokensOfAUser(): void
+    {
+        [$access_token] = $this->issueTokens();
+
+        // every seeded user is a super admin: take the groups away (in memory) from one of them
+        $non_admin = EntityManager::getRepository(User::class)->findOneBy(['email' => 'mkiss@tipit.net']);
+        foreach ($non_admin->getGroups()->toArray() as $group) {
+            $non_admin->removeFromGroup($group);
+        }
+        $this->assertFalse($non_admin->isOpenIdServerAdmin());
+        $this->be($non_admin, 'web');
+
+        // the server admin middleware answers with an error payload and does not reach the controller
+        $this->delete(sprintf('/admin/api/v1/users/%s/tokens', $this->user->getId()))
+            ->seeJson(['error' => 'you are not allowed to perform this operation']);
+
+        // the tokens of the user are untouched
+        $this->introspect($access_token);
+        $this->assertResponseStatus(200);
+    }
+}

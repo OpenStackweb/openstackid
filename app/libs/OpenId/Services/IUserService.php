@@ -40,10 +40,11 @@ interface IUserService extends IBaseService
 
     /**
      * @param int $user_id
+     * @param bool $revoke_tokens revoke the OAuth2 tokens the user holds (administrative lock)
      * @return User
      * @throws EntityNotFoundException
      */
-    public function lockUser(int $user_id):User;
+    public function lockUser(int $user_id, bool $revoke_tokens = true):User;
 
     /**
      * @param $user_id
