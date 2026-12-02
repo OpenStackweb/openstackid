@@ -114,4 +114,12 @@ interface IUserService extends IBaseService
      */
     public function revokeAllGrantsOnSessionRevocation(int $user_id): void;
 
+    /**
+     * Revokes every OAuth2 grant (access and refresh tokens) the user holds, on behalf of the current
+     * server admin. Runs synchronously: the grants are revoked when it returns.
+     * @param int $user_id
+     * @throws EntityNotFoundException
+     */
+    public function revokeAllGrantsOnAdminRequest(int $user_id): void;
+
 }

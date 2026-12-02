@@ -16,7 +16,6 @@ use App\Http\Controllers\APICRUDController;
 use App\Http\Controllers\Traits\MFACookieManager;
 use App\Http\Controllers\Traits\RequestProcessor;
 use App\Http\Controllers\UserValidationRulesFactory;
-use App\Jobs\AddUserAction;
 use App\libs\Auth\Models\TwoFactorAuditLog;
 use App\libs\Auth\Models\UserTrustedDevice;
 use App\ModelSerializers\Auth\UserTrustedDeviceSerializer;
@@ -42,7 +41,6 @@ use models\exceptions\EntityNotFoundException;
 use models\exceptions\ValidationException;
 use OAuth2\Services\ITokenService;
 use OpenId\Services\IUserService;
-use Utils\IPHelper;
 use Utils\Services\ILogService;
 
 /**
@@ -247,24 +245,7 @@ final class UserApiController extends APICRUDController
     public function revokeAllTokens($id)
     {
         return $this->processRequest(function () use ($id) {
-            $user = $this->repository->getById(intval($id));
-            if (!$user instanceof User)
-                throw new EntityNotFoundException();
-
-            $this->token_service->revokeUsersToken($user->getId());
-
-            $current_user = Auth::user();
-            AddUserAction::dispatch
-            (
-                $user->getId(),
-                IPHelper::getUserIp(),
-                sprintf
-                (
-                    "All tokens revoked by user %s (%s)",
-                    $current_user instanceof User ? $current_user->getEmail() : 'N/A',
-                    $current_user instanceof User ? $current_user->getId() : 'N/A'
-                )
-            );
+            $this->service->revokeAllGrantsOnAdminRequest(intval($id));
             return $this->deleted();
         });
     }
