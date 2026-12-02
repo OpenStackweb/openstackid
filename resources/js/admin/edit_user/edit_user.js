@@ -872,17 +872,16 @@ const EditUserPage = ({
                                     onRevoke={confirmRevocation}
                                 />
                             </Grid>
-                            <Grid item container alignItems="center" justifyContent="center">
+                            <Grid item container justifyContent="flex-end">
                                 {/* the page is a single <form>: this must not be a submit button */}
                                 <Button
-                                    variant="contained"
-                                    className={styles.button_danger}
-                                    disableElevation
+                                    variant="outlined"
+                                    color="secondary"
                                     type="button"
                                     id="revoke-all-user-tokens"
                                     onClick={confirmRevokeAllTokens}
                                 >
-                                    Revoke all tokens
+                                    Revoke All Tokens
                                 </Button>
                             </Grid>
                             <Divider/>
