@@ -827,6 +827,23 @@ abstract class InteractiveGrantType extends AbstractGrantType
         if (!$this->auth_service->isUserLogged())
             return true;
 
+        // a session opened before the user was locked (deactivated) must not keep issuing
+        // authorization codes: end it and send the request through the login, which refuses locked users
+        $current_user = $this->auth_service->getCurrentUser();
+        if (is_null($current_user) || !$current_user->isActive())
+        {
+            Log::warning
+            (
+                sprintf
+                (
+                    "InteractiveGrant::mustAuthenticateUser: current user %s is not active",
+                    is_null($current_user) ? 'N/A' : $current_user->getId()
+                )
+            );
+            $this->auth_service->logout(false);
+            return true;
+        }
+
         return false;
     }
 }

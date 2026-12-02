@@ -424,6 +424,19 @@ final class TokenService extends AbstractService implements ITokenService
             $client = $this->client_repository->getClientById($client_id);
             $user = $this->auth_service->getUserById($user_id);
 
+            // an authorization code issued before the owner was locked (deactivated) must not be
+            // exchanged for tokens once the lock is in place
+            if (!is_null($user_id) && (is_null($user) || !$user->isActive())) {
+                throw new InvalidGrantTypeException
+                (
+                    sprintf
+                    (
+                        "Owner of authorization code %s is not active.",
+                        $auth_code->getValue()
+                    )
+                );
+            }
+
             // TODO; move to a factory
 
             $access_token_db = new AccessTokenDB();
