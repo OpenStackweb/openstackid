@@ -1,6 +1,7 @@
 // constructor
 function UsersCrud(urls, perPage) {
     var actions = '<a target="_self" class="btn btn-default btn-md active edit-item">Edit</a>' +
+        '&nbsp;<a target="_self" class="btn btn-default btn-md active revoke-tokens-item">Revoke tokens</a>' +
         '&nbsp;<a target="_self" class="btn btn-default btn-md active delete-item">Delete</a>';
     this.urls = urls;
     var _this = this;
@@ -42,6 +43,11 @@ function UsersCrud(urls, perPage) {
                     var href = _this.urls.edit;
                     return href.replace('@id', id);
                 },
+                'a.revoke-tokens-item@href': function (arg) {
+                    var id = arg.item.id;
+                    var href = _this.urls.revokeTokens;
+                    return href.replace('@id', id);
+                },
                 'a.delete-item@href': function (arg) {
                     var id = arg.item.id;
                     var href = _this.urls.delete;
@@ -72,6 +78,38 @@ UsersCrud.prototype.init = function () {
     var _this = this;
     // default sort
     this.orderBy= encodeURI('+email');
+
+    $("body").on('click', "a.revoke-tokens-item", function (event) {
+        var url = $(this).attr('href');
+
+        swal({
+            title: 'Are you sure to revoke all the tokens of this User?',
+            text: 'Every access token and refresh token the User holds will stop working.',
+            type: "warning",
+            showCancelButton: true,
+            confirmButtonColor: "#DD6B55",
+            confirmButtonText: "Yes, Revoke them!",
+        }).then(function (result) {
+            if (result.value) {
+                $.ajax(
+                    {
+                        type: "DELETE",
+                        url: url,
+                        contentType: "application/json; charset=utf-8",
+                        timeout: 60000,
+                        success: function (data, textStatus, jqXHR) {
+                            swal('Revoked', 'All the tokens of the User were revoked.', 'success');
+                        },
+                        error: function (jqXHR, textStatus, errorThrown) {
+                            ajaxError(jqXHR, textStatus, errorThrown);
+                        }
+                    }
+                );
+            }
+        });
+        event.preventDefault();
+        return false;
+    });
 
     $("body").on('click', ".user-active-checkbox", function (event) {
         var active = $(this).is(':checked');

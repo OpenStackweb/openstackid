@@ -92,7 +92,10 @@ class LockUserCounterMeasure implements ISecurityPolicyCounterMeasure
 
                         AddUserAction::dispatch($user->getId(), IPHelper::getUserIp(), $action);
 
-                        $this->user_service->lockUser($user->getId());
+                        // the automatic lock (failed login attempts) does not revoke the user's tokens:
+                        // it would sign the user out of every application. The refresh token grant
+                        // rejects inactive users anyway.
+                        $this->user_service->lockUser($user->getId(), false);
                     }
                 }
             } catch (Exception $ex) {
