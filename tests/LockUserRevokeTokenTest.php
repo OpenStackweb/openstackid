@@ -314,6 +314,53 @@ final class LockUserRevokeTokenTest extends OpenStackIDBaseTestCase
     }
 
     // -------------------------------------------------------------------------
+    // The web session of a locked user ends
+    // -------------------------------------------------------------------------
+
+    /**
+     * A server admin locked while it had a live session cannot use the admin API anymore
+     * (for instance, to unlock itself): the session is ended and the request goes to the login.
+     */
+    public function testLockedServerAdminSessionCannotUseTheAdminApi(): void
+    {
+        $this->assertTrue($this->user->isOpenIdServerAdmin());
+        app(IUserService::class)->lockUser($this->user->getId(), false);
+
+        $this->be($this->user, 'web');
+        $this->put(sprintf('/admin/api/v1/users/%s/locked', $this->user->getId()));
+
+        $this->assertRedirectedToAction('UserController@getLogin');
+        $this->assertFalse($this->app['auth']->guard('web')->check());
+        EntityManager::refresh($this->user);
+        $this->assertFalse($this->user->isActive());
+    }
+
+    /**
+     * The pages that require a session (profile, consent, admin) send a locked user to the login.
+     */
+    public function testLockedUserSessionIsSentToTheLogin(): void
+    {
+        app(IUserService::class)->lockUser($this->user->getId(), false);
+
+        $this->be($this->user, 'web');
+        $this->get('/accounts/user/profile');
+
+        $this->assertRedirectedToAction('UserController@getLogin');
+        $this->assertFalse($this->app['auth']->guard('web')->check());
+    }
+
+    /**
+     * An active user keeps its session.
+     */
+    public function testActiveUserSessionReachesTheProfile(): void
+    {
+        $this->get('/accounts/user/profile');
+
+        $this->assertResponseOk();
+        $this->assertTrue($this->app['auth']->guard('web')->check());
+    }
+
+    // -------------------------------------------------------------------------
     // The owner of an account cannot change its admin fields
     // -------------------------------------------------------------------------
 
