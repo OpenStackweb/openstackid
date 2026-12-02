@@ -12,6 +12,8 @@
  * limitations under the License.
  **/
 
+use App\Jobs\AddUserAction;
+use App\Jobs\RevokeUserGrantsOnAdminRequest;
 use App\Jobs\RevokeUserGrantsOnUserLocked;
 use Auth\User;
 use Illuminate\Support\Facades\Config;
@@ -332,6 +334,13 @@ final class LockUserRevokeTokenTest extends OpenStackIDBaseTestCase
 
         $this->refresh($refresh_token);
         $this->assertResponseStatus(400);
+
+        // revoked in the request, not queued, and audited like the other revocations (RevokeUserGrants)
+        Queue::assertNotPushed(RevokeUserGrantsOnAdminRequest::class);
+        Queue::assertPushed(AddUserAction::class, function (AddUserAction $job) {
+            $action = new \ReflectionProperty(AddUserAction::class, 'action');
+            return str_contains($action->getValue($job), 'due to admin request by user');
+        });
     }
 
     public function testRevokeAllTokensOfUnknownUserReturns404(): void

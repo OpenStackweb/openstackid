@@ -15,6 +15,7 @@
 use App\Events\UserEmailUpdated;
 use App\Events\UserPasswordResetSuccessful;
 use App\Jobs\AddUserAction;
+use App\Jobs\RevokeUserGrantsOnAdminRequest;
 use App\Jobs\RevokeUserGrantsOnSessionRevocation;
 use App\Jobs\RevokeUserGrantsOnUserLocked;
 use App\Jobs\PublishUserDeleted;
@@ -32,6 +33,7 @@ use Auth\User;
 use Doctrine\Common\Collections\ArrayCollection;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Log;
@@ -516,6 +518,22 @@ final class UserService extends AbstractService implements IUserService
         });
 
         RevokeUserGrantsOnSessionRevocation::dispatch($user)->afterResponse();
+    }
+
+    /**
+     * @param int $user_id
+     * @throws EntityNotFoundException
+     */
+    public function revokeAllGrantsOnAdminRequest(int $user_id): void
+    {
+        $user = $this->repository->getById($user_id);
+        if (!$user instanceof User)
+            throw new EntityNotFoundException("User not found.");
+
+        $admin = Auth::user();
+        // run in this process, not through a queue: the admin gets the answer once the grants are revoked
+        // (and audited), and a failure reaches the caller
+        Bus::dispatchNow(new RevokeUserGrantsOnAdminRequest($user, $admin instanceof User ? $admin : null));
     }
 
     public function notifyMonitoredSecurityGroupActivity
