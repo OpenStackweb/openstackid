@@ -361,8 +361,9 @@ final class UserService extends AbstractService implements IUserService
         $email_changed = false;
         $two_factor_change = null;
         $acting_admin = null;
+        $deactivated = false;
 
-        $user = $this->tx_service->transaction(function () use ($id, $payload, &$password_changed, &$own_session, &$email_changed, &$two_factor_change, &$acting_admin) {
+        $user = $this->tx_service->transaction(function () use ($id, $payload, &$password_changed, &$own_session, &$email_changed, &$two_factor_change, &$acting_admin, &$deactivated) {
 
             $user = $this->repository->getById($id);
 
@@ -371,6 +372,7 @@ final class UserService extends AbstractService implements IUserService
 
             $former_email = $user->getEmail();
             $former_password = $user->getPassword();
+            $former_active = $user->isActive();
             $current_user = !empty($this->server_ctx->getCurrentUserId()) ? $this->repository->getById($this->server_ctx->getCurrentUserId()) : Auth::user();
             // the session to rotate on a password change is the signed-in user's own: an
             // administrator who sets another user's password keeps (and must keep using) theirs
@@ -474,6 +476,11 @@ final class UserService extends AbstractService implements IUserService
                 $password_changed = true;
             }
 
+            if ($former_active && !$user->isActive()) {
+                Log::warning(sprintf("UserService::update user id %s - deactivated", $id));
+                $deactivated = true;
+            }
+
             // enable2FA() runs after this transaction commits, so check its precondition here
             // (after populate and the email change, which may set or clear email verification):
             // a refused enable must roll back the whole update, like the group check above.
@@ -511,6 +518,11 @@ final class UserService extends AbstractService implements IUserService
                 Session::regenerate();
             Event::dispatch(new UserPasswordResetSuccessful($user->getId()));
         }
+
+        // deactivating the user (the "Active" checkbox of the edit user page) is an administrative lock:
+        // revoke the tokens it holds, once the update is committed
+        if ($deactivated)
+            RevokeUserGrantsOnUserLocked::dispatch($user)->afterResponse();
 
         // after the update transaction: the recovery code service runs its own (it locks the
         // users row and re-hydrates $user, and DoctrineTransactionService does not nest).
