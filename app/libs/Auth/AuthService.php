@@ -125,11 +125,32 @@ final class AuthService extends AbstractService implements IAuthService
     }
 
     /**
+     * Whether a user is logged in, for the protocol endpoints that act on the session without the auth
+     * middleware (OAuth2 authorization, OpenID 2.0): a session opened before the user was locked
+     * (deactivated) is ended, so the request goes to the login (which refuses locked users) or gets a
+     * negative answer.
      * @return bool
      */
     public function isUserLogged()
     {
-        return Auth::check();
+        if (!Auth::check())
+            return false;
+
+        $current_user = $this->getCurrentUser();
+        if (is_null($current_user) || !$current_user->isActive()) {
+            Log::warning
+            (
+                sprintf
+                (
+                    "AuthService::isUserLogged current user %s is not active, ending the session",
+                    is_null($current_user) ? 'N/A' : $current_user->getId()
+                )
+            );
+            $this->logout(false);
+            return false;
+        }
+
+        return true;
     }
 
     /**

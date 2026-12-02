@@ -20,6 +20,8 @@ use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Session;
 use LaravelDoctrine\ORM\Facades\EntityManager;
+use Models\OpenId\OpenIdTrustedSite;
+use OpenId\OpenIdProtocol;
 use OAuth2\OAuth2Protocol;
 use OAuth2\Services\ITokenService;
 use OpenId\Services\IUserService;
@@ -358,6 +360,80 @@ final class LockUserRevokeTokenTest extends OpenStackIDBaseTestCase
 
         $this->assertResponseOk();
         $this->assertTrue($this->app['auth']->guard('web')->check());
+    }
+
+    /**
+     * Runs an OpenID 2.0 authentication request for a realm the user trusts forever.
+     * @param string $mode checkid_immediate or checkid_setup
+     */
+    private function openId2Authentication(string $mode)
+    {
+        $site = new OpenIdTrustedSite;
+        $site->setRealm('https://www.test.com/');
+        $site->setPolicy(IAuthService::AuthorizationResponse_AllowForever);
+        $site->setData(json_encode([]));
+        $this->user->addTrustedSite($site);
+        EntityManager::flush();
+
+        return $this->action("POST", "OpenId\OpenIdProviderController@endpoint", [
+            OpenIdProtocol::param(OpenIdProtocol::OpenIDProtocol_NS)        => OpenIdProtocol::OpenID2MessageType,
+            OpenIdProtocol::param(OpenIdProtocol::OpenIDProtocol_Mode)      => $mode,
+            OpenIdProtocol::param(OpenIdProtocol::OpenIDProtocol_Realm)     => 'https://www.test.com/',
+            OpenIdProtocol::param(OpenIdProtocol::OpenIDProtocol_ReturnTo)  => 'https://www.test.com/oauth2',
+            OpenIdProtocol::param(OpenIdProtocol::OpenIDProtocol_Identity)  => 'http://specs.openid.net/auth/2.0/identifier_select',
+            OpenIdProtocol::param(OpenIdProtocol::OpenIDProtocol_ClaimedId) => 'http://specs.openid.net/auth/2.0/identifier_select',
+        ]);
+    }
+
+    /**
+     * @return string|null the openid.mode of the response sent back to the relying party
+     */
+    private function openId2ResponseMode($response): ?string
+    {
+        $query = [];
+        parse_str(parse_url($response->getTargetUrl(), PHP_URL_QUERY) ?? '', $query);
+        // parse_str turns the dots of openid.mode into underscores
+        return $query['openid_mode'] ?? null;
+    }
+
+    /**
+     * OpenID 2.0 (checkid_immediate) answers setup_needed to the session of a locked user, even for a
+     * realm the user trusts forever, and ends the session.
+     */
+    public function testOpenId2ImmediateModeDoesNotAssertALockedUser(): void
+    {
+        app(IUserService::class)->lockUser($this->user->getId(), false);
+        $this->be($this->user, 'web');
+
+        $response = $this->openId2Authentication(OpenIdProtocol::ImmediateMode);
+
+        $this->assertEquals(OpenIdProtocol::SetupNeededMode, $this->openId2ResponseMode($response));
+        $this->assertFalse($this->app['auth']->guard('web')->check());
+    }
+
+    /**
+     * OpenID 2.0 (checkid_setup) sends the session of a locked user to the login instead of asserting it.
+     */
+    public function testOpenId2SetupModeDoesNotAssertALockedUser(): void
+    {
+        app(IUserService::class)->lockUser($this->user->getId(), false);
+        $this->be($this->user, 'web');
+
+        $response = $this->openId2Authentication(OpenIdProtocol::SetupMode);
+
+        $this->assertNotEquals(OpenIdProtocol::IdMode, $this->openId2ResponseMode($response));
+        $this->assertStringNotContainsString('www.test.com', $response->getTargetUrl());
+        $this->assertFalse($this->app['auth']->guard('web')->check());
+    }
+
+    /**
+     * Control: the same request asserts an active user.
+     */
+    public function testOpenId2ImmediateModeAssertsAnActiveUser(): void
+    {
+        $response = $this->openId2Authentication(OpenIdProtocol::ImmediateMode);
+
+        $this->assertEquals(OpenIdProtocol::IdMode, $this->openId2ResponseMode($response));
     }
 
     // -------------------------------------------------------------------------
