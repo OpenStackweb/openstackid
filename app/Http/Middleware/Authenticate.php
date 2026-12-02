@@ -18,12 +18,26 @@ use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Session;
 use Illuminate\Support\Facades\Redirect;
 use Illuminate\Support\Facades\URL;
+use Utils\Services\IAuthService;
 /**
  * Class Authenticate
  * @package App\Http\Middleware
  */
 class Authenticate
 {
+    /**
+     * @var IAuthService
+     */
+    private $auth_service;
+
+    /**
+     * @param IAuthService $auth_service
+     */
+    public function __construct(IAuthService $auth_service)
+    {
+        $this->auth_service = $auth_service;
+    }
+
     /**
      * Handle an incoming request.
      *
@@ -34,6 +48,21 @@ class Authenticate
      */
     public function handle($request, Closure $next, $guard = null)
     {
+        // a session opened before the user was locked (deactivated) is ended: the user is sent to the
+        // login as a guest, and the login refuses locked users
+        $current_user = Auth::guard($guard)->user();
+        if (!is_null($current_user) && !$current_user->isActive()) {
+            Log::warning
+            (
+                sprintf
+                (
+                    "Authenticate::handle current user %s is not active, ending the session",
+                    $current_user->getId()
+                )
+            );
+            $this->auth_service->logout();
+        }
+
        if (Auth::guard($guard)->guest()) {
             Session::put('backurl', URL::full());
             Session::save();
