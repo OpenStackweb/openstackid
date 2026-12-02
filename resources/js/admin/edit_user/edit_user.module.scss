@@ -29,6 +29,16 @@
       background-color: $base-color-dark;
     }
 
+    .button_danger {
+      width: 260px;
+      color: white;
+      background-color: #f44336;
+
+      &:hover {
+        background-color: #d32f2f;
+      }
+    }
+
     .countries, .genders, .languages {
       height: 40px !important;
 
