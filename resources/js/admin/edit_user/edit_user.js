@@ -101,7 +101,7 @@ const EditUserPage = ({
             if (result.value) {
                 revokeToken(value, 'access-token').then(() => {
                     Swal(`Access token revoked`, `The access token has been revoked successfully`, "success");
-                    setAccessTokensListRefresh(!accessTokensListRefresh);
+                    setAccessTokensListRefresh(prev => !prev);
                 }).catch((err) => {
                     handleErrorResponse(err);
                 });
@@ -121,7 +121,7 @@ const EditUserPage = ({
             if (result.value) {
                 revokeAllUserTokens(csrfToken).then(() => {
                     Swal('Tokens revoked', 'All the tokens of the user have been revoked successfully', 'success');
-                    setAccessTokensListRefresh(!accessTokensListRefresh);
+                    setAccessTokensListRefresh(prev => !prev);
                 }).catch((err) => {
                     handleErrorResponse(err);
                 });
