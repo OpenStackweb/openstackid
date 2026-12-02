@@ -304,8 +304,9 @@ final class UserService extends AbstractService implements IUserService
     public function update(int $id, array $payload): IEntity
     {
         $password_changed = false;
+        $deactivated = false;
 
-        $user = $this->tx_service->transaction(function () use ($id, $payload, &$password_changed) {
+        $user = $this->tx_service->transaction(function () use ($id, $payload, &$password_changed, &$deactivated) {
 
             $user = $this->repository->getById($id);
 
@@ -314,6 +315,7 @@ final class UserService extends AbstractService implements IUserService
 
             $former_email = $user->getEmail();
             $former_password = $user->getPassword();
+            $former_active = $user->isActive();
             $current_user = !empty($this->server_ctx->getCurrentUserId()) ? $this->repository->getById($this->server_ctx->getCurrentUserId()) : Auth::user();
             $should_ask_4_cur_password_validation = !(!is_null($current_user) &&
                     $user->getId() != $current_user->getId() && // is not the same user as current user
@@ -388,6 +390,11 @@ final class UserService extends AbstractService implements IUserService
                 $password_changed = true;
             }
 
+            if ($former_active && !$user->isActive()) {
+                Log::warning(sprintf("UserService::update user id %s - deactivated", $id));
+                $deactivated = true;
+            }
+
             return $user;
         });
 
@@ -395,6 +402,11 @@ final class UserService extends AbstractService implements IUserService
             Session::regenerate();
             Event::dispatch(new UserPasswordResetSuccessful($user->getId()));
         }
+
+        // deactivating the user (the "Active" checkbox of the edit user page) is an administrative lock:
+        // revoke the tokens it holds, once the update is committed
+        if ($deactivated)
+            RevokeUserGrantsOnUserLocked::dispatch($user)->afterResponse();
 
         try {
             if (Config::get("queue.enable_message_broker", false) == true)

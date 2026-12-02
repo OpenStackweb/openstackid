@@ -262,6 +262,37 @@ final class LockUserRevokeTokenTest extends OpenStackIDBaseTestCase
     }
 
     /**
+     * Unchecking "Active" on the edit user page (PUT /admin/api/v1/users/{id}) is an administrative lock too:
+     * the access tokens issued before it introspect as invalid_token.
+     */
+    public function testDeactivatingFromTheEditUserPageRevokesUserTokens(): void
+    {
+        [$access_token] = $this->issueTokens();
+
+        $this->freshRequestContext();
+        $this->put(sprintf('/admin/api/v1/users/%s', $this->user->getId()), ['active' => 0])
+            ->assertResponseStatus(201);
+
+        $this->runRevokeJob();
+
+        $response = $this->introspect($access_token);
+        $this->assertResponseStatus(400);
+        $this->assertEquals(OAuth2Protocol::OAuth2Protocol_Error_InvalidToken, json_decode($response->getContent())->error);
+    }
+
+    /**
+     * Saving the edit user page with the user still active does not touch the tokens.
+     */
+    public function testUpdatingAnActiveUserDoesNotScheduleTokensRevocation(): void
+    {
+        $this->put(sprintf('/admin/api/v1/users/%s', $this->user->getId()), ['active' => 1, 'first_name' => 'Sebastian'])
+            ->assertResponseStatus(201);
+        app()->terminate();
+
+        Queue::assertNotPushed(RevokeUserGrantsOnUserLocked::class);
+    }
+
+    /**
      * The lock caused by failed login attempts must not sign the user out of every application.
      */
     public function testAutomaticLockDoesNotScheduleTokensRevocation(): void
