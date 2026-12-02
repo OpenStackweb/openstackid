@@ -1,4 +1,4 @@
-import {getRawRequest, putFile, putRawRequest} from "../../base_actions";
+import {deleteRawRequest, getRawRequest, putFile, putRawRequest} from "../../base_actions";
 import moment from "moment";
 
 export const PAGE_SIZE = 10;
@@ -54,6 +54,11 @@ export const getUserActions = async (page = 1, order = 'created_at', orderDir = 
 
     const {response} = await getRawRequest(window.GET_USER_ACTIONS_ENDPOINT)(params);
     return response;
+}
+
+// revokes every access token and refresh token the user holds
+export const revokeAllUserTokens = async (token) => {
+    return deleteRawRequest(window.REVOKE_ALL_USER_TOKENS_ENDPOINT)({'X-CSRF-TOKEN': token});
 }
 
 export const fetchGroups = async (url, query) => {
