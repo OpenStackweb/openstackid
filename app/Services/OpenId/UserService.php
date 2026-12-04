@@ -232,7 +232,9 @@ final class UserService extends AbstractService implements IUserService
     public function lockUser(int $user_id): User
     {
         return $this->tx_service->transaction(function () use ($user_id) {
-            $user = $this->repository->getById($user_id);
+            // under the lock of the user: an issuance of tokens running now commits before the lock does,
+            // so the revocation that follows sees its tokens (see IUserRepository::getByIdForUpdate)
+            $user = $this->repository->getByIdForUpdate($user_id);
             if (!$user instanceof User) throw new EntityNotFoundException();
             $user->lock();
             $action = 'User Locked.';
@@ -417,7 +419,8 @@ final class UserService extends AbstractService implements IUserService
 
         $user = $this->tx_service->transaction(function () use ($id, $payload, &$password_changed, &$own_session, &$email_changed, &$two_factor_change, &$acting_admin, &$deactivated) {
 
-            $user = $this->repository->getById($id);
+            // under the lock of the user, as lockUser: a deactivation must not interleave with an issuance of tokens
+            $user = $this->repository->getByIdForUpdate($id);
 
             if (!$user instanceof User)
                 throw new EntityNotFoundException("User not found.");

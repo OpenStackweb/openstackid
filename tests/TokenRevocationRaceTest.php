@@ -17,10 +17,13 @@ use Doctrine\DBAL\Exception\DeadlockException;
 use Doctrine\ORM\Event\OnFlushEventArgs;
 use Doctrine\ORM\Events;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Session;
 use LaravelDoctrine\ORM\Facades\EntityManager;
 use Models\OAuth2\AccessToken as AccessTokenDB;
+use OAuth2\OAuth2Protocol;
 use Services\OAuth2\TokenService;
 use Tests\Traits\OAuth2CodeFlow;
+use Utils\Services\IAuthService;
 use Utils\Services\ICacheService;
 
 /**
@@ -104,5 +107,69 @@ final class TokenRevocationRaceTest extends OpenStackIDBaseTestCase
 
         $this->introspect($access_token);
         $this->assertResponseStatus(200);
+    }
+
+    // -------------------------------------------------------------------------
+    // Owner deactivated while the issuance runs
+    // -------------------------------------------------------------------------
+
+    /**
+     * Deactivates the user from another connection (a concurrent request), leaving the entity this process
+     * already loaded with the state it had before.
+     */
+    private function deactivateFromAnotherConnection(): void
+    {
+        DB::table('users')->where('id', $this->user->getId())->update(['active' => 0]);
+        $this->assertTrue($this->user->isActive(), 'the entity loaded before must keep the former state');
+    }
+
+    /**
+     * The refresh decides on the state of the owner read under its lock, not on the one loaded before:
+     * a deactivation committed in between is seen.
+     */
+    public function testRefreshSeesADeactivationCommittedAfterTheOwnerWasLoaded(): void
+    {
+        [, $refresh_token] = $this->issueTokens();
+
+        $this->deactivateFromAnotherConnection();
+        $response = $this->refresh($refresh_token);
+
+        $this->assertResponseStatus(400);
+        $this->assertEquals(OAuth2Protocol::OAuth2Protocol_Error_InvalidGrant, json_decode($response->getContent())->error);
+    }
+
+    public function testCodeExchangeSeesADeactivationCommittedAfterTheOwnerWasLoaded(): void
+    {
+        $code = $this->issueCode();
+
+        $this->deactivateFromAnotherConnection();
+        $this->asClientOnly();
+        $response = $this->exchangeCode($code);
+
+        $this->assertResponseStatus(400);
+        $this->assertEquals(OAuth2Protocol::OAuth2Protocol_Error_InvalidGrant, json_decode($response->getContent())->error);
+    }
+
+    /**
+     * Implicit flow: the access token goes out from the authorization endpoint for the session of the owner.
+     */
+    public function testImplicitFlowSeesADeactivationCommittedAfterTheOwnerWasLoaded(): void
+    {
+        Session::put("openid.authorization.response", IAuthService::AuthorizationResponse_AllowOnce);
+
+        $this->deactivateFromAnotherConnection();
+        $response = $this->action("POST", "OAuth2\OAuth2ProviderController@auth", [
+            OAuth2Protocol::OAuth2Protocol_ClientId     => '1234/Vcvr6fvQbH4HyNgwKlfSyQ3x.openstack.client',
+            OAuth2Protocol::OAuth2Protocol_RedirectUri  => 'https://www.test.com/oauth2',
+            OAuth2Protocol::OAuth2Protocol_ResponseType => OAuth2Protocol::OAuth2Protocol_ResponseType_Token,
+            OAuth2Protocol::OAuth2Protocol_Scope        => sprintf('%s/resource-server/read', $this->current_realm),
+            OAuth2Protocol::OAuth2Protocol_State        => '123456',
+        ], [], [], []);
+
+        $this->assertResponseStatus(302);
+        $fragment = [];
+        parse_str((string)parse_url($response->getTargetUrl(), PHP_URL_FRAGMENT), $fragment);
+        $this->assertArrayNotHasKey('access_token', $fragment);
+        $this->assertEquals(OAuth2Protocol::OAuth2Protocol_Error_AccessDenied, $fragment['error'] ?? null);
     }
 }
