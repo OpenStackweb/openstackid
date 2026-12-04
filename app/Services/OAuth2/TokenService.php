@@ -800,8 +800,15 @@ final class TokenService extends AbstractService implements ITokenService
             return $access_token;
         });
 
-        if (!is_null($renewal_action))
-            AddUserAction::dispatch($renewal_action[0], IPHelper::getUserIp(), $renewal_action[1]);
+        // the issuance is committed (with the rotation, the former refresh token is void already): the audit
+        // is best effort, a queue that rejects it must not fail the response that carries the new tokens
+        if (!is_null($renewal_action)) {
+            try {
+                AddUserAction::dispatch($renewal_action[0], IPHelper::getUserIp(), $renewal_action[1]);
+            } catch (Exception $ex) {
+                Log::warning(sprintf("TokenService::createAccessTokenFromRefreshToken could not queue the user action: %s", $ex->getMessage()));
+            }
+        }
 
         return $access_token;
     }
