@@ -30,6 +30,8 @@ use OAuth2\Exceptions\RevokedAccessTokenException;
 use OAuth2\OAuth2Protocol;
 use OAuth2\Services\ITokenService;
 use Services\OAuth2\TokenService;
+use ReflectionProperty;
+use Tests\Concurrency\HookedCacheService;
 use Tests\Traits\OAuth2CodeFlow;
 use RuntimeException;
 use Utils\Services\IAuthService;
@@ -511,5 +513,91 @@ final class TokenRevocationRaceTest extends OpenStackIDBaseTestCase
         }
 
         $this->assertFalse(app(ICacheService::class)->exists($hashed_value));
+    }
+
+    /**
+     * @return HookedCacheService the cache service the token service uses, wrapped so a test can run something
+     *                            right before a reader stores the entry it read from the DB
+     */
+    private function hookTheCacheOfTheTokenService(): HookedCacheService
+    {
+        $token_service = app(ITokenService::class);
+        $property = new ReflectionProperty($token_service, 'cache_service');
+        $property->setAccessible(true);
+        $hooked = new HookedCacheService($property->getValue($token_service));
+        $property->setValue($token_service, $hooked);
+        return $hooked;
+    }
+
+    private function revokeAllTheTokensOfTheUserFromAnotherProcess(): void
+    {
+        $process = proc_open(
+            [PHP_BINARY, base_path('tests/Concurrency/run_step.php'), 'revoke_all', json_encode(['user_id' => $this->user->getId()])],
+            [1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
+            $pipes,
+            base_path(),
+            array_merge(getenv(), ['APP_ENV' => 'testing', 'SSL_ENABLED' => 'false', 'XDEBUG_MODE' => 'off'])
+        );
+        $output = stream_get_contents($pipes[1]);
+        $errors = stream_get_contents($pipes[2]);
+        proc_close($process);
+        $this->assertStringContainsString('"status":"done"', $output, sprintf("the revocation failed:\n%s\n%s", $output, $errors));
+    }
+
+    /**
+     * A reader that read the row before the revocation committed, and was paused before it stored its entry,
+     * must not make the token visible on the cache after the revocation returned: neither for good nor for a
+     * moment (a second reader that hits the cache does not check the revoked mark).
+     */
+    public function testReaderPausedBeforeStoringTheEntryCannotPublishARevokedAccessToken(): void
+    {
+        [$access_token] = $this->issueTokens();
+        $hashed_value = hash('sha256', $access_token);
+        $token_service = app(ITokenService::class);
+        $cache = app(ICacheService::class);
+
+        $cache->delete($hashed_value);
+        $hooked = $this->hookTheCacheOfTheTokenService();
+        $visible_after_the_revocation = null;
+        $hooked->before_conditional_store = function () use ($hashed_value, $cache, &$visible_after_the_revocation) {
+            // the reader has read the row; the revocation commits and returns before it stores
+            $this->revokeAllTheTokensOfTheUserFromAnotherProcess();
+            $visible_after_the_revocation = $cache->exists($hashed_value);
+        };
+
+        try {
+            $token_service->getAccessToken($access_token);
+            $this->fail('the paused reader must not be served a revoked token');
+        } catch (RevokedAccessTokenException $ex) {
+            $this->assertStringContainsString('is revoked', $ex->getMessage());
+        }
+
+        $this->assertNotNull($visible_after_the_revocation, 'the revocation did not run before the store');
+        $this->assertFalse($cache->exists($hashed_value), 'the revoked access token was published on the cache');
+
+        // a second reader finds nothing to hit, and the DB has no row
+        $response = $this->introspect($access_token);
+        $this->assertNotEquals(200, $response->getStatusCode());
+    }
+
+    public function testConditionalStoreOfAHashIsRefusedWhileTheBlockingKeyExists(): void
+    {
+        $cache = app(ICacheService::class);
+        $name = 'test.hash.' . uniqid();
+        $blocking_key = 'test.blocking.' . uniqid();
+        $values = ['user_id' => 7, 'scope' => 'a b', 'refresh_token' => ''];
+
+        $cache->setSingleValue($blocking_key, 1, 60);
+        $this->assertFalse($cache->storeHashUnlessKeyExists($name, $values, 60, $blocking_key));
+        $this->assertFalse($cache->exists($name));
+
+        $cache->delete($blocking_key);
+        $this->assertTrue($cache->storeHashUnlessKeyExists($name, $values, 60, $blocking_key));
+        $this->assertEquals(['user_id' => '7', 'scope' => 'a b', 'refresh_token' => ''], $cache->getHash($name, array_keys($values)));
+        $this->assertGreaterThan(0, $cache->ttl($name));
+
+        // an existing hash is not overwritten
+        $this->assertFalse($cache->storeHashUnlessKeyExists($name, ['user_id' => 8], 60, $blocking_key));
+        $cache->delete($name);
     }
 }
