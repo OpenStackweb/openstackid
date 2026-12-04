@@ -117,6 +117,15 @@ final class TokenService extends AbstractService implements ITokenService
      */
     const MinRefreshedAccessTokenLifetime = 300;
 
+    /**
+     * floor (seconds) for the lifetime of the mark of a revoked access token, whatever is configured (the server
+     * config form asks for 600 at least, but the server accepts any integer). Besides telling "revoked" from
+     * "unknown" once the row is gone, the mark is what refuses the cache entry of a reader that read the row before
+     * the revocation committed (see storeAccessTokenDBOnCache): it must outlive that read, which lasts a fraction
+     * of a request.
+     */
+    const MinAccessTokenRevokedMarkLifetime = 600;
+
     const ClientRefreshTokensQty = '.rtokens.qty';
     const ClientRefreshTokensQtyLifetime = 86400;
 
@@ -1540,7 +1549,11 @@ final class TokenService extends AbstractService implements ITokenService
         (
             $this->getAccessTokenRevokedKey($at_hash),
             $this->getAccessTokenRevokedKey($at_hash),
-            $this->configuration_service->getConfigValue('OAuth2.AccessToken.Revoked.Lifetime')
+            max
+            (
+                intval($this->configuration_service->getConfigValue('OAuth2.AccessToken.Revoked.Lifetime')),
+                self::MinAccessTokenRevokedMarkLifetime
+            )
         );
     }
 
