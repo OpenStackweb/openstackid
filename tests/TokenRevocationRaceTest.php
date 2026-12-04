@@ -12,13 +12,16 @@
  * limitations under the License.
  **/
 
+use App\Jobs\AddUserAction;
 use Doctrine\DBAL\Driver\PDO\Exception as PDODriverException;
 use Doctrine\DBAL\Exception\DeadlockException;
 use Doctrine\ORM\Event\OnFlushEventArgs;
 use Doctrine\ORM\Events;
+use Illuminate\Contracts\Bus\Dispatcher as BusDispatcher;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Session;
 use LaravelDoctrine\ORM\Facades\EntityManager;
+use Mockery;
 use Models\OAuth2\AccessToken as AccessTokenDB;
 use Models\OAuth2\RefreshToken as RefreshTokenDB;
 use OAuth2\Exceptions\InvalidGrantTypeException;
@@ -333,5 +336,39 @@ final class TokenRevocationRaceTest extends OpenStackIDBaseTestCase
 
         $this->refresh($refresh_token);
         $this->assertResponseStatus(400);
+    }
+
+    /**
+     * The audit of the renewal is queued once the issuance is committed. A queue that rejects it must not
+     * fail the response: with rotation the former refresh token is void already, and the client would be left
+     * without the new one.
+     */
+    public function testQueueFailureOnTheRenewalAuditDoesNotLoseTheCommittedRotation(): void
+    {
+        [, $former_refresh_token] = $this->issueTokens();
+
+        $real = app(BusDispatcher::class);
+        $failing = Mockery::mock($real)->makePartial();
+        $failing->shouldReceive('dispatch')->andReturnUsing(function ($job) use ($real) {
+            if ($job instanceof AddUserAction && str_contains(serialize($job), 'Access token renewed'))
+                throw new RuntimeException('the audit queue is down');
+            return $real->dispatch($job);
+        });
+        $this->app->instance(BusDispatcher::class, $failing);
+
+        $response = $this->refresh($former_refresh_token);
+
+        $this->assertResponseStatus(200);
+        $content = json_decode($response->getContent());
+        $this->assertNotEmpty($content->access_token);
+        $this->assertNotEmpty($content->refresh_token);
+        $this->assertEquals(
+            1,
+            DB::table('oauth2_refresh_token')->where('value', hash('sha256', $former_refresh_token))->value('void')
+        );
+        $this->assertEquals(
+            0,
+            DB::table('oauth2_refresh_token')->where('value', hash('sha256', $content->refresh_token))->value('void')
+        );
     }
 }
