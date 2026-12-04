@@ -22,6 +22,7 @@ use App\Services\Auth\IUserService;
 use App\Strategies\OTP\OTPChannelStrategyFactory;
 use App\Strategies\OTP\OTPTypeBuilderStrategyFactory;
 use Auth\Exceptions\AuthenticationException;
+use Auth\Repositories\IUserRepository;
 use Auth\User;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Config;
@@ -41,6 +42,7 @@ use Models\OAuth2\AccessToken as AccessTokenDB;
 use Models\OAuth2\RefreshToken as RefreshTokenDB;
 use OAuth2\Builders\IdTokenBuilder;
 use OAuth2\Exceptions\AbsentClientException;
+use OAuth2\Exceptions\AccessDeniedException;
 use OAuth2\Exceptions\AbsentCurrentUserException;
 use OAuth2\Exceptions\ExpiredAccessTokenException;
 use OAuth2\Exceptions\InvalidAccessTokenException;
@@ -220,6 +222,11 @@ final class TokenService extends AbstractService implements ITokenService
     private $cached_by_issuance = null;
 
     /**
+     * @var IUserRepository
+     */
+    private $user_repository;
+
+    /**
      * TokenService constructor.
      * @param IClientService $client_service
      * @param ILockManagerService $lock_manager_service
@@ -241,6 +248,7 @@ final class TokenService extends AbstractService implements ITokenService
      * @param IApiScopeService $scope_service
      * @param IUserService $user_service
      * @param ITransactionService $tx_service
+     * @param IUserRepository $user_repository
      */
     public function __construct
     (
@@ -264,7 +272,8 @@ final class TokenService extends AbstractService implements ITokenService
         IUserIPHelperProvider       $ip_helper,
         IApiScopeService            $scope_service,
         IUserService                $user_service,
-        ITransactionService         $tx_service
+        ITransactionService         $tx_service,
+        IUserRepository             $user_repository
     )
     {
         parent::__construct($tx_service);
@@ -289,6 +298,7 @@ final class TokenService extends AbstractService implements ITokenService
         $this->scope_service = $scope_service;
         $this->user_service = $user_service;
         $this->otp_repository = $otp_repository;
+        $this->user_repository = $user_repository;
 
         Event::listen('oauth2.client.delete', function ($client_id) {
             $this->revokeClientRelatedTokens($client_id);
@@ -328,6 +338,33 @@ final class TokenService extends AbstractService implements ITokenService
         } finally {
             $this->cached_by_issuance = null;
         }
+    }
+
+    /**
+     * Locks the owner of the tokens being issued (see IUserRepository::getByIdForUpdate) and checks that it is
+     * still active, inside the transaction of the issuance: a deactivation (lock or "Active" unchecked) or a
+     * revocation of the tokens of the owner waits for the issuance to commit, and an issuance that starts after
+     * a deactivation sees the owner inactive.
+     * @param int|null $user_id null for the tokens issued to a client only
+     * @param string $error_message sprintf format of the error when the owner is not active
+     * @param string $error_class the OAuth2 exception to throw when the owner is not active
+     * @return User|null
+     */
+    private function lockActiveOwner
+    (
+        ?int   $user_id,
+        string $error_message,
+        string $error_class = InvalidGrantTypeException::class
+    ): ?User
+    {
+        if (is_null($user_id)) return null;
+
+        $owner = $this->user_repository->getByIdForUpdate($user_id);
+        if (is_null($owner) || !$owner->isActive()) {
+            Log::warning(sprintf("TokenService::lockActiveOwner user %s is not active.", $user_id));
+            throw new $error_class($error_message);
+        }
+        return $owner;
     }
 
     private function trackCachedByIssuance(string $hashed_value, ?string $client_id): void
@@ -477,21 +514,14 @@ final class TokenService extends AbstractService implements ITokenService
             //oauth2 client id
             $client_id = $access_token->getClientId();
             $user_id = $access_token->getUserId();
-            $client = $this->client_repository->getClientById($client_id);
-            $user = $this->auth_service->getUserById($user_id);
-
             // an authorization code issued before the owner was locked (deactivated) must not be
             // exchanged for tokens once the lock is in place
-            if (!is_null($user_id) && (is_null($user) || !$user->isActive())) {
-                throw new InvalidGrantTypeException
-                (
-                    sprintf
-                    (
-                        "Owner of authorization code %s is not active.",
-                        $auth_code->getValue()
-                    )
-                );
-            }
+            $user = $this->lockActiveOwner
+            (
+                is_null($user_id) ? null : intval($user_id),
+                sprintf("Owner of authorization code %s is not active.", $auth_code->getValue())
+            );
+            $client = $this->client_repository->getClientById($client_id);
 
             // TODO; move to a factory
 
@@ -601,6 +631,14 @@ final class TokenService extends AbstractService implements ITokenService
             $value = $access_token->getValue();
             $hashed_value = Hash::compute('sha256', $value);
 
+            // implicit flow: the session of the owner was checked before, but the owner can be locked since
+            $user = $this->lockActiveOwner
+            (
+                is_null($user_id) ? null : intval($user_id),
+                sprintf("Owner of access token request for client %s is not active.", $client_id),
+                AccessDeniedException::class
+            );
+
             $this->storesAccessTokenOnCache($access_token);
 
             $client_id = $access_token->getClientId();
@@ -617,10 +655,8 @@ final class TokenService extends AbstractService implements ITokenService
 
             $access_token_db->setClient($client);
 
-            if (!is_null($user_id)) {
-                $user = $this->auth_service->getUserById($user_id);
+            if (!is_null($user))
                 $access_token_db->setOwner($user);
-            }
 
             $this->access_token_repository->add($access_token_db);
 
@@ -655,19 +691,11 @@ final class TokenService extends AbstractService implements ITokenService
             // a refresh token must not outlive the account that owns it: if the owner was locked
             // (deactivated) after the token was issued, the grant is no longer valid
             $owner_id = $refresh_token->getUserId();
-            if (!is_null($owner_id)) {
-                $owner = $this->auth_service->getUserById($owner_id);
-                if (is_null($owner) || !$owner->isActive()) {
-                    throw new InvalidGrantTypeException
-                    (
-                        sprintf
-                        (
-                            "Owner of refresh token %s is not active.",
-                            $refresh_token->getValue()
-                        )
-                    );
-                }
-            }
+            $owner = $this->lockActiveOwner
+            (
+                is_null($owner_id) ? null : intval($owner_id),
+                sprintf("Owner of refresh token %s is not active.", $refresh_token->getValue())
+            );
 
             $refresh_token_value = $refresh_token->getValue();
             $refresh_token_hashed_value = Hash::compute('sha256', $refresh_token_value);
@@ -731,11 +759,10 @@ final class TokenService extends AbstractService implements ITokenService
             $access_token_db->setRefreshToken($refresh_token_db);
             $access_token_db->setClient($client);
 
-            if (!is_null($user_id)) {
-                $user = $this->auth_service->getUserById($user_id);
-                $access_token_db->setOwner($user);
+            if (!is_null($owner)) {
+                $access_token_db->setOwner($owner);
                 $renewal_action = [
-                    $user->getId(),
+                    $owner->getId(),
                     sprintf("Access token renewed from Refresh Token %s Client %s", $refresh_token_db->getId(), $client_id)
                 ];
             }
@@ -1085,8 +1112,12 @@ final class TokenService extends AbstractService implements ITokenService
             $hashed_value = Hash::compute('sha256', $value);
             $client_id = $refresh_token->getClientId();
             $user_id = $refresh_token->getUserId();
+            $user = $this->lockActiveOwner
+            (
+                is_null($user_id) ? null : intval($user_id),
+                sprintf("Owner of the refresh token for client %s is not active.", $client_id)
+            );
             $client = $this->client_repository->getClientById($client_id);
-            $user = $this->auth_service->getUserById($user_id);
 
             // todo: move to a factory
             $refresh_token_db = new RefreshTokenDB;
@@ -2000,7 +2031,14 @@ final class TokenService extends AbstractService implements ITokenService
                 $access_token_db->setScope($access_token->getScope());
                 $access_token_db->setAudience($access_token->getAudience());
                 $access_token_db->setClient($client);
-                $access_token_db->setOwner($this->auth_service->getCurrentUser());
+                // loginWithOTP checked the user before this transaction: check it again under the lock
+                $owner = $this->lockActiveOwner
+                (
+                    $this->auth_service->getCurrentUser()->getId(),
+                    "User is not active.",
+                    InvalidOTPException::class
+                );
+                $access_token_db->setOwner($owner);
 
                 $this->access_token_repository->add($access_token_db);
 

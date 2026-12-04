@@ -45,4 +45,14 @@ interface IUserRepository extends IBaseRepository
     public function getByVerificationEmailToken(string $token):?User;
 
     public function getByIdWithGroups(int $id): ?User;
+
+    /**
+     * Loads the user with a PESSIMISTIC_WRITE row lock, held until the running transaction ends, and its
+     * current state from the DB (also when the entity was already loaded). Requires an active transaction.
+     * Every issuance of tokens and every deactivation or revocation of the tokens of a user takes this lock
+     * first, so they run one after the other for the same user.
+     * @param int $id
+     * @return User|null
+     */
+    public function getByIdForUpdate(int $id): ?User;
 } 
