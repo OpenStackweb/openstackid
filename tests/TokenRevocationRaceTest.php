@@ -16,6 +16,7 @@ use App\Jobs\AddUserAction;
 use Doctrine\DBAL\Driver\PDO\Exception as PDODriverException;
 use Doctrine\DBAL\Exception\DeadlockException;
 use Doctrine\ORM\Event\OnFlushEventArgs;
+use Doctrine\ORM\Event\PrePersistEventArgs;
 use Doctrine\ORM\Events;
 use Illuminate\Contracts\Bus\Dispatcher as BusDispatcher;
 use Illuminate\Support\Facades\DB;
@@ -73,6 +74,28 @@ final class TokenRevocationRaceTest extends OpenStackIDBaseTestCase
     }
 
     /**
+     * Records the (hashed) value of every access token persisted from now on, the ones of attempts that are rolled
+     * back included. A rolled back attempt resets the entity manager and with it this listener, so what an attempt
+     * persisted before the failure is what is recorded.
+     * @return object with the public array $hashes
+     */
+    private function recordPersistedAccessTokens(): object
+    {
+        $recorder = new class {
+            public array $hashes = [];
+
+            public function prePersist(PrePersistEventArgs $args): void
+            {
+                $entity = $args->getObject();
+                if ($entity instanceof AccessTokenDB)
+                    $this->hashes[] = $entity->getValue();
+            }
+        };
+        EntityManager::getEventManager()->addEventListener([Events::prePersist], $recorder);
+        return $recorder;
+    }
+
+    /**
      * Makes the next flush that inserts an access token fail with a deadlock, once, as a concurrent
      * transaction would (the transaction service rolls back and retries the whole issuance).
      */
@@ -111,12 +134,23 @@ final class TokenRevocationRaceTest extends OpenStackIDBaseTestCase
         [, $refresh_token] = $this->issueTokens();
         $cached_before = $this->cachedAccessTokensOfTheClient();
 
+        $recorder = $this->recordPersistedAccessTokens();
         $this->failNextAccessTokenInsertWithADeadlock();
         $response = $this->refresh($refresh_token);
 
         // the retry issued the tokens
         $this->assertResponseStatus(200);
         $access_token = json_decode($response->getContent())->access_token;
+
+        // the access token of the rolled back attempt is gone from the cache itself (getAccessToken reads the hash
+        // directly), not only from the index of the client
+        $this->assertCount(1, $recorder->hashes, 'the rolled back attempt persisted its access token');
+        $this->assertNotEquals(hash('sha256', $access_token), $recorder->hashes[0]);
+        $this->assertFalse(
+            app(ICacheService::class)->exists($recorder->hashes[0]),
+            'the access token of the rolled back attempt is still on the cache'
+        );
+        $this->assertFalse($this->isStoredOnTheDB($recorder->hashes[0]));
 
         $cached_now = array_values(array_diff($this->cachedAccessTokensOfTheClient(), $cached_before));
         foreach ($cached_now as $hashed_value) {
@@ -268,9 +302,17 @@ final class TokenRevocationRaceTest extends OpenStackIDBaseTestCase
         $access_tokens_before = DB::table('oauth2_access_token')->count();
         $cached_before = $this->cachedAccessTokensOfTheClient();
 
+        $recorder = $this->recordPersistedAccessTokens();
         $this->failNextInsertOf(RefreshTokenDB::class, new RuntimeException('the new refresh token cannot be stored'));
         $this->refresh($former_refresh_token);
         $this->assertResponseStatus(400);
+
+        // the access token of the failed attempt is gone from the cache itself, not only from the index of the client
+        $this->assertCount(1, $recorder->hashes, 'the failed attempt persisted its access token');
+        $this->assertFalse(
+            app(ICacheService::class)->exists($recorder->hashes[0]),
+            'the access token of the failed rotation is still on the cache'
+        );
 
         $this->assertEquals($access_tokens_before, DB::table('oauth2_access_token')->count());
         $this->assertEquals([], array_values(array_diff($this->cachedAccessTokensOfTheClient(), $cached_before)));
