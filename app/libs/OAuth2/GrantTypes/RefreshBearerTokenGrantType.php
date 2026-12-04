@@ -155,7 +155,7 @@ final class RefreshBearerTokenGrantType extends AbstractGrantType
         }
 
         $new_refresh_token = null;
-        $access_token = $this->token_service->createAccessTokenFromRefreshToken($refresh_token, $scope);
+        $rotate = $this->current_client->useRotateRefreshTokenPolicy();
         /*
          * the authorization server could employ refresh token
          * rotation in which a new refresh token is issued with every access
@@ -164,10 +164,11 @@ final class RefreshBearerTokenGrantType extends AbstractGrantType
          * compromised and subsequently used by both the attacker and the
          * legitimate client, one of them will present an invalidated refresh
          * token, which will inform the authorization server of the breach.
+         * The new refresh token is issued, and the former one invalidated, together with the access token.
          */
-        if ($this->current_client->useRotateRefreshTokenPolicy()) {
-            $new_refresh_token = $this->token_service->createRefreshToken($access_token, true);
-            $this->token_service->invalidateRefreshToken($refresh_token_value);
+        $access_token = $this->token_service->createAccessTokenFromRefreshToken($refresh_token, $scope, $rotate);
+        if ($rotate) {
+            $new_refresh_token = $access_token->getRefreshToken();
         }
 
         // add id token on response ( new id token )

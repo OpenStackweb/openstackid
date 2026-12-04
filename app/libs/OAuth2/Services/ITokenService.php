@@ -79,9 +79,11 @@ interface ITokenService {
      *  Access Token
      * @param RefreshToken $refresh_token
      * @param null $scope
+     * @param bool $rotate issue a new refresh token (set on the returned access token) and invalidate the given
+     *                     one, in the same transaction as the access token
      * @return mixed
      */
-    public function createAccessTokenFromRefreshToken(RefreshToken $refresh_token, $scope=null);
+    public function createAccessTokenFromRefreshToken(RefreshToken $refresh_token, $scope=null, bool $rotate = false);
 
     /**
      * Retrieves a given Access Token
