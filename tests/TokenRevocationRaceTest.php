@@ -600,4 +600,43 @@ final class TokenRevocationRaceTest extends OpenStackIDBaseTestCase
         $this->assertFalse($cache->storeHashUnlessKeyExists($name, ['user_id' => 8], 60, $blocking_key));
         $cache->delete($name);
     }
+
+    /**
+     * The mark of a revoked access token must outlive the reads that were running when it was revoked, whatever
+     * the configured lifetime: the server accepts any integer, and a mark that expires in a second would let a
+     * reader that is slower than that publish the revoked token (the atomic store only looks at the mark).
+     */
+    public function testRevokedMarkOutlivesAnyConfiguredLifetimeBelowTheFloor(): void
+    {
+        $token_service = app(ITokenService::class);
+        $cache = app(ICacheService::class);
+
+        foreach ([1, 0, -5] as $configured) {
+            $_ENV['access.token.revoked.lifetime'] = $configured;
+            try {
+                $hashed_value = hash('sha256', uniqid('revoked', true));
+                $token_service->markAccessTokenAsRevoked($hashed_value);
+                $ttl = $cache->ttl('access.token:revoked:' . $hashed_value);
+                $this->assertGreaterThan(
+                    TokenService::MinAccessTokenRevokedMarkLifetime - 10,
+                    $ttl,
+                    sprintf('configured lifetime %d left a mark that expires in %d seconds', $configured, $ttl)
+                );
+                $cache->delete('access.token:revoked:' . $hashed_value);
+            } finally {
+                unset($_ENV['access.token.revoked.lifetime']);
+            }
+        }
+
+        // a configured lifetime above the floor is honored
+        $_ENV['access.token.revoked.lifetime'] = 7200;
+        try {
+            $hashed_value = hash('sha256', uniqid('revoked', true));
+            $token_service->markAccessTokenAsRevoked($hashed_value);
+            $this->assertGreaterThan(7000, $cache->ttl('access.token:revoked:' . $hashed_value));
+            $cache->delete('access.token:revoked:' . $hashed_value);
+        } finally {
+            unset($_ENV['access.token.revoked.lifetime']);
+        }
+    }
 }
