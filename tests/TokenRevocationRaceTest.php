@@ -20,11 +20,13 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Session;
 use LaravelDoctrine\ORM\Facades\EntityManager;
 use Models\OAuth2\AccessToken as AccessTokenDB;
+use Models\OAuth2\RefreshToken as RefreshTokenDB;
 use OAuth2\Exceptions\InvalidGrantTypeException;
 use OAuth2\OAuth2Protocol;
 use OAuth2\Services\ITokenService;
 use Services\OAuth2\TokenService;
 use Tests\Traits\OAuth2CodeFlow;
+use RuntimeException;
 use Utils\Services\IAuthService;
 use Utils\Services\ICacheService;
 
@@ -39,29 +41,43 @@ final class TokenRevocationRaceTest extends OpenStackIDBaseTestCase
     use OAuth2CodeFlow;
 
     /**
-     * Makes the next flush that inserts an access token fail with a deadlock, once, as a concurrent
-     * transaction would (the transaction service rolls back and retries the whole issuance).
+     * Makes the next flush that inserts an entity of the given class fail, once.
+     * @param string $entity_class
+     * @param \Throwable $failure
      */
-    private function failNextAccessTokenInsertWithADeadlock(): void
+    private function failNextInsertOf(string $entity_class, \Throwable $failure): void
     {
-        $listener = new class {
-            public bool $thrown = false;
+        $listener = new class($entity_class, $failure) {
+            private bool $thrown = false;
+
+            public function __construct(private string $entity_class, private \Throwable $failure)
+            {
+            }
 
             public function onFlush(OnFlushEventArgs $args): void
             {
                 if ($this->thrown) return;
                 foreach ($args->getObjectManager()->getUnitOfWork()->getScheduledEntityInsertions() as $entity) {
-                    if ($entity instanceof AccessTokenDB) {
+                    if ($entity instanceof $this->entity_class) {
                         $this->thrown = true;
-                        throw new DeadlockException(
-                            PDODriverException::new(new \PDOException('Deadlock found when trying to get lock')),
-                            null
-                        );
+                        throw $this->failure;
                     }
                 }
             }
         };
         EntityManager::getEventManager()->addEventListener([Events::onFlush], $listener);
+    }
+
+    /**
+     * Makes the next flush that inserts an access token fail with a deadlock, once, as a concurrent
+     * transaction would (the transaction service rolls back and retries the whole issuance).
+     */
+    private function failNextAccessTokenInsertWithADeadlock(): void
+    {
+        $this->failNextInsertOf(
+            AccessTokenDB::class,
+            new DeadlockException(PDODriverException::new(new \PDOException('Deadlock found when trying to get lock')), null)
+        );
     }
 
     /**
@@ -203,5 +219,63 @@ final class TokenRevocationRaceTest extends OpenStackIDBaseTestCase
         }
 
         $this->assertEquals($access_tokens_before, DB::table('oauth2_access_token')->count());
+    }
+
+    // -------------------------------------------------------------------------
+    // Refresh token rotation
+    // -------------------------------------------------------------------------
+
+    /**
+     * With rotation the refresh issues the access token and the new refresh token, and voids the former one.
+     */
+    public function testRotationLinksTheNewAccessTokenToTheNewRefreshTokenAndVoidsTheFormerOne(): void
+    {
+        [, $former_refresh_token] = $this->issueTokens();
+
+        $response = $this->refresh($former_refresh_token);
+        $this->assertResponseStatus(200);
+        $content = json_decode($response->getContent());
+        $this->assertNotEmpty($content->refresh_token);
+        $this->assertNotEquals($former_refresh_token, $content->refresh_token);
+
+        $former = DB::table('oauth2_refresh_token')->where('value', hash('sha256', $former_refresh_token))->first();
+        $new = DB::table('oauth2_refresh_token')->where('value', hash('sha256', $content->refresh_token))->first();
+        $this->assertEquals(1, $former->void);
+        $this->assertEquals(0, $new->void);
+        $this->assertEquals(
+            $new->id,
+            DB::table('oauth2_access_token')->where('value', hash('sha256', $content->access_token))->value('refresh_token_id')
+        );
+
+        // the former refresh token cannot be used again (replay)
+        $response = $this->refresh($former_refresh_token);
+        $this->assertResponseStatus(400);
+        $this->assertEquals(OAuth2Protocol::OAuth2Protocol_Error_InvalidGrant, json_decode($response->getContent())->error);
+    }
+
+    /**
+     * The access token, the new refresh token and the invalidation of the former one are one transaction:
+     * when issuing the new refresh token fails, no access token is left alive and the former refresh token
+     * still works.
+     */
+    public function testFailedRotationIssuesNothing(): void
+    {
+        [, $former_refresh_token] = $this->issueTokens();
+        $access_tokens_before = DB::table('oauth2_access_token')->count();
+        $cached_before = $this->cachedAccessTokensOfTheClient();
+
+        $this->failNextInsertOf(RefreshTokenDB::class, new RuntimeException('the new refresh token cannot be stored'));
+        $this->refresh($former_refresh_token);
+        $this->assertResponseStatus(400);
+
+        $this->assertEquals($access_tokens_before, DB::table('oauth2_access_token')->count());
+        $this->assertEquals([], array_values(array_diff($this->cachedAccessTokensOfTheClient(), $cached_before)));
+        $this->assertEquals(
+            0,
+            DB::table('oauth2_refresh_token')->where('value', hash('sha256', $former_refresh_token))->value('void')
+        );
+
+        $this->refresh($former_refresh_token);
+        $this->assertResponseStatus(200);
     }
 }

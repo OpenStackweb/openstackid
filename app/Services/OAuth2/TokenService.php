@@ -671,9 +671,10 @@ final class TokenService extends AbstractService implements ITokenService
     /**
      * @param RefreshToken $refresh_token
      * @param null $scope
+     * @param bool $rotate
      * @return AccessToken|void
      */
-    public function createAccessTokenFromRefreshToken(RefreshToken $refresh_token, $scope = null)
+    public function createAccessTokenFromRefreshToken(RefreshToken $refresh_token, $scope = null, bool $rotate = false)
     {
 
         // the user action is dispatched once the issuance is committed, not on every attempt
@@ -683,6 +684,7 @@ final class TokenService extends AbstractService implements ITokenService
         $access_token = $this->issueInTransaction(function () use (
             $refresh_token,
             $scope,
+            $rotate,
             &$renewal_action
         ) {
 
@@ -786,6 +788,15 @@ final class TokenService extends AbstractService implements ITokenService
                 $client_id . TokenService::ClientAccessTokensQty,
                 TokenService::ClientAccessTokensQtyLifetime
             );
+
+            // rotation: the new refresh token and the invalidation of the former one are part of this issuance,
+            // so a revocation of the tokens of the owner (which waits for it) finds them all, and a failure
+            // leaves neither a new access token without its refresh token nor two valid refresh tokens
+            if ($rotate) {
+                $this->createRefreshToken($access_token, true);
+                $refresh_token_db->setVoid();
+            }
+
             return $access_token;
         });
 
