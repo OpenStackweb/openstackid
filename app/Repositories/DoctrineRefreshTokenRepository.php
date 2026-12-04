@@ -86,6 +86,25 @@ class DoctrineRefreshTokenRepository extends AbstractDoctrineOAuth2TokenReposito
     }
 
     /**
+     * @param int $user_id
+     * @return RefreshToken[]
+     */
+    function getAllNotVoidByOwnerId(int $user_id):array
+    {
+        return $this->getEntityManager()
+            ->createQueryBuilder()
+            ->select("e")
+            ->from($this->getBaseEntity(), "e")
+            ->join("e.owner", "owner")
+            ->where("owner.id = (:owner_id)")
+            ->andWhere("e.void = 0")
+            ->setParameter("owner_id", $user_id)
+            ->getQuery()
+            ->setHint(Query::HINT_REFRESH, true)
+            ->execute();
+    }
+
+    /**
      * @param string $hashed_value
      * @return RefreshToken|null
      */

@@ -75,6 +75,13 @@ interface IAccessTokenRepository extends IBaseRepository
     function getByRefreshToken(int $refresh_token_id):array;
 
     /**
+     * Every access token of the user (expired ones included), read from the DB.
+     * @param int $user_id
+     * @return AccessToken[]
+     */
+    function getAllByOwnerId(int $user_id):array;
+
+    /**
      * @param int $user_id
      * @param int $client_identifier
      * @return int

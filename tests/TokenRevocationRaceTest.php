@@ -278,4 +278,60 @@ final class TokenRevocationRaceTest extends OpenStackIDBaseTestCase
         $this->refresh($former_refresh_token);
         $this->assertResponseStatus(200);
     }
+
+    // -------------------------------------------------------------------------
+    // Revocation of all the tokens of a user
+    // -------------------------------------------------------------------------
+
+    /**
+     * Stores a copy of the given token row with a new value from another connection, as a concurrent issuance
+     * committing would, without touching the entity manager of this process.
+     * @return string the hashed value of the copy
+     */
+    private function commitACopyFromAnotherConnection(string $table, string $hashed_value): string
+    {
+        $row = (array)DB::table($table)->where('value', $hashed_value)->first();
+        unset($row['id']);
+        $row['value'] = hash('sha256', uniqid('concurrent', true));
+        DB::table($table)->insert($row);
+        return $row['value'];
+    }
+
+    /**
+     * revokeUsersToken reads the tokens of the user from the DB when it runs, not from the collections of the
+     * user loaded before (a long running queue worker keeps them): the tokens committed in between, as the
+     * ones of a refresh that was running, are revoked too.
+     */
+    public function testRevokingAllTokensOfAUserCoversTheTokensCommittedAfterTheUserWasLoaded(): void
+    {
+        [$access_token, $refresh_token] = $this->issueTokens();
+
+        // the user and its tokens are loaded now
+        $this->assertCount(1, $this->user->getRefreshTokens()->toArray());
+        $this->assertCount(1, $this->user->getAccessTokens()->toArray());
+
+        // an issuance commits afterwards
+        $concurrent_refresh_token = $this->commitACopyFromAnotherConnection('oauth2_refresh_token', hash('sha256', $refresh_token));
+        $concurrent_access_token = $this->commitACopyFromAnotherConnection('oauth2_access_token', hash('sha256', $access_token));
+
+        app(ITokenService::class)->revokeUsersToken($this->user->getId());
+
+        $this->assertEquals(
+            1,
+            DB::table('oauth2_refresh_token')->where('value', $concurrent_refresh_token)->value('void'),
+            'the refresh token committed after the user was loaded is still valid'
+        );
+        $this->assertFalse(
+            DB::table('oauth2_access_token')->where('value', $concurrent_access_token)->exists(),
+            'the access token committed after the user was loaded is still valid'
+        );
+        $this->assertEquals(0, DB::table('oauth2_access_token')->where('user_id', $this->user->getId())->count());
+        $this->assertEquals(
+            0,
+            DB::table('oauth2_refresh_token')->where('user_id', $this->user->getId())->where('void', 0)->count()
+        );
+
+        $this->refresh($refresh_token);
+        $this->assertResponseStatus(400);
+    }
 }
