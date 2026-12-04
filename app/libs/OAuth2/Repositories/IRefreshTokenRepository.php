@@ -55,4 +55,14 @@ interface IRefreshTokenRepository extends IBaseRepository
      * @return RefreshToken|null
      */
     function getByValue(string $hashed_value):?RefreshToken;
+
+    /**
+     * Loads the refresh token with a PESSIMISTIC_WRITE row lock, held until the running transaction ends, and its
+     * current state from the DB (never from the second level cache). Requires an active transaction.
+     * The refresh token grant and the revocation of a refresh token take this lock, so they run one after the
+     * other for the same refresh token.
+     * @param string $hashed_value
+     * @return RefreshToken|null
+     */
+    function getByValueForUpdate(string $hashed_value):?RefreshToken;
 }

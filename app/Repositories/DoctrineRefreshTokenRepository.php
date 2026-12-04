@@ -11,6 +11,8 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  **/
+use Doctrine\DBAL\LockMode;
+use Doctrine\ORM\Query;
 use Models\OAuth2\RefreshToken;
 use OAuth2\Repositories\IRefreshTokenRepository;
 use utils\DoctrineFilterMapping;
@@ -61,6 +63,26 @@ class DoctrineRefreshTokenRepository extends AbstractDoctrineOAuth2TokenReposito
     function getByValue(string $hashed_value):?RefreshToken
     {
         return $this->findOneBy(['value' => $hashed_value]);
+    }
+
+    /**
+     * @param string $hashed_value
+     * @return RefreshToken|null
+     */
+    function getByValueForUpdate(string $hashed_value):?RefreshToken
+    {
+        return $this->getEntityManager()
+            ->createQueryBuilder()
+            ->select("e")
+            ->from($this->getBaseEntity(), "e")
+            ->where("e.value = (:value)")
+            ->setParameter("value", trim($hashed_value))
+            ->setMaxResults(1)
+            ->getQuery()
+            ->setLockMode(LockMode::PESSIMISTIC_WRITE)
+            // an entity already in the identity map keeps the state loaded before unless it is refreshed
+            ->setHint(Query::HINT_REFRESH, true)
+            ->getOneOrNullResult();
     }
 
     /**

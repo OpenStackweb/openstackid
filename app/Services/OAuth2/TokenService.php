@@ -700,6 +700,17 @@ final class TokenService extends AbstractService implements ITokenService
             $refresh_token_value = $refresh_token->getValue();
             $refresh_token_hashed_value = Hash::compute('sha256', $refresh_token_value);
 
+            // the grant loaded the refresh token before this transaction (and maybe from the second level
+            // cache): read it again under its row lock, so a revocation that committed in between is seen and
+            // one that starts now waits for this issuance to commit (and then finds its access token)
+            $refresh_token_db = $this->refresh_token_repository->getByValueForUpdate($refresh_token_hashed_value);
+            if (is_null($refresh_token_db)) {
+                throw new InvalidGrantTypeException(sprintf("Refresh token %s does not exists.", $refresh_token_value));
+            }
+            if ($refresh_token_db->isVoid()) {
+                throw new InvalidGrantTypeException(sprintf("Refresh token %s is revoked or expired.", $refresh_token_value));
+            }
+
             //validate scope if present...
             if (!is_null($scope) && empty($scope)) {
                 $original_scope = $refresh_token->getScope();
@@ -755,7 +766,6 @@ final class TokenService extends AbstractService implements ITokenService
             $access_token_db->setAudience($access_token->getAudience());
 
             //save relationships
-            $refresh_token_db = $this->refresh_token_repository->getByValue($refresh_token_hashed_value);
             $access_token_db->setRefreshToken($refresh_token_db);
             $access_token_db->setClient($client);
 
@@ -1556,7 +1566,9 @@ final class TokenService extends AbstractService implements ITokenService
         return $this->tx_service->transaction(function () use ($value, $is_hashed, $current_user) {
             Log::debug(sprintf("TokenService::invalidateRefreshToken value %s is_hashed %b", $value, $is_hashed));
             $hashed_value = !$is_hashed ? Hash::compute('sha256', $value) : $value;
-            $refresh_token = $this->refresh_token_repository->getByValue($hashed_value);
+            // under the row lock the refresh token grant takes: a refresh of this token running now commits
+            // before it is voided, so the access tokens it issued are found and revoked afterwards
+            $refresh_token = $this->refresh_token_repository->getByValueForUpdate($hashed_value);
             if (is_null($refresh_token)) {
                 Log::debug(sprintf("TokenService::invalidateRefreshToken refresh token %s not found", $value));
                 return false;
