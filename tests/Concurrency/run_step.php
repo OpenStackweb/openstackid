@@ -20,6 +20,7 @@
  *
  * steps:
  *  token_endpoint  {"params": {...}, "client_id": "...", "client_secret": "..."}  POST /oauth2/token
+ *  introspect      {"token": "...", "client_id": "...", "client_secret": "..."}  POST /oauth2/token/introspection
  *  revoke_all      {"user_id": 1}                                                  ITokenService::revokeUsersToken
  *  lock_and_revoke {"user_id": 1}         IUserService::lockUser, then the revocation the lock schedules
  */
@@ -42,6 +43,14 @@ try {
     switch ($step) {
         case 'token_endpoint':
             $request = Request::create('/oauth2/token', 'POST', $args['params'], [], [], [
+                'HTTP_AUTHORIZATION' => 'Basic ' . base64_encode($args['client_id'] . ':' . $args['client_secret']),
+                'REMOTE_ADDR'        => '127.0.0.1',
+            ]);
+            $response = $app->make(HttpKernel::class)->handle($request);
+            $result = ['status' => $response->getStatusCode(), 'body' => json_decode($response->getContent(), true)];
+            break;
+        case 'introspect':
+            $request = Request::create('/oauth2/token/introspection', 'POST', ['token' => $args['token']], [], [], [
                 'HTTP_AUTHORIZATION' => 'Basic ' . base64_encode($args['client_id'] . ':' . $args['client_secret']),
                 'REMOTE_ADDR'        => '127.0.0.1',
             ]);

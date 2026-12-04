@@ -981,6 +981,17 @@ final class TokenService extends AbstractService implements ITokenService
                         }
                         //reload on cache
                         $this->storeAccessTokenDBOnCache($access_token_db);
+
+                        // The row was read above, and a revocation can delete it (and the cache entry) before the
+                        // entry is stored: the entry would stay valid, because getAccessToken trusts the cache,
+                        // after the revocation returned. A revocation marks the token before it deletes the cache
+                        // entry, so checking the mark once the entry is stored leaves no order of events in which
+                        // the entry survives: if this store came first the revocation deletes it afterwards, if it
+                        // came later the mark is already there.
+                        if ($this->isAccessTokenRevoked($hashed_value)) {
+                            $this->cache_service->delete($hashed_value);
+                            throw new RevokedAccessTokenException(sprintf('Access token %s is revoked!', $value));
+                        }
                     });
                 }
 
@@ -1333,6 +1344,12 @@ final class TokenService extends AbstractService implements ITokenService
             }
 
             $client = $access_token_db->getClient();
+
+            // mark first, then delete the cache entry: a read that misses the cache while this transaction is open
+            // still finds the row and stores the token on the cache again, and it must find the mark when it checks
+            // after storing (see getAccessToken)
+            $this->markAccessTokenAsRevoked($hashed_value);
+
             //delete from cache
             $this->cache_service->delete($hashed_value);
             $this->cache_service->deleteMemberSet
@@ -1343,8 +1360,6 @@ final class TokenService extends AbstractService implements ITokenService
 
             //check on DB... and delete it
             $this->access_token_repository->delete($access_token_db);
-
-            $this->markAccessTokenAsRevoked($hashed_value);
 
             return true;
         });

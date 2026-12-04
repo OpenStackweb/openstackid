@@ -25,6 +25,7 @@ use Mockery;
 use Models\OAuth2\AccessToken as AccessTokenDB;
 use Models\OAuth2\RefreshToken as RefreshTokenDB;
 use OAuth2\Exceptions\InvalidGrantTypeException;
+use OAuth2\Exceptions\RevokedAccessTokenException;
 use OAuth2\OAuth2Protocol;
 use OAuth2\Services\ITokenService;
 use Services\OAuth2\TokenService;
@@ -370,5 +371,103 @@ final class TokenRevocationRaceTest extends OpenStackIDBaseTestCase
             0,
             DB::table('oauth2_refresh_token')->where('value', hash('sha256', $content->refresh_token))->value('void')
         );
+    }
+
+    // -------------------------------------------------------------------------
+    // Access token read from the DB while it is being revoked
+    // -------------------------------------------------------------------------
+
+    /**
+     * Introspects the access token from another process, which reads the DB on its own connection.
+     */
+    public function introspectFromAnotherProcess(string $access_token): array
+    {
+        $process = proc_open(
+            [PHP_BINARY, base_path('tests/Concurrency/run_step.php'), 'introspect', json_encode([
+                'token'         => $access_token,
+                'client_id'     => self::ClientId,
+                'client_secret' => self::ClientSecret,
+            ])],
+            [1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
+            $pipes,
+            base_path(),
+            array_merge(getenv(), ['APP_ENV' => 'testing', 'SSL_ENABLED' => 'false', 'XDEBUG_MODE' => 'off'])
+        );
+        $output = stream_get_contents($pipes[1]);
+        $errors = stream_get_contents($pipes[2]);
+        proc_close($process);
+        $lines = array_values(array_filter(array_map('trim', explode(PHP_EOL, $output))));
+        $result = json_decode(end($lines) ?: '', true);
+        $this->assertIsArray($result, sprintf("the introspection printed no outcome:\n%s\n%s", $output, $errors));
+        return $result;
+    }
+
+    /**
+     * A read that misses the cache while the revocation transaction is open finds the row (it commits later) and
+     * stores the token on the cache again: it must not stay valid once revokeUsersToken returned.
+     */
+    public function testAccessTokenReadWhileAllTheTokensOfTheUserAreRevokedDoesNotSurviveOnTheCache(): void
+    {
+        [$access_token] = $this->issueTokens();
+        $hashed_value = hash('sha256', $access_token);
+
+        $read = [];
+        $listener = new class($this, $access_token, $read) {
+            private bool $done = false;
+
+            public function __construct(private TokenRevocationRaceTest $test, private string $access_token, private array &$read)
+            {
+            }
+
+            public function onFlush(OnFlushEventArgs $args): void
+            {
+                if ($this->done) return;
+                foreach ($args->getObjectManager()->getUnitOfWork()->getScheduledEntityDeletions() as $entity) {
+                    if ($entity instanceof AccessTokenDB) {
+                        $this->done = true;
+                        // the cache entry is deleted already, the row is still committed
+                        $this->read = $this->test->introspectFromAnotherProcess($this->access_token);
+                        return;
+                    }
+                }
+            }
+        };
+        EntityManager::getEventManager()->addEventListener([Events::onFlush], $listener);
+
+        app(ITokenService::class)->revokeUsersToken($this->user->getId());
+
+        // the read ran in the middle of the revocation, with the row still committed
+        $this->assertArrayHasKey('status', $read, 'the read in the middle of the revocation did not run');
+
+        $this->assertFalse(
+            app(ICacheService::class)->exists($hashed_value),
+            'the access token read during the revocation is still on the cache'
+        );
+        $response = $this->introspect($access_token);
+        $this->assertNotEquals(200, $response->getStatusCode(), 'the access token read during the revocation is still valid');
+    }
+
+    /**
+     * A refill that read the row before the revocation committed can store its entry after the revocation
+     * deleted the entries; it finds the revoked mark (set before the delete) and drops its entry.
+     */
+    public function testRefillOfARevokedAccessTokenLeavesNothingOnTheCache(): void
+    {
+        [$access_token] = $this->issueTokens();
+        $hashed_value = hash('sha256', $access_token);
+        $token_service = app(ITokenService::class);
+
+        // the row is still there (the revocation has not committed) and the revocation already marked the token
+        app(ICacheService::class)->delete($hashed_value);
+        $token_service->markAccessTokenAsRevoked($hashed_value);
+
+        try {
+            $token_service->getAccessToken($access_token);
+            $this->fail('a token marked as revoked must not be served');
+        } catch (RevokedAccessTokenException $ex) {
+            $this->assertStringContainsString('is revoked', $ex->getMessage());
+        }
+
+        $this->assertFalse(app(ICacheService::class)->exists($hashed_value));
     }
 }
