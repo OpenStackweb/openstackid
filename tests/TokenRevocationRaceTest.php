@@ -1,0 +1,642 @@
+<?php namespace Tests;
+/**
+ * Copyright 2026 OpenStack Foundation
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ * http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ **/
+
+use App\Jobs\AddUserAction;
+use Doctrine\DBAL\Driver\PDO\Exception as PDODriverException;
+use Doctrine\DBAL\Exception\DeadlockException;
+use Doctrine\ORM\Event\OnFlushEventArgs;
+use Doctrine\ORM\Event\PrePersistEventArgs;
+use Doctrine\ORM\Events;
+use Illuminate\Contracts\Bus\Dispatcher as BusDispatcher;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Session;
+use LaravelDoctrine\ORM\Facades\EntityManager;
+use Mockery;
+use Models\OAuth2\AccessToken as AccessTokenDB;
+use Models\OAuth2\RefreshToken as RefreshTokenDB;
+use OAuth2\Exceptions\InvalidGrantTypeException;
+use OAuth2\Exceptions\RevokedAccessTokenException;
+use OAuth2\OAuth2Protocol;
+use OAuth2\Services\ITokenService;
+use Services\OAuth2\TokenService;
+use ReflectionProperty;
+use Tests\Concurrency\HookedCacheService;
+use Tests\Traits\OAuth2CodeFlow;
+use RuntimeException;
+use Utils\Services\IAuthService;
+use Utils\Services\ICacheService;
+
+/**
+ * Class TokenRevocationRaceTest
+ * A revocation (or a lock) that returns leaves no token alive, even when an issuance of tokens was running
+ * at the same time.
+ * @package Tests
+ */
+final class TokenRevocationRaceTest extends OpenStackIDBaseTestCase
+{
+    use OAuth2CodeFlow;
+
+    /**
+     * Makes the next flush that inserts an entity of the given class fail, once.
+     * @param string $entity_class
+     * @param \Throwable $failure
+     */
+    private function failNextInsertOf(string $entity_class, \Throwable $failure): void
+    {
+        $listener = new class($entity_class, $failure) {
+            private bool $thrown = false;
+
+            public function __construct(private string $entity_class, private \Throwable $failure)
+            {
+            }
+
+            public function onFlush(OnFlushEventArgs $args): void
+            {
+                if ($this->thrown) return;
+                foreach ($args->getObjectManager()->getUnitOfWork()->getScheduledEntityInsertions() as $entity) {
+                    if ($entity instanceof $this->entity_class) {
+                        $this->thrown = true;
+                        throw $this->failure;
+                    }
+                }
+            }
+        };
+        EntityManager::getEventManager()->addEventListener([Events::onFlush], $listener);
+    }
+
+    /**
+     * Records the (hashed) value of every access token persisted from now on, the ones of attempts that are rolled
+     * back included. A rolled back attempt resets the entity manager and with it this listener, so what an attempt
+     * persisted before the failure is what is recorded.
+     * @return object with the public array $hashes
+     */
+    private function recordPersistedAccessTokens(): object
+    {
+        $recorder = new class {
+            public array $hashes = [];
+
+            public function prePersist(PrePersistEventArgs $args): void
+            {
+                $entity = $args->getObject();
+                if ($entity instanceof AccessTokenDB)
+                    $this->hashes[] = $entity->getValue();
+            }
+        };
+        EntityManager::getEventManager()->addEventListener([Events::prePersist], $recorder);
+        return $recorder;
+    }
+
+    /**
+     * Makes the next flush that inserts an access token fail with a deadlock, once, as a concurrent
+     * transaction would (the transaction service rolls back and retries the whole issuance).
+     */
+    private function failNextAccessTokenInsertWithADeadlock(): void
+    {
+        $this->failNextInsertOf(
+            AccessTokenDB::class,
+            new DeadlockException(PDODriverException::new(new \PDOException('Deadlock found when trying to get lock')), null)
+        );
+    }
+
+    /**
+     * @return string[] the hashed values of the access tokens of the client listed on the cache
+     */
+    private function cachedAccessTokensOfTheClient(): array
+    {
+        return app(ICacheService::class)->getSet(self::ClientId . TokenService::ClientAccessTokenPrefixList) ?? [];
+    }
+
+    private function isStoredOnTheDB(string $hashed_value): bool
+    {
+        return DB::table('oauth2_access_token')->where('value', $hashed_value)->exists();
+    }
+
+    // -------------------------------------------------------------------------
+    // Retried issuance
+    // -------------------------------------------------------------------------
+
+    /**
+     * A refresh whose transaction is rolled back and retried leaves on the cache only the access token it
+     * finally committed: the one of the rolled back attempt would be valid (getAccessToken looks at the cache
+     * first) and no revocation could find it (they all start from the DB).
+     */
+    public function testRetriedRefreshLeavesNoUncommittedAccessTokenOnTheCache(): void
+    {
+        [, $refresh_token] = $this->issueTokens();
+        $cached_before = $this->cachedAccessTokensOfTheClient();
+
+        $recorder = $this->recordPersistedAccessTokens();
+        $this->failNextAccessTokenInsertWithADeadlock();
+        $response = $this->refresh($refresh_token);
+
+        // the retry issued the tokens
+        $this->assertResponseStatus(200);
+        $access_token = json_decode($response->getContent())->access_token;
+
+        // the access token of the rolled back attempt is gone from the cache itself (getAccessToken reads the hash
+        // directly), not only from the index of the client
+        $this->assertCount(1, $recorder->hashes, 'the rolled back attempt persisted its access token');
+        $this->assertNotEquals(hash('sha256', $access_token), $recorder->hashes[0]);
+        $this->assertFalse(
+            app(ICacheService::class)->exists($recorder->hashes[0]),
+            'the access token of the rolled back attempt is still on the cache'
+        );
+        $this->assertFalse($this->isStoredOnTheDB($recorder->hashes[0]));
+
+        $cached_now = array_values(array_diff($this->cachedAccessTokensOfTheClient(), $cached_before));
+        foreach ($cached_now as $hashed_value) {
+            $this->assertTrue(
+                $this->isStoredOnTheDB($hashed_value),
+                sprintf('access token %s is on the cache but was never committed', $hashed_value)
+            );
+        }
+        $this->assertEquals([hash('sha256', $access_token)], $cached_now);
+
+        $this->introspect($access_token);
+        $this->assertResponseStatus(200);
+    }
+
+    // -------------------------------------------------------------------------
+    // Owner deactivated while the issuance runs
+    // -------------------------------------------------------------------------
+
+    /**
+     * Deactivates the user from another connection (a concurrent request), leaving the entity this process
+     * already loaded with the state it had before.
+     */
+    private function deactivateFromAnotherConnection(): void
+    {
+        DB::table('users')->where('id', $this->user->getId())->update(['active' => 0]);
+        $this->assertTrue($this->user->isActive(), 'the entity loaded before must keep the former state');
+    }
+
+    /**
+     * The refresh decides on the state of the owner read under its lock, not on the one loaded before:
+     * a deactivation committed in between is seen.
+     */
+    public function testRefreshSeesADeactivationCommittedAfterTheOwnerWasLoaded(): void
+    {
+        [, $refresh_token] = $this->issueTokens();
+
+        $this->deactivateFromAnotherConnection();
+        $response = $this->refresh($refresh_token);
+
+        $this->assertResponseStatus(400);
+        $this->assertEquals(OAuth2Protocol::OAuth2Protocol_Error_InvalidGrant, json_decode($response->getContent())->error);
+    }
+
+    public function testCodeExchangeSeesADeactivationCommittedAfterTheOwnerWasLoaded(): void
+    {
+        $code = $this->issueCode();
+
+        $this->deactivateFromAnotherConnection();
+        $this->asClientOnly();
+        $response = $this->exchangeCode($code);
+
+        $this->assertResponseStatus(400);
+        $this->assertEquals(OAuth2Protocol::OAuth2Protocol_Error_InvalidGrant, json_decode($response->getContent())->error);
+    }
+
+    /**
+     * Implicit flow: the access token goes out from the authorization endpoint for the session of the owner.
+     */
+    public function testImplicitFlowSeesADeactivationCommittedAfterTheOwnerWasLoaded(): void
+    {
+        Session::put("openid.authorization.response", IAuthService::AuthorizationResponse_AllowOnce);
+
+        $this->deactivateFromAnotherConnection();
+        $response = $this->action("POST", "OAuth2\OAuth2ProviderController@auth", [
+            OAuth2Protocol::OAuth2Protocol_ClientId     => '1234/Vcvr6fvQbH4HyNgwKlfSyQ3x.openstack.client',
+            OAuth2Protocol::OAuth2Protocol_RedirectUri  => 'https://www.test.com/oauth2',
+            OAuth2Protocol::OAuth2Protocol_ResponseType => OAuth2Protocol::OAuth2Protocol_ResponseType_Token,
+            OAuth2Protocol::OAuth2Protocol_Scope        => sprintf('%s/resource-server/read', $this->current_realm),
+            OAuth2Protocol::OAuth2Protocol_State        => '123456',
+        ], [], [], []);
+
+        $this->assertResponseStatus(302);
+        $fragment = [];
+        parse_str((string)parse_url($response->getTargetUrl(), PHP_URL_FRAGMENT), $fragment);
+        $this->assertArrayNotHasKey('access_token', $fragment);
+        $this->assertEquals(OAuth2Protocol::OAuth2Protocol_Error_AccessDenied, $fragment['error'] ?? null);
+    }
+
+    // -------------------------------------------------------------------------
+    // Refresh token revoked while the refresh runs
+    // -------------------------------------------------------------------------
+
+    /**
+     * The refresh token grant loads the refresh token before the transaction that issues the access token:
+     * a revocation that commits in between must still stop the issuance.
+     */
+    public function testRefreshTokenRevokedAfterTheGrantLoadedItIssuesNoAccessToken(): void
+    {
+        [, $refresh_token_value] = $this->issueTokens();
+        $token_service = app(ITokenService::class);
+
+        // what RefreshBearerTokenGrantType does before issuing the access token
+        $refresh_token = $token_service->getRefreshToken($refresh_token_value);
+
+        // a revocation commits in between
+        $token_service->revokeRefreshToken($refresh_token_value);
+        $access_tokens_before = DB::table('oauth2_access_token')->count();
+
+        try {
+            $token_service->createAccessTokenFromRefreshToken($refresh_token);
+            $this->fail('the access token must not be issued from a revoked refresh token');
+        } catch (InvalidGrantTypeException $ex) {
+            $this->assertStringContainsString('is revoked', $ex->getMessage());
+        }
+
+        $this->assertEquals($access_tokens_before, DB::table('oauth2_access_token')->count());
+    }
+
+    // -------------------------------------------------------------------------
+    // Refresh token rotation
+    // -------------------------------------------------------------------------
+
+    /**
+     * With rotation the refresh issues the access token and the new refresh token, and voids the former one.
+     */
+    public function testRotationLinksTheNewAccessTokenToTheNewRefreshTokenAndVoidsTheFormerOne(): void
+    {
+        [, $former_refresh_token] = $this->issueTokens();
+
+        $response = $this->refresh($former_refresh_token);
+        $this->assertResponseStatus(200);
+        $content = json_decode($response->getContent());
+        $this->assertNotEmpty($content->refresh_token);
+        $this->assertNotEquals($former_refresh_token, $content->refresh_token);
+
+        $former = DB::table('oauth2_refresh_token')->where('value', hash('sha256', $former_refresh_token))->first();
+        $new = DB::table('oauth2_refresh_token')->where('value', hash('sha256', $content->refresh_token))->first();
+        $this->assertEquals(1, $former->void);
+        $this->assertEquals(0, $new->void);
+        $this->assertEquals(
+            $new->id,
+            DB::table('oauth2_access_token')->where('value', hash('sha256', $content->access_token))->value('refresh_token_id')
+        );
+
+        // the former refresh token cannot be used again (replay)
+        $response = $this->refresh($former_refresh_token);
+        $this->assertResponseStatus(400);
+        $this->assertEquals(OAuth2Protocol::OAuth2Protocol_Error_InvalidGrant, json_decode($response->getContent())->error);
+    }
+
+    /**
+     * The access token, the new refresh token and the invalidation of the former one are one transaction:
+     * when issuing the new refresh token fails, no access token is left alive and the former refresh token
+     * still works.
+     */
+    public function testFailedRotationIssuesNothing(): void
+    {
+        [, $former_refresh_token] = $this->issueTokens();
+        $access_tokens_before = DB::table('oauth2_access_token')->count();
+        $cached_before = $this->cachedAccessTokensOfTheClient();
+
+        $recorder = $this->recordPersistedAccessTokens();
+        $this->failNextInsertOf(RefreshTokenDB::class, new RuntimeException('the new refresh token cannot be stored'));
+        $this->refresh($former_refresh_token);
+        $this->assertResponseStatus(400);
+
+        // the access token of the failed attempt is gone from the cache itself, not only from the index of the client
+        $this->assertCount(1, $recorder->hashes, 'the failed attempt persisted its access token');
+        $this->assertFalse(
+            app(ICacheService::class)->exists($recorder->hashes[0]),
+            'the access token of the failed rotation is still on the cache'
+        );
+
+        $this->assertEquals($access_tokens_before, DB::table('oauth2_access_token')->count());
+        $this->assertEquals([], array_values(array_diff($this->cachedAccessTokensOfTheClient(), $cached_before)));
+        $this->assertEquals(
+            0,
+            DB::table('oauth2_refresh_token')->where('value', hash('sha256', $former_refresh_token))->value('void')
+        );
+
+        $this->refresh($former_refresh_token);
+        $this->assertResponseStatus(200);
+    }
+
+    // -------------------------------------------------------------------------
+    // Revocation of all the tokens of a user
+    // -------------------------------------------------------------------------
+
+    /**
+     * Stores a copy of the given token row with a new value from another connection, as a concurrent issuance
+     * committing would, without touching the entity manager of this process.
+     * @return string the hashed value of the copy
+     */
+    private function commitACopyFromAnotherConnection(string $table, string $hashed_value): string
+    {
+        $row = (array)DB::table($table)->where('value', $hashed_value)->first();
+        unset($row['id']);
+        $row['value'] = hash('sha256', uniqid('concurrent', true));
+        DB::table($table)->insert($row);
+        return $row['value'];
+    }
+
+    /**
+     * revokeUsersToken reads the tokens of the user from the DB when it runs, not from the collections of the
+     * user loaded before (a long running queue worker keeps them): the tokens committed in between, as the
+     * ones of a refresh that was running, are revoked too.
+     */
+    public function testRevokingAllTokensOfAUserCoversTheTokensCommittedAfterTheUserWasLoaded(): void
+    {
+        [$access_token, $refresh_token] = $this->issueTokens();
+
+        // the user and its tokens are loaded now
+        $this->assertCount(1, $this->user->getRefreshTokens()->toArray());
+        $this->assertCount(1, $this->user->getAccessTokens()->toArray());
+
+        // an issuance commits afterwards
+        $concurrent_refresh_token = $this->commitACopyFromAnotherConnection('oauth2_refresh_token', hash('sha256', $refresh_token));
+        $concurrent_access_token = $this->commitACopyFromAnotherConnection('oauth2_access_token', hash('sha256', $access_token));
+
+        app(ITokenService::class)->revokeUsersToken($this->user->getId());
+
+        $this->assertEquals(
+            1,
+            DB::table('oauth2_refresh_token')->where('value', $concurrent_refresh_token)->value('void'),
+            'the refresh token committed after the user was loaded is still valid'
+        );
+        $this->assertFalse(
+            DB::table('oauth2_access_token')->where('value', $concurrent_access_token)->exists(),
+            'the access token committed after the user was loaded is still valid'
+        );
+        $this->assertEquals(0, DB::table('oauth2_access_token')->where('user_id', $this->user->getId())->count());
+        $this->assertEquals(
+            0,
+            DB::table('oauth2_refresh_token')->where('user_id', $this->user->getId())->where('void', 0)->count()
+        );
+
+        $this->refresh($refresh_token);
+        $this->assertResponseStatus(400);
+    }
+
+    /**
+     * The audit of the renewal is queued once the issuance is committed. A queue that rejects it must not
+     * fail the response: with rotation the former refresh token is void already, and the client would be left
+     * without the new one.
+     */
+    public function testQueueFailureOnTheRenewalAuditDoesNotLoseTheCommittedRotation(): void
+    {
+        [, $former_refresh_token] = $this->issueTokens();
+
+        $real = app(BusDispatcher::class);
+        $failing = Mockery::mock($real)->makePartial();
+        $failing->shouldReceive('dispatch')->andReturnUsing(function ($job) use ($real) {
+            if ($job instanceof AddUserAction && str_contains(serialize($job), 'Access token renewed'))
+                throw new RuntimeException('the audit queue is down');
+            return $real->dispatch($job);
+        });
+        $this->app->instance(BusDispatcher::class, $failing);
+
+        $response = $this->refresh($former_refresh_token);
+
+        $this->assertResponseStatus(200);
+        $content = json_decode($response->getContent());
+        $this->assertNotEmpty($content->access_token);
+        $this->assertNotEmpty($content->refresh_token);
+        $this->assertEquals(
+            1,
+            DB::table('oauth2_refresh_token')->where('value', hash('sha256', $former_refresh_token))->value('void')
+        );
+        $this->assertEquals(
+            0,
+            DB::table('oauth2_refresh_token')->where('value', hash('sha256', $content->refresh_token))->value('void')
+        );
+    }
+
+    // -------------------------------------------------------------------------
+    // Access token read from the DB while it is being revoked
+    // -------------------------------------------------------------------------
+
+    /**
+     * Introspects the access token from another process, which reads the DB on its own connection.
+     */
+    public function introspectFromAnotherProcess(string $access_token): array
+    {
+        $process = proc_open(
+            [PHP_BINARY, base_path('tests/Concurrency/run_step.php'), 'introspect', json_encode([
+                'token'         => $access_token,
+                'client_id'     => self::ClientId,
+                'client_secret' => self::ClientSecret,
+            ])],
+            [1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
+            $pipes,
+            base_path(),
+            array_merge(getenv(), ['APP_ENV' => 'testing', 'SSL_ENABLED' => 'false', 'XDEBUG_MODE' => 'off'])
+        );
+        $output = stream_get_contents($pipes[1]);
+        $errors = stream_get_contents($pipes[2]);
+        proc_close($process);
+        $lines = array_values(array_filter(array_map('trim', explode(PHP_EOL, $output))));
+        $result = json_decode(end($lines) ?: '', true);
+        $this->assertIsArray($result, sprintf("the introspection printed no outcome:\n%s\n%s", $output, $errors));
+        return $result;
+    }
+
+    /**
+     * A read that misses the cache while the revocation transaction is open finds the row (it commits later) and
+     * stores the token on the cache again: it must not stay valid once revokeUsersToken returned.
+     */
+    public function testAccessTokenReadWhileAllTheTokensOfTheUserAreRevokedDoesNotSurviveOnTheCache(): void
+    {
+        [$access_token] = $this->issueTokens();
+        $hashed_value = hash('sha256', $access_token);
+
+        $read = [];
+        $listener = new class($this, $access_token, $read) {
+            private bool $done = false;
+
+            public function __construct(private TokenRevocationRaceTest $test, private string $access_token, private array &$read)
+            {
+            }
+
+            public function onFlush(OnFlushEventArgs $args): void
+            {
+                if ($this->done) return;
+                foreach ($args->getObjectManager()->getUnitOfWork()->getScheduledEntityDeletions() as $entity) {
+                    if ($entity instanceof AccessTokenDB) {
+                        $this->done = true;
+                        // the cache entry is deleted already, the row is still committed
+                        $this->read = $this->test->introspectFromAnotherProcess($this->access_token);
+                        return;
+                    }
+                }
+            }
+        };
+        EntityManager::getEventManager()->addEventListener([Events::onFlush], $listener);
+
+        app(ITokenService::class)->revokeUsersToken($this->user->getId());
+
+        // the read ran in the middle of the revocation, with the row still committed
+        $this->assertArrayHasKey('status', $read, 'the read in the middle of the revocation did not run');
+
+        $this->assertFalse(
+            app(ICacheService::class)->exists($hashed_value),
+            'the access token read during the revocation is still on the cache'
+        );
+        $response = $this->introspect($access_token);
+        $this->assertNotEquals(200, $response->getStatusCode(), 'the access token read during the revocation is still valid');
+    }
+
+    /**
+     * A refill that read the row before the revocation committed can store its entry after the revocation
+     * deleted the entries; it finds the revoked mark (set before the delete) and drops its entry.
+     */
+    public function testRefillOfARevokedAccessTokenLeavesNothingOnTheCache(): void
+    {
+        [$access_token] = $this->issueTokens();
+        $hashed_value = hash('sha256', $access_token);
+        $token_service = app(ITokenService::class);
+
+        // the row is still there (the revocation has not committed) and the revocation already marked the token
+        app(ICacheService::class)->delete($hashed_value);
+        $token_service->markAccessTokenAsRevoked($hashed_value);
+
+        try {
+            $token_service->getAccessToken($access_token);
+            $this->fail('a token marked as revoked must not be served');
+        } catch (RevokedAccessTokenException $ex) {
+            $this->assertStringContainsString('is revoked', $ex->getMessage());
+        }
+
+        $this->assertFalse(app(ICacheService::class)->exists($hashed_value));
+    }
+
+    /**
+     * @return HookedCacheService the cache service the token service uses, wrapped so a test can run something
+     *                            right before a reader stores the entry it read from the DB
+     */
+    private function hookTheCacheOfTheTokenService(): HookedCacheService
+    {
+        $token_service = app(ITokenService::class);
+        $property = new ReflectionProperty($token_service, 'cache_service');
+        $property->setAccessible(true);
+        $hooked = new HookedCacheService($property->getValue($token_service));
+        $property->setValue($token_service, $hooked);
+        return $hooked;
+    }
+
+    private function revokeAllTheTokensOfTheUserFromAnotherProcess(): void
+    {
+        $process = proc_open(
+            [PHP_BINARY, base_path('tests/Concurrency/run_step.php'), 'revoke_all', json_encode(['user_id' => $this->user->getId()])],
+            [1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
+            $pipes,
+            base_path(),
+            array_merge(getenv(), ['APP_ENV' => 'testing', 'SSL_ENABLED' => 'false', 'XDEBUG_MODE' => 'off'])
+        );
+        $output = stream_get_contents($pipes[1]);
+        $errors = stream_get_contents($pipes[2]);
+        proc_close($process);
+        $this->assertStringContainsString('"status":"done"', $output, sprintf("the revocation failed:\n%s\n%s", $output, $errors));
+    }
+
+    /**
+     * A reader that read the row before the revocation committed, and was paused before it stored its entry,
+     * must not make the token visible on the cache after the revocation returned: neither for good nor for a
+     * moment (a second reader that hits the cache does not check the revoked mark).
+     */
+    public function testReaderPausedBeforeStoringTheEntryCannotPublishARevokedAccessToken(): void
+    {
+        [$access_token] = $this->issueTokens();
+        $hashed_value = hash('sha256', $access_token);
+        $token_service = app(ITokenService::class);
+        $cache = app(ICacheService::class);
+
+        $cache->delete($hashed_value);
+        $hooked = $this->hookTheCacheOfTheTokenService();
+        $visible_after_the_revocation = null;
+        $hooked->before_conditional_store = function () use ($hashed_value, $cache, &$visible_after_the_revocation) {
+            // the reader has read the row; the revocation commits and returns before it stores
+            $this->revokeAllTheTokensOfTheUserFromAnotherProcess();
+            $visible_after_the_revocation = $cache->exists($hashed_value);
+        };
+
+        try {
+            $token_service->getAccessToken($access_token);
+            $this->fail('the paused reader must not be served a revoked token');
+        } catch (RevokedAccessTokenException $ex) {
+            $this->assertStringContainsString('is revoked', $ex->getMessage());
+        }
+
+        $this->assertNotNull($visible_after_the_revocation, 'the revocation did not run before the store');
+        $this->assertFalse($cache->exists($hashed_value), 'the revoked access token was published on the cache');
+
+        // a second reader finds nothing to hit, and the DB has no row
+        $response = $this->introspect($access_token);
+        $this->assertNotEquals(200, $response->getStatusCode());
+    }
+
+    public function testConditionalStoreOfAHashIsRefusedWhileTheBlockingKeyExists(): void
+    {
+        $cache = app(ICacheService::class);
+        $name = 'test.hash.' . uniqid();
+        $blocking_key = 'test.blocking.' . uniqid();
+        $values = ['user_id' => 7, 'scope' => 'a b', 'refresh_token' => ''];
+
+        $cache->setSingleValue($blocking_key, 1, 60);
+        $this->assertFalse($cache->storeHashUnlessKeyExists($name, $values, 60, $blocking_key));
+        $this->assertFalse($cache->exists($name));
+
+        $cache->delete($blocking_key);
+        $this->assertTrue($cache->storeHashUnlessKeyExists($name, $values, 60, $blocking_key));
+        $this->assertEquals(['user_id' => '7', 'scope' => 'a b', 'refresh_token' => ''], $cache->getHash($name, array_keys($values)));
+        $this->assertGreaterThan(0, $cache->ttl($name));
+
+        // an existing hash is not overwritten
+        $this->assertFalse($cache->storeHashUnlessKeyExists($name, ['user_id' => 8], 60, $blocking_key));
+        $cache->delete($name);
+    }
+
+    /**
+     * The mark of a revoked access token must outlive the reads that were running when it was revoked, whatever
+     * the configured lifetime: the server accepts any integer, and a mark that expires in a second would let a
+     * reader that is slower than that publish the revoked token (the atomic store only looks at the mark).
+     */
+    public function testRevokedMarkOutlivesAnyConfiguredLifetimeBelowTheFloor(): void
+    {
+        $token_service = app(ITokenService::class);
+        $cache = app(ICacheService::class);
+
+        foreach ([1, 0, -5] as $configured) {
+            $_ENV['access.token.revoked.lifetime'] = $configured;
+            try {
+                $hashed_value = hash('sha256', uniqid('revoked', true));
+                $token_service->markAccessTokenAsRevoked($hashed_value);
+                $ttl = $cache->ttl('access.token:revoked:' . $hashed_value);
+                $this->assertGreaterThan(
+                    TokenService::MinAccessTokenRevokedMarkLifetime - 10,
+                    $ttl,
+                    sprintf('configured lifetime %d left a mark that expires in %d seconds', $configured, $ttl)
+                );
+                $cache->delete('access.token:revoked:' . $hashed_value);
+            } finally {
+                unset($_ENV['access.token.revoked.lifetime']);
+            }
+        }
+
+        // a configured lifetime above the floor is honored
+        $_ENV['access.token.revoked.lifetime'] = 7200;
+        try {
+            $hashed_value = hash('sha256', uniqid('revoked', true));
+            $token_service->markAccessTokenAsRevoked($hashed_value);
+            $this->assertGreaterThan(7000, $cache->ttl('access.token:revoked:' . $hashed_value));
+            $cache->delete('access.token:revoked:' . $hashed_value);
+        } finally {
+            unset($_ENV['access.token.revoked.lifetime']);
+        }
+    }
+}

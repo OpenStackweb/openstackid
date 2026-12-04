@@ -45,6 +45,17 @@ interface ICacheService {
     public function storeHash($name,array $values, $ttl=0);
 
     /**
+     * Saves a hash, with an optional time to live, only if neither the hash nor the blocking key exist, in one
+     * atomic step (the check and the write cannot be separated by another client).
+     * @param string $name
+     * @param array $values
+     * @param int $ttl
+     * @param string $blocking_key a key whose existence forbids the write (a revocation mark)
+     * @return bool true when the hash was stored
+     */
+    public function storeHashUnlessKeyExists(string $name, array $values, int $ttl, string $blocking_key): bool;
+
+    /**
      * @param $counter_name
      * @param int $ttl
      * @return mixed

@@ -136,6 +136,17 @@ final class DoctrineTransactionService implements ITransactionService
         $done   = false;
         $result = null;
 
+        // a nested call joins the transaction already open: it neither commits nor retries on its own.
+        // A failure goes up to the outermost call, which rolls back and retries the whole unit of work;
+        // retrying only the inner part would run it on a new connection, outside the outer transaction,
+        // and commit it alone while the outer work is lost.
+        $em = Registry::getManager($this->manager_name);
+        if ($em->isOpen() && $em->getConnection()->isTransactionActive()) {
+            $result = $callback($this);
+            $em->flush();
+            return $result;
+        }
+
         while (!$done and $retry < self::MaxRetries) {
             try {
                 $em  = Registry::getManager($this->manager_name);

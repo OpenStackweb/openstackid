@@ -15,6 +15,7 @@
 use App\libs\Utils\PunnyCodeHelper;
 use Auth\Repositories\IUserRepository;
 use Auth\User;
+use Doctrine\DBAL\LockMode;
 use utils\DoctrineFilterMapping;
 use utils\DoctrineJoinFilterMapping;
 /**
@@ -139,5 +140,20 @@ final class DoctrineUserRepository
             ->setParameter('id', $id);
 
         return $qb->getQuery()->getOneOrNullResult();
+    }
+
+    /**
+     * @param int $id
+     * @return User|null
+     */
+    public function getByIdForUpdate(int $id): ?User
+    {
+        $em = $this->getEntityManager();
+        $user = $em->find(User::class, $id);
+        if (!$user instanceof User) return null;
+        // find() with a lock mode on an entity already in the identity map locks the row but keeps the state
+        // loaded before: refresh() reads it again under the lock
+        $em->refresh($user, LockMode::PESSIMISTIC_WRITE);
+        return $user;
     }
 }
