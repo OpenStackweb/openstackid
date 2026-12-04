@@ -65,4 +65,11 @@ interface IRefreshTokenRepository extends IBaseRepository
      * @return RefreshToken|null
      */
     function getByValueForUpdate(string $hashed_value):?RefreshToken;
+
+    /**
+     * The refresh tokens of the user that are not void, read from the DB (never from the second level cache).
+     * @param int $user_id
+     * @return RefreshToken[]
+     */
+    function getAllNotVoidByOwnerId(int $user_id):array;
 }

@@ -1397,25 +1397,33 @@ final class TokenService extends AbstractService implements ITokenService
             )
         );
 
-        $user = $this->auth_service->getUserById($user_id);
-        if (is_null($user))
-            throw new EntityNotFoundException("User not found.");
+        // one transaction under the lock of the user (see IUserRepository::getByIdForUpdate): an issuance for
+        // the user running now (a refresh, with its rotated refresh token, or a code exchange) commits before
+        // the tokens are read, so they are all found; one that starts now waits and then sees its refresh token
+        // void (or the owner inactive, after a lock)
+        $this->tx_service->transaction(function () use ($user_id, $client_id) {
 
-        foreach ($user->getValidRefreshTokens() as $refreshToken) {
+            $user = $this->user_repository->getByIdForUpdate($user_id);
+            if (is_null($user))
+                throw new EntityNotFoundException("User not found.");
 
-            if (!empty($client_id) && $refreshToken->hasClient() && $refreshToken->getClient()->getClientId() != $client_id) {
-                Log::debug
-                (
-                    sprintf
+            // read from the DB, not from the collections of the user, which can be loaded since before
+            foreach ($this->refresh_token_repository->getAllNotVoidByOwnerId($user_id) as $refreshToken) {
+
+                if (!empty($client_id) && $refreshToken->hasClient() && $refreshToken->getClient()->getClientId() != $client_id) {
+                    Log::debug
                     (
-                        "TokenService::revokeUsersToken refresh token %s does not belong to client %s belongs to client %s",
-                        $refreshToken->getId(),
-                        $client_id,
-                        $refreshToken->getClient()->getClientId()
-                    )
-                );
-            }
-            else {
+                        sprintf
+                        (
+                            "TokenService::revokeUsersToken refresh token %s does not belong to client %s belongs to client %s",
+                            $refreshToken->getId(),
+                            $client_id,
+                            $refreshToken->getClient()->getClientId()
+                        )
+                    );
+                    continue;
+                }
+
                 Log::debug
                 (
                     sprintf
@@ -1427,34 +1435,36 @@ final class TokenService extends AbstractService implements ITokenService
                 );
                 $this->revokeRefreshToken($refreshToken->getValue(), true, $user);
             }
-        }
 
-        foreach ($user->getAccessTokens() as $accessToken) {
-            Log::debug
-            (
-                sprintf
-                (
-                    "TokenService::revokeUsersToken revoking access token %s (%s)",
-                    $accessToken->getId(),
-                    $accessToken->getValue()
-                )
-            );
-            if (!empty($client_id) && $accessToken->hasClient() && $accessToken->getClient()->getClientId() != $client_id) {
+            // the access tokens left (the ones of the refresh tokens above are gone already)
+            foreach ($this->access_token_repository->getAllByOwnerId($user_id) as $accessToken) {
+
+                if (!empty($client_id) && $accessToken->hasClient() && $accessToken->getClient()->getClientId() != $client_id) {
+                    Log::debug
+                    (
+                        sprintf
+                        (
+                            "TokenService::revokeUsersToken access token %s does not belong to client %s belongs to client %s",
+                            $accessToken->getId(),
+                            $client_id,
+                            $accessToken->getClient()->getClientId()
+                        )
+                    );
+                    continue;
+                }
+
                 Log::debug
                 (
                     sprintf
                     (
-                        "TokenService::revokeUsersToken access token %s does not belong to client %s belongs to client %s",
+                        "TokenService::revokeUsersToken revoking access token %s (%s)",
                         $accessToken->getId(),
-                        $client_id,
-                        $accessToken->getClient()->getClientId()
+                        $accessToken->getValue()
                     )
                 );
-            }
-            else {
                 $this->revokeAccessToken($accessToken->getValue(), true, $user);
             }
-        }
+        });
     }
 
     /**
