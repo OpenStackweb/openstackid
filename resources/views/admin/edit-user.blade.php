@@ -95,6 +95,7 @@
         window.SAVE_PIC_ENDPOINT = '{!!URL::action("Api\UserApiController@updatePic",["id" => $user_id])!!}';
         window.GET_USER_ACCESS_TOKENS_ENDPOINT = '{{URL::action("Api\ClientApiController@getAllAccessTokens")}}';
         window.REVOKE_ACCESS_TOKENS_ENDPOINT = '{!!URL::action("Api\UserApiController@revokeToken", ["id" => $user_id, "value"=>"@value"])!!}';
+        window.REVOKE_ALL_USER_TOKENS_ENDPOINT = '{!!URL::action("Api\UserApiController@revokeAllTokens", ["id" => $user_id])!!}';
     </script>
     {!! script_to('assets/editUser.js') !!}
 @append

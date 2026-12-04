@@ -15,7 +15,9 @@
 use App\Events\UserEmailUpdated;
 use App\Events\UserPasswordResetSuccessful;
 use App\Jobs\AddUserAction;
+use App\Jobs\RevokeUserGrantsOnAdminRequest;
 use App\Jobs\RevokeUserGrantsOnSessionRevocation;
+use App\Jobs\RevokeUserGrantsOnUserLocked;
 use App\Jobs\PublishUserDeleted;
 use App\Jobs\PublishUserUpdated;
 use App\libs\Auth\Factories\UserFactory;
@@ -31,6 +33,7 @@ use Auth\User;
 use Doctrine\Common\Collections\ArrayCollection;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Log;
@@ -185,16 +188,24 @@ final class UserService extends AbstractService implements IUserService
 
     /**
      * @param int $user_id
+     * @param bool $revoke_tokens revoke the OAuth2 grants the user holds (administrative lock);
+     *                            the lock caused by failed login attempts does not revoke them
      * @return User
      * @throws EntityNotFoundException
      */
-    public function lockUser(int $user_id): User
+    public function lockUser(int $user_id, bool $revoke_tokens = true): User
     {
-        return $this->tx_service->transaction(function () use ($user_id) {
+        $user = $this->tx_service->transaction(function () use ($user_id) {
             $user = $this->repository->getById($user_id);
             if (!$user instanceof User) throw new EntityNotFoundException();
             return $user->lock();
         });
+
+        // dispatched once the lock is committed
+        if ($revoke_tokens)
+            RevokeUserGrantsOnUserLocked::dispatch($user)->afterResponse();
+
+        return $user;
     }
 
     /**
@@ -295,8 +306,9 @@ final class UserService extends AbstractService implements IUserService
     public function update(int $id, array $payload): IEntity
     {
         $password_changed = false;
+        $deactivated = false;
 
-        $user = $this->tx_service->transaction(function () use ($id, $payload, &$password_changed) {
+        $user = $this->tx_service->transaction(function () use ($id, $payload, &$password_changed, &$deactivated) {
 
             $user = $this->repository->getById($id);
 
@@ -305,6 +317,7 @@ final class UserService extends AbstractService implements IUserService
 
             $former_email = $user->getEmail();
             $former_password = $user->getPassword();
+            $former_active = $user->isActive();
             $current_user = !empty($this->server_ctx->getCurrentUserId()) ? $this->repository->getById($this->server_ctx->getCurrentUserId()) : Auth::user();
             $should_ask_4_cur_password_validation = !(!is_null($current_user) &&
                     $user->getId() != $current_user->getId() && // is not the same user as current user
@@ -379,6 +392,11 @@ final class UserService extends AbstractService implements IUserService
                 $password_changed = true;
             }
 
+            if ($former_active && !$user->isActive()) {
+                Log::warning(sprintf("UserService::update user id %s - deactivated", $id));
+                $deactivated = true;
+            }
+
             return $user;
         });
 
@@ -386,6 +404,11 @@ final class UserService extends AbstractService implements IUserService
             Session::regenerate();
             Event::dispatch(new UserPasswordResetSuccessful($user->getId()));
         }
+
+        // deactivating the user (the "Active" checkbox of the edit user page) is an administrative lock:
+        // revoke the tokens it holds, once the update is committed
+        if ($deactivated)
+            RevokeUserGrantsOnUserLocked::dispatch($user)->afterResponse();
 
         try {
             if (Config::get("queue.enable_message_broker", false) == true)
@@ -495,6 +518,22 @@ final class UserService extends AbstractService implements IUserService
         });
 
         RevokeUserGrantsOnSessionRevocation::dispatch($user)->afterResponse();
+    }
+
+    /**
+     * @param int $user_id
+     * @throws EntityNotFoundException
+     */
+    public function revokeAllGrantsOnAdminRequest(int $user_id): void
+    {
+        $user = $this->repository->getById($user_id);
+        if (!$user instanceof User)
+            throw new EntityNotFoundException("User not found.");
+
+        $admin = Auth::user();
+        // run in this process, not through a queue: the admin gets the answer once the grants are revoked
+        // (and audited), and a failure reaches the caller
+        Bus::dispatchNow(new RevokeUserGrantsOnAdminRequest($user, $admin instanceof User ? $admin : null));
     }
 
     public function notifyMonitoredSecurityGroupActivity

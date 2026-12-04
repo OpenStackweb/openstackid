@@ -40,10 +40,11 @@ interface IUserService extends IBaseService
 
     /**
      * @param int $user_id
+     * @param bool $revoke_tokens revoke the OAuth2 tokens the user holds (administrative lock)
      * @return User
      * @throws EntityNotFoundException
      */
-    public function lockUser(int $user_id):User;
+    public function lockUser(int $user_id, bool $revoke_tokens = true):User;
 
     /**
      * @param $user_id
@@ -112,5 +113,13 @@ interface IUserService extends IBaseService
      * @throws EntityNotFoundException
      */
     public function revokeAllGrantsOnSessionRevocation(int $user_id): void;
+
+    /**
+     * Revokes every OAuth2 grant (access and refresh tokens) the user holds, on behalf of the current
+     * server admin. Runs synchronously: the grants are revoked when it returns.
+     * @param int $user_id
+     * @throws EntityNotFoundException
+     */
+    public function revokeAllGrantsOnAdminRequest(int $user_id): void;
 
 }

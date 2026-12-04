@@ -824,6 +824,8 @@ abstract class InteractiveGrantType extends AbstractGrantType
             return true;
         }
 
+        // a session opened before the user was locked (deactivated) does not count: isUserLogged() ends it,
+        // so the request goes through the login, which refuses locked users
         if (!$this->auth_service->isUserLogged())
             return true;
 

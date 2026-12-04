@@ -21,7 +21,7 @@ import RichTextEditor from "../../components/rich_text_editor";
 import FormControlLabel from "@material-ui/core/FormControlLabel";
 import UserActionsGrid from "../../components/user_actions_grid";
 import UserAccessTokensGrid from "../../components/user_access_tokens_grid";
-import {getUserActions, PAGE_SIZE, save} from "./actions";
+import {getUserActions, PAGE_SIZE, revokeAllUserTokens, save} from "./actions";
 import ProfileImageUploader from "./components/profile_image_uploader/profile_image_uploader";
 import Navbar from "../../components/navbar/navbar";
 import Divider from "@material-ui/core/Divider";
@@ -101,7 +101,27 @@ const EditUserPage = ({
             if (result.value) {
                 revokeToken(value, 'access-token').then(() => {
                     Swal(`Access token revoked`, `The access token has been revoked successfully`, "success");
-                    setAccessTokensListRefresh(!accessTokensListRefresh);
+                    setAccessTokensListRefresh(prev => !prev);
+                }).catch((err) => {
+                    handleErrorResponse(err);
+                });
+            }
+        });
+    };
+
+    const confirmRevokeAllTokens = () => {
+        Swal({
+            title: 'Are you sure to revoke all the tokens of this user?',
+            text: 'Every access token and refresh token the user holds will stop working. This is an non reversible process!',
+            showCancelButton: true,
+            confirmButtonColor: '#3085d6',
+            cancelButtonColor: '#d33',
+            confirmButtonText: 'Yes, revoke them!'
+        }).then((result) => {
+            if (result.value) {
+                revokeAllUserTokens(csrfToken).then(() => {
+                    Swal('Tokens revoked', 'All the tokens of the user have been revoked successfully', 'success');
+                    setAccessTokensListRefresh(prev => !prev);
                 }).catch((err) => {
                     handleErrorResponse(err);
                 });
@@ -851,6 +871,18 @@ const EditUserPage = ({
                                     tokensListChanged={accessTokensListRefresh}
                                     onRevoke={confirmRevocation}
                                 />
+                            </Grid>
+                            <Grid item container justifyContent="flex-end">
+                                {/* the page is a single <form>: this must not be a submit button */}
+                                <Button
+                                    variant="outlined"
+                                    color="secondary"
+                                    type="button"
+                                    id="revoke-all-user-tokens"
+                                    onClick={confirmRevokeAllTokens}
+                                >
+                                    Revoke All Tokens
+                                </Button>
                             </Grid>
                             <Divider/>
                             <Grid item container>

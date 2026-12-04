@@ -424,6 +424,19 @@ final class TokenService extends AbstractService implements ITokenService
             $client = $this->client_repository->getClientById($client_id);
             $user = $this->auth_service->getUserById($user_id);
 
+            // an authorization code issued before the owner was locked (deactivated) must not be
+            // exchanged for tokens once the lock is in place
+            if (!is_null($user_id) && (is_null($user) || !$user->isActive())) {
+                throw new InvalidGrantTypeException
+                (
+                    sprintf
+                    (
+                        "Owner of authorization code %s is not active.",
+                        $auth_code->getValue()
+                    )
+                );
+            }
+
             // TODO; move to a factory
 
             $access_token_db = new AccessTokenDB();
@@ -578,6 +591,23 @@ final class TokenService extends AbstractService implements ITokenService
         ) {
 
             Log::debug(sprintf("TokenService::createAccessTokenFromRefreshToken refresh_token %s scope %s", $refresh_token->getValue(), $scope));
+
+            // a refresh token must not outlive the account that owns it: if the owner was locked
+            // (deactivated) after the token was issued, the grant is no longer valid
+            $owner_id = $refresh_token->getUserId();
+            if (!is_null($owner_id)) {
+                $owner = $this->auth_service->getUserById($owner_id);
+                if (is_null($owner) || !$owner->isActive()) {
+                    throw new InvalidGrantTypeException
+                    (
+                        sprintf
+                        (
+                            "Owner of refresh token %s is not active.",
+                            $refresh_token->getValue()
+                        )
+                    );
+                }
+            }
 
             $refresh_token_value = $refresh_token->getValue();
             $refresh_token_hashed_value = Hash::compute('sha256', $refresh_token_value);

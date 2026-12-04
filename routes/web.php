@@ -211,6 +211,7 @@ Route::group([
             Route::group(['prefix' => 'access-tokens'], function () {
                 Route::delete('{value}',  ['middleware' => ['openstackid.currentuser.serveradmin.json'], 'uses' => "UserApiController@revokeToken"]);
             });
+            Route::delete('tokens', ['middleware' => ['openstackid.currentuser.serveradmin.json'], 'uses' => "UserApiController@revokeAllTokens"]);
         });
 
     });
