@@ -155,8 +155,13 @@ final class TokenRevocationConcurrencyTest extends OpenStackIDBaseTestCase
         );
 
         $revoke = $this->startStep($revocation, ['user_id' => $this->user->getId()]);
-        // the revocation either finishes on its own or waits for the lock of the user the issuance holds
-        $this->waitUntil(fn() => !$this->isRunning($revoke) || $this->runningStatements('FOR UPDATE') >= 1, 10);
+        // the revocation either finishes on its own or waits for the lock of the user the issuance holds. Releasing
+        // the issuance before either happened would let the revocation run after it, and the scenario would pass
+        // without having exercised the race
+        $this->assertTrue(
+            $this->waitUntil(fn() => !$this->isRunning($revoke) || $this->runningStatements('FOR UPDATE') >= 1, 30),
+            'the revocation neither finished nor reached the lock of the user'
+        );
 
         $client_row->commit();
 
