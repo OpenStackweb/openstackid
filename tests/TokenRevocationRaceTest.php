@@ -20,7 +20,9 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Session;
 use LaravelDoctrine\ORM\Facades\EntityManager;
 use Models\OAuth2\AccessToken as AccessTokenDB;
+use OAuth2\Exceptions\InvalidGrantTypeException;
 use OAuth2\OAuth2Protocol;
+use OAuth2\Services\ITokenService;
 use Services\OAuth2\TokenService;
 use Tests\Traits\OAuth2CodeFlow;
 use Utils\Services\IAuthService;
@@ -171,5 +173,35 @@ final class TokenRevocationRaceTest extends OpenStackIDBaseTestCase
         parse_str((string)parse_url($response->getTargetUrl(), PHP_URL_FRAGMENT), $fragment);
         $this->assertArrayNotHasKey('access_token', $fragment);
         $this->assertEquals(OAuth2Protocol::OAuth2Protocol_Error_AccessDenied, $fragment['error'] ?? null);
+    }
+
+    // -------------------------------------------------------------------------
+    // Refresh token revoked while the refresh runs
+    // -------------------------------------------------------------------------
+
+    /**
+     * The refresh token grant loads the refresh token before the transaction that issues the access token:
+     * a revocation that commits in between must still stop the issuance.
+     */
+    public function testRefreshTokenRevokedAfterTheGrantLoadedItIssuesNoAccessToken(): void
+    {
+        [, $refresh_token_value] = $this->issueTokens();
+        $token_service = app(ITokenService::class);
+
+        // what RefreshBearerTokenGrantType does before issuing the access token
+        $refresh_token = $token_service->getRefreshToken($refresh_token_value);
+
+        // a revocation commits in between
+        $token_service->revokeRefreshToken($refresh_token_value);
+        $access_tokens_before = DB::table('oauth2_access_token')->count();
+
+        try {
+            $token_service->createAccessTokenFromRefreshToken($refresh_token);
+            $this->fail('the access token must not be issued from a revoked refresh token');
+        } catch (InvalidGrantTypeException $ex) {
+            $this->assertStringContainsString('is revoked', $ex->getMessage());
+        }
+
+        $this->assertEquals($access_tokens_before, DB::table('oauth2_access_token')->count());
     }
 }
