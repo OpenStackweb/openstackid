@@ -88,6 +88,7 @@ use Utils\Services\IdentifierGenerator;
 use Utils\Services\ILockManagerService;
 use Utils\Services\IServerConfigurationService;
 use Laminas\Crypt\Hash;
+use Closure;
 use Exception;
 
 /**
@@ -212,6 +213,13 @@ final class TokenService extends AbstractService implements ITokenService
     private $otp_repository;
 
     /**
+     * access tokens the issuance running now stored on the cache, as [hashed value, client id]; null when no
+     * issuance is running. See issueInTransaction.
+     * @var array|null
+     */
+    private $cached_by_issuance = null;
+
+    /**
      * TokenService constructor.
      * @param IClientService $client_service
      * @param ILockManagerService $lock_manager_service
@@ -289,6 +297,54 @@ final class TokenService extends AbstractService implements ITokenService
         Event::listen('oauth2.client.regenerate.secret', function ($client_id) {
             $this->revokeClientRelatedTokens($client_id);
         });
+    }
+
+    /**
+     * Runs an issuance of tokens in a transaction.
+     * The access tokens are stored on the cache (where getAccessToken looks first) before the transaction
+     * commits, and the cache is not rolled back with it: a rolled back attempt would leave there a valid access
+     * token that is not on the DB, so no revocation (they all start from the DB) could find it. The tokens an
+     * attempt stored are dropped when the transaction retries it and when it finally fails.
+     * A nested issuance (createRefreshToken inside createAccessToken) joins the one running.
+     * @param Closure $issue
+     * @return mixed
+     * @throws Exception
+     */
+    private function issueInTransaction(Closure $issue)
+    {
+        if (!is_null($this->cached_by_issuance))
+            return $this->tx_service->transaction($issue);
+
+        $this->cached_by_issuance = [];
+        try {
+            return $this->tx_service->transaction(function () use ($issue) {
+                // a retried attempt starts here: drop what the rolled back one left on the cache
+                $this->dropCachedByIssuance();
+                return $issue();
+            });
+        } catch (Exception $ex) {
+            $this->dropCachedByIssuance();
+            throw $ex;
+        } finally {
+            $this->cached_by_issuance = null;
+        }
+    }
+
+    private function trackCachedByIssuance(string $hashed_value, ?string $client_id): void
+    {
+        if (!is_null($this->cached_by_issuance))
+            $this->cached_by_issuance[] = [$hashed_value, $client_id];
+    }
+
+    private function dropCachedByIssuance(): void
+    {
+        foreach ($this->cached_by_issuance as [$hashed_value, $client_id]) {
+            Log::warning(sprintf("TokenService::dropCachedByIssuance dropping access token %s of a rolled back issuance", $hashed_value));
+            $this->cache_service->delete($hashed_value);
+            if (!empty($client_id))
+                $this->cache_service->deleteMemberSet($client_id . TokenService::ClientAccessTokenPrefixList, $hashed_value);
+        }
+        $this->cached_by_issuance = [];
     }
 
     /**
@@ -410,7 +466,7 @@ final class TokenService extends AbstractService implements ITokenService
             )
         );
 
-        return $this->tx_service->transaction(function () use (
+        return $this->issueInTransaction(function () use (
             $auth_code,
             $redirect_uri,
             $access_token
@@ -533,7 +589,7 @@ final class TokenService extends AbstractService implements ITokenService
         );
 
 
-        return $this->tx_service->transaction(function () use (
+        return $this->issueInTransaction(function () use (
             $client_id,
             $scope,
             $audience,
@@ -584,10 +640,14 @@ final class TokenService extends AbstractService implements ITokenService
     public function createAccessTokenFromRefreshToken(RefreshToken $refresh_token, $scope = null)
     {
 
+        // the user action is dispatched once the issuance is committed, not on every attempt
+        $renewal_action = null;
+
         //preserve entire operation on db transaction...
-        return $this->tx_service->transaction(function () use (
+        $access_token = $this->issueInTransaction(function () use (
             $refresh_token,
-            $scope
+            $scope,
+            &$renewal_action
         ) {
 
             Log::debug(sprintf("TokenService::createAccessTokenFromRefreshToken refresh_token %s scope %s", $refresh_token->getValue(), $scope));
@@ -674,8 +734,10 @@ final class TokenService extends AbstractService implements ITokenService
             if (!is_null($user_id)) {
                 $user = $this->auth_service->getUserById($user_id);
                 $access_token_db->setOwner($user);
-                $action = sprintf("Access token renewed from Refresh Token %s Client %s", $refresh_token_db->getId(), $client_id);
-                AddUserAction::dispatch($user->getId(), IPHelper::getUserIp(), $action);
+                $renewal_action = [
+                    $user->getId(),
+                    sprintf("Access token renewed from Refresh Token %s Client %s", $refresh_token_db->getId(), $client_id)
+                ];
             }
 
             $this->access_token_repository->add($access_token_db);
@@ -689,6 +751,11 @@ final class TokenService extends AbstractService implements ITokenService
             );
             return $access_token;
         });
+
+        if (!is_null($renewal_action))
+            AddUserAction::dispatch($renewal_action[0], IPHelper::getUserIp(), $renewal_action[1]);
+
+        return $access_token;
     }
 
     /**
@@ -749,6 +816,8 @@ final class TokenService extends AbstractService implements ITokenService
 
         $user_id = !is_null($access_token->getUserId()) ? $access_token->getUserId() : 0;
 
+        $this->trackCachedByIssuance($hashed_value, $access_token->getClientId());
+
         $this->cache_service->storeHash($hashed_value, [
             'user_id' => $user_id,
             'client_id' => $access_token->getClientId(),
@@ -797,6 +866,8 @@ final class TokenService extends AbstractService implements ITokenService
 
         $user_id = $access_token->getOwnerId();
         $client = $access_token->getClient();
+
+        $this->trackCachedByIssuance($access_token->getValue(), $client->getClientId());
 
         $this->cache_service->storeHash($access_token->getValue(), [
             'user_id' => $user_id,
@@ -1004,7 +1075,7 @@ final class TokenService extends AbstractService implements ITokenService
             )
         );
 
-        return $this->tx_service->transaction(function () use (
+        return $this->issueInTransaction(function () use (
             $refresh_token,
             $access_token,
             $refresh_cache
@@ -1917,7 +1988,7 @@ final class TokenService extends AbstractService implements ITokenService
                 )
             );
 
-            return $this->tx_service->transaction(function () use ($access_token, $client) {
+            return $this->issueInTransaction(function () use ($access_token, $client) {
                 // TODO; move to a factory
                 $value = $access_token->getValue();
                 $hashed_value = Hash::compute('sha256', $value);
