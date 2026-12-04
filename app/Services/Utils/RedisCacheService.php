@@ -92,6 +92,30 @@ final class RedisCacheService implements ICacheService {
         return $res;
     }
 
+    /**
+     * EXISTS, HMSET and EXPIRE run in one script: Redis executes it without interleaving other commands.
+     */
+    private const StoreHashUnlessKeyExistsScript = <<<'LUA'
+if redis.call('EXISTS', KEYS[1]) == 1 or redis.call('EXISTS', KEYS[2]) == 1 then
+    return 0
+end
+redis.call('HMSET', KEYS[1], unpack(ARGV, 2))
+if tonumber(ARGV[1]) > 0 then
+    redis.call('EXPIRE', KEYS[1], ARGV[1])
+end
+return 1
+LUA;
+
+    public function storeHashUnlessKeyExists(string $name, array $values, int $ttl, string $blocking_key): bool
+    {
+        $arguments = [max($ttl, 0)];
+        foreach ($values as $field => $value) {
+            $arguments[] = (string)$field;
+            $arguments[] = (string)$value;
+        }
+        return intval($this->redis->eval(self::StoreHashUnlessKeyExistsScript, 2, $name, $blocking_key, ...$arguments)) === 1;
+    }
+
     public function incCounter($counter_name, $ttl = 0)
     {
         if($this->redis->setnx($counter_name,1)) {

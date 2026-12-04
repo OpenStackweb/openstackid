@@ -924,7 +924,12 @@ final class TokenService extends AbstractService implements ITokenService
 
         $this->trackCachedByIssuance($access_token->getValue(), $client->getClientId());
 
-        $this->cache_service->storeHash($access_token->getValue(), [
+        // The row was read from the DB, and a revocation can delete it (and the cache entry) before this entry is
+        // stored: getAccessToken trusts the cache, so the entry would keep the token valid after the revocation
+        // returned. A revocation marks the token before it deletes the cache entry, and the entry is stored only if
+        // the mark is not there, in one atomic step: a store that came before the mark is deleted by the revocation
+        // afterwards, and one that comes after is refused, so no entry is visible once the revocation returned.
+        $stored = $this->cache_service->storeHashUnlessKeyExists($access_token->getValue(), [
             'user_id' => $user_id,
             'client_id' => $client->getClientId(),
             'scope' => $access_token->getScope(),
@@ -934,7 +939,13 @@ final class TokenService extends AbstractService implements ITokenService
             'from_ip' => $access_token->getFromIp(),
             'audience' => $access_token->getAudience(),
             'refresh_token' => $refresh_token_value
-        ], intval($access_token->getLifetime()));
+        ], intval($access_token->getLifetime()), $this->getAccessTokenRevokedKey($access_token->getValue()));
+
+        if (!$stored) {
+            if ($this->isAccessTokenRevoked($access_token->getValue()))
+                throw new RevokedAccessTokenException(sprintf('Access token %s is revoked!', $access_token->getValue()));
+            throw new InvalidAccessTokenException;
+        }
     }
 
     /**
@@ -981,17 +992,6 @@ final class TokenService extends AbstractService implements ITokenService
                         }
                         //reload on cache
                         $this->storeAccessTokenDBOnCache($access_token_db);
-
-                        // The row was read above, and a revocation can delete it (and the cache entry) before the
-                        // entry is stored: the entry would stay valid, because getAccessToken trusts the cache,
-                        // after the revocation returned. A revocation marks the token before it deletes the cache
-                        // entry, so checking the mark once the entry is stored leaves no order of events in which
-                        // the entry survives: if this store came first the revocation deletes it afterwards, if it
-                        // came later the mark is already there.
-                        if ($this->isAccessTokenRevoked($hashed_value)) {
-                            $this->cache_service->delete($hashed_value);
-                            throw new RevokedAccessTokenException(sprintf('Access token %s is revoked!', $value));
-                        }
                     });
                 }
 
@@ -1538,8 +1538,8 @@ final class TokenService extends AbstractService implements ITokenService
     {
         $this->cache_service->addSingleValue
         (
-            'access.token:revoked:' . $at_hash,
-            'access.token:revoked:' . $at_hash,
+            $this->getAccessTokenRevokedKey($at_hash),
+            $this->getAccessTokenRevokedKey($at_hash),
             $this->configuration_service->getConfigValue('OAuth2.AccessToken.Revoked.Lifetime')
         );
     }
@@ -1576,7 +1576,16 @@ final class TokenService extends AbstractService implements ITokenService
      */
     public function isAccessTokenRevoked($at_hash)
     {
-        return $this->cache_service->exists('access.token:revoked:' . $at_hash);
+        return $this->cache_service->exists($this->getAccessTokenRevokedKey($at_hash));
+    }
+
+    /**
+     * @param string $at_hash
+     * @return string the cache key of the mark of a revoked access token
+     */
+    private function getAccessTokenRevokedKey($at_hash): string
+    {
+        return 'access.token:revoked:' . $at_hash;
     }
 
     /**
