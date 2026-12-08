@@ -12,17 +12,65 @@
  * limitations under the License.
  **/
 
+if (!function_exists('asset_version')) {
+    /**
+     * Cache-busting token for a public asset, or null when none can be resolved.
+     *
+     * nginx serves /assets/ with a one-year immutable Cache-Control and the
+     * bundles keep the same file name across releases, so the URL has to change
+     * with the release or browsers keep running the previous release's bundle.
+     *
+     * Sources, in order:
+     *  - APP_GIT_SHA from public/.versions, written by the image build. In k8s
+     *    the php container does not hold the webpack output (only the nginx
+     *    image does), so the release is the only version it can know.
+     *  - the asset's mtime, for deployments that build the assets next to the
+     *    code and write no .versions file (dev host, local).
+     *
+     * SHORTCUT: a query-string version does not cover a rolling deploy - a page
+     * rendered by a new pod can have its asset request answered by an old pod,
+     * and that previous file is then cached under the new URL. Move to
+     * content-hashed file names (webpack [contenthash] + manifest) if stale
+     * bundles show up after a rollout.
+     */
+    function asset_version(string $path): ?string
+    {
+        $versions = @file_get_contents(public_path('.versions'));
+        if ($versions !== false && preg_match('/^APP_GIT_SHA:\s*([0-9a-f]{12})[0-9a-f]*\s*$/mi', $versions, $matches)) {
+            return $matches[1];
+        }
+
+        $mtime = @filemtime(public_path(explode('?', $path, 2)[0]));
+        return $mtime !== false ? (string) $mtime : null;
+    }
+}
+
+if (!function_exists('versioned_asset')) {
+    /**
+     * asset() URL carrying the asset_version() token as its "v" query parameter.
+     */
+    function versioned_asset(string $path): string
+    {
+        $url = asset($path);
+        $version = asset_version($path);
+        if (is_null($version)) {
+            return $url;
+        }
+        return $url . (str_contains($url, '?') ? '&' : '?') . 'v=' . $version;
+    }
+}
+
 if (!function_exists('style_to')) {
     function style_to($path, $attributes = [], $secure = null)
     {
-        return app('html_utils')->style(asset($path), $attributes, $secure);
+        return app('html_utils')->style(versioned_asset($path), $attributes, $secure);
     }
 }
 
 if (!function_exists('script_to')) {
     function script_to($path, $attributes = [], $secure = null)
     {
-        return app('html_utils')->script(asset($path), $attributes, $secure);
+        return app('html_utils')->script(versioned_asset($path), $attributes, $secure);
     }
 }
 
