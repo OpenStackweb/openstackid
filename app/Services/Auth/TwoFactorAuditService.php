@@ -60,7 +60,7 @@ final class TwoFactorAuditService implements ITwoFactorAuditService
         });
 
         if (config('opentelemetry.enabled', false)) {
-            EmitAuditLogJob::dispatch('two_factor.audit', [
+            $attributes = [
                 'two_factor.event_type' => $eventType,
                 'two_factor.method' => $method,
                 'two_factor.user_id' => $user->getId(),
@@ -68,7 +68,15 @@ final class TwoFactorAuditService implements ITwoFactorAuditService
                 'two_factor.success' => $this->resolveSuccess($eventType),
                 'two_factor.device_trusted' => $eventType === TwoFactorAuditLog::EventDeviceTrusted,
                 'elasticsearch.index' => config('opentelemetry.logs.elasticsearch_index', 'logs-audit'),
-            ]);
+            ];
+            // the origin of the event, when the caller states one (for example the
+            // idp:enforce-admin-2fa command): it is stored in the audit row's metadata and
+            // has to reach the audit log as well. Only this key is forwarded, not the metadata.
+            $source = $metadata['source'] ?? null;
+            if (is_string($source) && $source !== '') {
+                $attributes['two_factor.source'] = $source;
+            }
+            EmitAuditLogJob::dispatch('two_factor.audit', $attributes);
         }
     }
 

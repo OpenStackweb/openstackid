@@ -137,6 +137,64 @@ final class TwoFactorAuditServiceTest extends TestCase
     }
 
     // -------------------------------------------------------------------------
+    // log() forwards the source of the event to the audit log, and only the source
+    // -------------------------------------------------------------------------
+
+    public function testLogEmitsSourceWhenMetadataStatesOne(): void
+    {
+        Config::set('opentelemetry.enabled', true);
+
+        $this->repository->shouldReceive('add')->once();
+
+        $this->tx_service
+            ->shouldReceive('transaction')
+            ->once()
+            ->andReturnUsing(function (callable $callback) {
+                return $callback();
+            });
+
+        $this->service->log(
+            $this->user,
+            TwoFactorAuditLog::EventEnrollmentChanged,
+            TwoFactorAuditLog::MethodEmailOtp,
+            '127.0.0.1',
+            ['source' => 'enforce-admin-2fa', 'attempt' => 1]
+        );
+
+        Queue::assertPushed(EmitAuditLogJob::class, function (EmitAuditLogJob $job) {
+            return $job->auditData['two_factor.source'] === 'enforce-admin-2fa'
+                && !array_key_exists('attempt', $job->auditData)
+                && !array_key_exists('two_factor.attempt', $job->auditData);
+        });
+    }
+
+    public function testLogEmitsNoSourceWithoutOne(): void
+    {
+        Config::set('opentelemetry.enabled', true);
+
+        $this->repository->shouldReceive('add')->once();
+
+        $this->tx_service
+            ->shouldReceive('transaction')
+            ->once()
+            ->andReturnUsing(function (callable $callback) {
+                return $callback();
+            });
+
+        $this->service->log(
+            $this->user,
+            TwoFactorAuditLog::EventChallengeSucceeded,
+            TwoFactorAuditLog::MethodEmailOtp,
+            '10.0.0.1',
+            ['attempt' => 1]
+        );
+
+        Queue::assertPushed(EmitAuditLogJob::class, function (EmitAuditLogJob $job) {
+            return !array_key_exists('two_factor.source', $job->auditData);
+        });
+    }
+
+    // -------------------------------------------------------------------------
     // log() emits two_factor.success = false for challenge_failed
     // -------------------------------------------------------------------------
 
