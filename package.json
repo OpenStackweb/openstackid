@@ -23,7 +23,7 @@
     "@babel/plugin-proposal-optional-chaining": "^7.16.7",
     "@babel/plugin-transform-runtime": "^7.19.6",
     "@babel/preset-env": "^7.7.7",
-    "@babel/preset-flow": "^7.7.4",
+    "@babel/preset-flow": "^7.29.17",
     "@babel/preset-react": "^7.7.4",
     "@babel/runtime": "^7.20.7",
     "@playwright/test": "^1.61.1",
