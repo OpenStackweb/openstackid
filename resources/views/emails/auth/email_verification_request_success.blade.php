@@ -1,4 +1,4 @@
-@extends('emails.email_layout')
+@extends('emails.email_layout_fn')
 
 @section('content')
     <table border="0" cellpadding="0" cellspacing="0" role="presentation" width="100%">
@@ -8,8 +8,8 @@
                     <table border="0" cellpadding="0" cellspacing="0" role="presentation">
                         <tbody>
                             <tr>
-                                <td style="vertical-align: middle; width: 38px; padding-right: 10px;">
-                                    <div style="width: 28px; height: 28px; border-radius: 50%; background: #1D9E75; text-align: center; line-height: 28px; font-size: 16px; color: #FFFFFF; font-weight: 700;">&#10003;</div>
+                                <td width="38" valign="middle" style="vertical-align: middle; width: 38px; padding-right: 10px;">
+                                    <img src="{{ Config::get('app.email_check_icon_url') }}" width="28" height="28" alt="" style="display: block; border: 0; width: 28px; height: 28px;">
                                 </td>
                                 <td style="vertical-align: middle;">
                                     <h1 style="font-family: 'Open Sans', Helvetica, Arial, sans-serif; font-size: 22px; font-weight: 500; margin: 0; color: #0A0A0A; letter-spacing: -0.01em;">You're verified.</h1>
@@ -41,7 +41,7 @@
                                 <td>
                                     <div style="font-family: 'Open Sans', Helvetica, Arial, sans-serif; font-size: 15px; font-weight: 500; color: #0A0A0A; margin-bottom: 4px;">Set your password</div>
                                     <p style="font-family: 'Open Sans', Helvetica, Arial, sans-serif; font-size: 14px; color: #5F5E5A; margin: 0 0 12px; line-height: 1.6;">Link expires in {!! $reset_password_link_lifetime !!} minutes.</p>
-                                    <a href="{!! $reset_password_link !!}" target="_blank" style="display: inline-block; background: #0A0A0A; color: #FFFFFF; text-decoration: none; font-family: 'Open Sans', Helvetica, Arial, sans-serif; font-size: 14px; font-weight: 500; padding: 9px 18px; border-radius: 6px;">Set password &rarr;</a>
+                                    <a href="{!! $reset_password_link !!}" target="_blank" style="display: inline-block; background: #0A0A0A; color: #FFFFFF; text-decoration: none; font-family: 'Open Sans', Helvetica, Arial, sans-serif; font-size: 14px; font-weight: 500; padding: 9px 18px; border-radius: 6px;">Set password &#10132;</a>
                                 </td>
                             </tr>
                         </tbody>
@@ -61,7 +61,7 @@
                                 <td>
                                     <div style="font-family: 'Open Sans', Helvetica, Arial, sans-serif; font-size: 15px; font-weight: 500; color: #0A0A0A; margin-bottom: 4px;">Complete your profile</div>
                                     <p style="font-family: 'Open Sans', Helvetica, Arial, sans-serif; font-size: 14px; color: #5F5E5A; margin: 0 0 12px; line-height: 1.6;">Add your name, company, and country. Photo and bio optional.</p>
-                                    <a href="{!! URL::action("UserController@getLogin") !!}" target="_blank" style="display: inline-block; background: transparent; color: #0A0A0A; text-decoration: none; font-family: 'Open Sans', Helvetica, Arial, sans-serif; font-size: 14px; font-weight: 500; padding: 8px 17px; border-radius: 6px; border: 1px solid #B4B2A9;">Open profile &rarr;</a>
+                                    <a href="{!! URL::action("UserController@getLogin") !!}" target="_blank" style="display: inline-block; background: transparent; color: #0A0A0A; text-decoration: none; font-family: 'Open Sans', Helvetica, Arial, sans-serif; font-size: 14px; font-weight: 500; padding: 8px 17px; border-radius: 6px; border: 1px solid #B4B2A9;">Open profile &#10132;</a>
                                 </td>
                             </tr>
                         </tbody>
