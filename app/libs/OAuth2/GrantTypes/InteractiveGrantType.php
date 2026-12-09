@@ -846,6 +846,16 @@ abstract class InteractiveGrantType extends AbstractGrantType
                 'login'          => $prompt_login,
                 'select_account' => $prompt_select_account,
             ]);
+            // logout(false) keeps the requested user, which an earlier hinted request may
+            // have left in the session. Unless this request names the user itself, that
+            // user would skip the chooser and refuse any other account after the login.
+            if ($prompt_select_account
+                && !($request instanceof OAuth2AuthenticationRequest && $request->isPinnedToUser())) {
+                $this->security_context_service->save
+                (
+                    $this->security_context_service->get()->setRequestedUserId(null)
+                );
+            }
             $this->auth_service->logout(false);
             return true;
         }

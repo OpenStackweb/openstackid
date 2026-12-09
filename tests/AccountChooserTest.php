@@ -377,6 +377,69 @@ final class AccountChooserTest extends OpenStackIDBaseTestCase
         $this->assertSame('chooser-state', $query['state']);
     }
 
+    public function testPromptSelectAccountShowsTheChooserAfterAnEarlierHintedAuthorization(): void
+    {
+        App::singleton(
+            UtilsServiceCatalog::ServerConfigurationService,
+            StubServerConfigurationService::class
+        );
+        $alice = $this->createPlainUser('alma');
+        $bob = $this->createPlainUser('beto');
+        $cookies = $this->rememberedAccountsCookie([$alice->getId(), $bob->getId()]);
+
+        // an earlier authorization in this browser session named alice (login_hint)
+        $response = $this->action('POST', 'OAuth2\OAuth2ProviderController@auth', [
+            'client_id'     => self::ChooserTestClientId,
+            'redirect_uri'  => self::ChooserTestRedirectUri,
+            'response_type' => 'code',
+            'scope'         => 'openid profile email',
+            'state'         => 'hinted-state',
+            OAuth2Protocol::OAuth2Protocol_LoginHint => $alice->getEmail(),
+        ]);
+        $this->call('GET', $response->getTargetUrl(), [], $cookies);
+        $this->assertStringContainsString('code=', $this->signInAndConsent($alice->getEmail()));
+
+        // a later request asks the user to pick an account and names no one
+        $response = $this->action('POST', 'OAuth2\OAuth2ProviderController@auth', [
+            'client_id'     => self::ChooserTestClientId,
+            'redirect_uri'  => self::ChooserTestRedirectUri,
+            'response_type' => 'code',
+            'scope'         => 'openid profile email',
+            'state'         => 'select-state',
+            'prompt'        => OAuth2Protocol::OAuth2Protocol_Prompt_SelectAccount,
+        ]);
+        $this->call('GET', $response->getTargetUrl(), [], $cookies);
+        $this->assertStringEndsWith(
+            '/auth/select-account',
+            (string)$this->response->headers->get('Location'),
+            'the user named by the earlier request must not pin this one'
+        );
+
+        $this->getLogin([OAuth2Protocol::OAuth2Protocol_LoginHint => $bob->getEmail()], $cookies);
+        $url = $this->signInAndConsent($bob->getEmail());
+        $this->assertStringStartsWith(self::ChooserTestRedirectUri, $url);
+        parse_str(parse_url($url, PHP_URL_QUERY), $query);
+        $this->assertArrayHasKey('code', $query, 'picking another account must complete the request');
+        $this->assertSame('select-state', $query['state']);
+    }
+
+    /**
+     * Sign in with the password, consent once, and return where the authorization ends.
+     */
+    private function signInAndConsent(string $email): string
+    {
+        $this->postLogin($email, self::$plainUserPassword);
+        $response = $this->action('GET', 'OAuth2\OAuth2ProviderController@auth');
+        if (str_contains($response->getTargetUrl(), '/accounts/user/consent')) {
+            $this->action('POST', 'UserController@postConsent', [
+                'trust'  => IAuthService::AuthorizationResponse_AllowOnce,
+                '_token' => Session::token(),
+            ]);
+            $response = $this->action('GET', 'OAuth2\OAuth2ProviderController@auth');
+        }
+        return $response->getTargetUrl();
+    }
+
     public function testOAuth2RequestThatNamesAProviderSkipsTheChooser(): void
     {
         App::singleton(
