@@ -91,9 +91,13 @@ class UserEmailVerificationSuccess extends Mailable
     {
         $this->subject = sprintf('[%1$s] %1$s Verified', Config::get('app.app_name'));
         Log::debug(sprintf("UserEmailVerificationSuccess::build to %s", $this->user_email));
+        $view = 'emails.auth.email_verification_request_success';
+        if (Config::get("app.tenant_name") == 'FNTECH') {
+            $view = 'emails.auth.email_verification_request_success_fn';
+        }
         return $this->from(Config::get("mail.from"))
             ->to($this->user_email)
             ->subject($this->subject)
-            ->view('emails.auth.email_verification_request_success');
+            ->view($view);
     }
 }
