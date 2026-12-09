@@ -482,6 +482,8 @@ abstract class InteractiveGrantType extends AbstractGrantType
             $otpClaim = OAuth2OTP::fromParams($login_hint, OAuth2Protocol::OAuth2PasswordlessConnectionInline, $otp_login_hint, $request->getScope(),);
             $this->auth_service->loginWithOTP($otpClaim, $client, true);
             $user = $this->auth_service->getUserByUsername($otpClaim->getUserName());
+            // this runs in the user's browser, unlike grant_type=passwordless at the token endpoint
+            $this->auth_service->rememberAccount($user);
             Log::debug(sprintf("InteractiveGrant::processUserHint processing OTP hint. got user %s (%s)", $user->getEmail(), $user->getId()));
             $request->markParamAsProcessed(OAuth2Protocol::OAuth2Protocol_LoginHint);
             $request->markParamAsProcessed(OAuth2Protocol::OAuth2Protocol_OTP_LoginHint);
@@ -690,6 +692,28 @@ abstract class InteractiveGrantType extends AbstractGrantType
     }
 
     /**
+     * prompt=select_account: the current session ends once so the login page can
+     * offer the account chooser; the resumed request carries the value as processed.
+     * @param OAuth2AuthorizationRequest $request
+     * @return bool
+     */
+    protected function shouldPromptSelectAccount(OAuth2AuthorizationRequest $request): bool
+    {
+        if
+        (
+            $request instanceof OAuth2AuthenticationRequest &&
+            $request->hasParam(OAuth2Protocol::OAuth2Protocol_Prompt) &&
+            !$request->isProcessedParam(OAuth2Protocol::OAuth2Protocol_Prompt_SelectAccount) &&
+            in_array(OAuth2Protocol::OAuth2Protocol_Prompt_SelectAccount, $request->getPrompt())
+        )
+        {
+            $request->markParamAsProcessed(OAuth2Protocol::OAuth2Protocol_Prompt_SelectAccount);
+            return true;
+        }
+        return false;
+    }
+
+    /**
      * @param OAuth2AuthorizationRequest $request
      * @return bool
      */
@@ -813,6 +837,13 @@ abstract class InteractiveGrantType extends AbstractGrantType
         if($this->shouldPromptLogin($request))
         {
             Log::warning("InteractiveGrant::mustAuthenticateUser: shouldPromptLogin");
+            $this->auth_service->logout(false);
+            return true;
+        }
+
+        if($this->shouldPromptSelectAccount($request))
+        {
+            Log::debug("InteractiveGrant::mustAuthenticateUser: shouldPromptSelectAccount");
             $this->auth_service->logout(false);
             return true;
         }

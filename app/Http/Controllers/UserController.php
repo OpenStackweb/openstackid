@@ -22,6 +22,7 @@ use App\libs\OAuth2\Strategies\LoginHintProcessStrategy;
 use App\ModelSerializers\SerializerRegistry;
 use App\Services\Auth\IDeviceTrustService;
 use App\Services\Auth\IRecoveryCodeService;
+use App\Services\Auth\IRememberedAccountsService;
 use App\Services\Auth\ITwoFactorAuditService;
 use App\Services\Auth\ITwoFactorChallengeService;
 use App\Services\Auth\IUserService as AuthUserService;
@@ -31,11 +32,13 @@ use Auth\MFAConstants;
 use Auth\User;
 use Exception;
 use Illuminate\Http\Request as LaravelRequest;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Redirect;
 use Illuminate\Support\Facades\Request;
 use Illuminate\Support\Facades\Response;
 use Illuminate\Support\Facades\Session;
+use Illuminate\Support\Facades\URL;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Facades\View;
 use models\exceptions\EntityNotFoundException;
@@ -47,6 +50,7 @@ use OAuth2\OAuth2Message;
 use OAuth2\OAuth2Protocol;
 use OAuth2\Repositories\IApiScopeRepository;
 use OAuth2\Repositories\IClientRepository;
+use OAuth2\Requests\OAuth2AuthenticationRequest;
 use OAuth2\Services\IMementoOAuth2SerializerService;
 use OAuth2\Services\IResourceServerService;
 use OAuth2\Services\ISecurityContextService;
@@ -162,6 +166,11 @@ final class UserController extends OpenIdController
     private $two_factor_challenge_service;
 
     /**
+     * @var IRememberedAccountsService
+     */
+    private $remembered_accounts_service;
+
+    /**
      * @param IMementoOpenIdSerializerService $openid_memento_service
      * @param IMementoOAuth2SerializerService $oauth2_memento_service
      * @param IAuthService $auth_service
@@ -201,6 +210,7 @@ final class UserController extends OpenIdController
         ITwoFactorAuditService $two_factor_audit_service,
         IRecoveryCodeService $recovery_code_service,
         ITwoFactorChallengeService $two_factor_challenge_service,
+        IRememberedAccountsService $remembered_accounts_service,
     )
     {
         $this->openid_memento_service = $openid_memento_service;
@@ -222,6 +232,7 @@ final class UserController extends OpenIdController
         $this->two_factor_audit_service = $two_factor_audit_service;
         $this->recovery_code_service = $recovery_code_service;
         $this->two_factor_challenge_service = $two_factor_challenge_service;
+        $this->remembered_accounts_service = $remembered_accounts_service;
 
         $this->middleware(function ($request, $next) use($login_hint_process_strategy){
 
@@ -281,7 +292,119 @@ final class UserController extends OpenIdController
 
     public function getLogin()
     {
+        $chooser = $this->redirectToAccountChooser();
+        if (!is_null($chooser)) return $chooser;
+
         return $this->login_strategy->getLogin();
+    }
+
+    /**
+     * Sends a guest with remembered accounts to the account chooser, unless the login
+     * already has a context the chooser would discard (a pinned user, a pending
+     * challenge, a provider the relying party asked for) or the user chose
+     * "use another account".
+     * @return \Illuminate\Http\RedirectResponse|null
+     */
+    private function redirectToAccountChooser()
+    {
+        if (!Auth::guest()) return null;
+
+        if (Request::query('use_another') === '1') {
+            Session::put(IRememberedAccountsService::SkipChooserSessionKey, true);
+            return null;
+        }
+
+        if (Session::get(IRememberedAccountsService::SkipChooserSessionKey)) return null;
+
+        // presence, not truthiness: login_hint=0 is still a pinned user
+        if (Request::has(OAuth2Protocol::OAuth2Protocol_LoginHint)) return null;
+
+        $ctx = $this->security_context_service->get();
+        if (!is_null($ctx) && !empty($ctx->getRequestedUserId())) return null;
+
+        if (Session::has('username') || Session::has('flow')) return null;
+
+        // cheap cookie read first: most guests have no remembered accounts
+        if (empty($this->remembered_accounts_service->getIds())) return null;
+
+        if ($this->pendingOAuth2RequestNamesProvider()) return null;
+
+        return Redirect::action('UserController@getSelectAccount');
+    }
+
+    private function pendingOAuth2RequestNamesProvider(): bool
+    {
+        if (!$this->oauth2_memento_service->exists()) return false;
+
+        $auth_request = OAuth2AuthorizationRequestFactory::getInstance()->build
+        (
+            OAuth2Message::buildFromMemento($this->oauth2_memento_service->load())
+        );
+
+        return $auth_request instanceof OAuth2AuthenticationRequest && !empty($auth_request->getProvider());
+    }
+
+    /**
+     * Remembered users that can still sign in, most recent first. Ids that no longer
+     * resolve are pruned from the cookie so the chooser can never loop.
+     * @return User[]
+     */
+    private function resolveRememberedAccounts(?array $ids = null): array
+    {
+        $ids = $ids ?? $this->remembered_accounts_service->getIds();
+        $users = [];
+        foreach ($ids as $id) {
+            $user = $this->auth_service->getUserById($id);
+            if (!is_null($user) && $user->canLogin()) $users[] = $user;
+        }
+
+        $alive = array_map(fn(User $u) => $u->getId(), $users);
+        if ($alive !== $ids) $this->remembered_accounts_service->replaceIds($alive);
+
+        return $users;
+    }
+
+    private function serializeRememberedAccounts(array $users): array
+    {
+        return array_map(fn(User $u) => [
+            'id'        => $u->getId(),
+            'username'  => $u->getEmail(),
+            'full_name' => $u->getFullName(),
+            'pic'       => $u->getPic(),
+            'login_url' => URL::action('UserController@getLogin', [OAuth2Protocol::OAuth2Protocol_LoginHint => $u->getEmail()]),
+        ], $users);
+    }
+
+    public function getSelectAccount()
+    {
+        if (!Auth::guest()) return Redirect::action('UserController@getProfile');
+
+        $users = $this->resolveRememberedAccounts();
+        if (empty($users)) {
+            return Redirect::action('UserController@getLogin', ['use_another' => '1']);
+        }
+
+        return View::make('auth.select_account', [
+            'accounts' => $this->serializeRememberedAccounts($users),
+        ]);
+    }
+
+    public function removeRememberedAccount()
+    {
+        $id = Request::input('id');
+        if (!is_numeric($id) || intval($id) <= 0) {
+            return $this->error412('invalid id.');
+        }
+
+        $this->remembered_accounts_service->remove(intval($id));
+
+        // the queued cookie is not visible to this request yet: derive the rest from the old list
+        $remaining = array_values(array_filter(
+            $this->remembered_accounts_service->getIds(),
+            fn(int $known) => $known !== intval($id)
+        ));
+
+        return $this->ok(['accounts' => $this->serializeRememberedAccounts($this->resolveRememberedAccounts($remaining))]);
     }
 
     /**
@@ -1104,6 +1227,27 @@ final class UserController extends OpenIdController
             );
         }
         return $this->consent_strategy->getConsent();
+    }
+
+    /**
+     * "Not you? Switch account" on the OAuth2 consent screen.
+     * @return \Illuminate\Http\RedirectResponse|\Illuminate\Http\Response|mixed
+     */
+    public function switchAccount()
+    {
+        if (!($this->consent_strategy instanceof OAuth2ConsentStrategy)) {
+            Log::warning(sprintf("UserController::switchAccount no OAuth2 consent strategy. request %s %s", Request::method(), Request::path()));
+            return Response::view
+            (
+                'errors.400',
+                [
+                    'error' => "Bad Request",
+                    'error_description' => "Generic Error"
+                ],
+                400
+            );
+        }
+        return $this->consent_strategy->switchAccount();
     }
 
     /**

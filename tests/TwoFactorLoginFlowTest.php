@@ -49,6 +49,7 @@ use Utils\Services\IAuthService;
 use Laravel\Socialite\Contracts\Provider as SocialiteProviderContract;
 use Laravel\Socialite\Facades\Socialite;
 use Mockery;
+use Tests\Concerns\RememberedAccountsCookie;
 
 /**
  * Integration tests for the MFA-gated password login flow wired into UserController.
@@ -57,6 +58,8 @@ use Mockery;
  */
 final class TwoFactorLoginFlowTest extends OpenStackIDBaseTestCase
 {
+    use RememberedAccountsCookie;
+
     // Seeded super-admin (member of an enforced 2FA group, email verified, email_otp).
     private const ADMIN_EMAIL    = 'sebastian@tipit.net';
     private const SEED_PASSWORD  = '1Qaz2wsx!';
@@ -386,6 +389,53 @@ final class TwoFactorLoginFlowTest extends OpenStackIDBaseTestCase
         $this->socialLoginAs($email);
 
         $this->assertTrue(Auth::check(), 'social login must keep working immediately for non-enforced users');
+    }
+
+    // -------------------------------------------------------------------------
+    // Remembered accounts (idp_acc): only deliberate, completed sign-ins record
+    // -------------------------------------------------------------------------
+
+    public function testSocialLoginRecordsAccountInRememberedAccountsCookie(): void
+    {
+        $email = $this->createPlainUser();
+
+        $this->socialLoginAs($email);
+
+        $this->assertSame([$this->user($email)->getId()], $this->responseAccountIds());
+    }
+
+    public function testSocialLoginOfANewUserRecordsTheCreatedAccount(): void
+    {
+        $email = 'social.new.' . uniqid() . '@test.invalid';
+
+        $this->socialLoginAs($email);
+
+        $this->assertTrue(Auth::check(), 'the callback must create and sign in the new user');
+        $this->assertSame([$this->user($email)->getId()], $this->responseAccountIds());
+    }
+
+    public function testPendingChallengeDoesNotRecordAccountUntilTheSecondFactorPasses(): void
+    {
+        $this->postLogin(self::ADMIN_EMAIL, self::SEED_PASSWORD);
+        $this->assertNull($this->responseAccountIds(), 'a pending 2FA challenge is not a sign-in yet');
+        $code = $this->latestOtpCode(self::ADMIN_EMAIL);
+
+        $this->verify($code);
+
+        $this->assertTrue(Auth::check());
+        $this->assertSame([$this->user(self::ADMIN_EMAIL)->getId()], $this->responseAccountIds());
+    }
+
+    public function testPasswordlessOtpLoginRecordsAccountInRememberedAccountsCookie(): void
+    {
+        $email = $this->createPlainUser();
+        $this->emitOTP($email);
+        $code = $this->latestOtpCode($email);
+
+        $this->postLoginOTP($email, $code);
+
+        $this->assertTrue(Auth::check());
+        $this->assertSame([$this->user($email)->getId()], $this->responseAccountIds());
     }
 
     public function testEnforcedUserCanUseSocialLoginWhenTwoFactorGloballyDisabled(): void

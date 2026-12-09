@@ -1110,4 +1110,81 @@ class InteractiveGrantTypeTest extends TestCase
 
         $this->assertEquals($consent_redirect, $result);
     }
+
+    // -----------------------------------------------------------------------
+    // prompt=select_account: end the current session once so the login page
+    // can offer the account chooser, then resume the same request.
+    // -----------------------------------------------------------------------
+
+    public function testPromptSelectAccountLogsOutTheCurrentUserAndRedirectsToLogin(): void
+    {
+        $request = $this->buildOIDCRequest([
+            OAuth2Protocol::OAuth2Protocol_Prompt => OAuth2Protocol::OAuth2Protocol_Prompt_SelectAccount,
+        ]);
+
+        $this->setupValidClient();
+        $this->setupLoggedInUser();
+        $this->setupSecurityContext();
+        $this->allowCleanupCalls();
+
+        // logout(false): keep the security context (requested user, auth_time) of this request
+        $this->auth_service->shouldReceive('logout')->with(false)->once();
+
+        $serialized = null;
+        $this->memento_service->shouldReceive('serialize')->once()
+            ->andReturnUsing(function ($memento) use (&$serialized) { $serialized = $memento; });
+
+        $this->auth_strategy->shouldReceive('doLogin')->once()->andReturn('login-redirect');
+
+        $result = $this->grant_type->publicHandle($request);
+
+        $this->assertSame('login-redirect', $result);
+
+        // the resumed request (rebuilt from the memento) must not prompt again
+        $rebuilt = new OAuth2AuthenticationRequest(
+            new OAuth2AuthorizationRequest(OAuth2Message::buildFromMemento($serialized))
+        );
+        $this->assertTrue(
+            $rebuilt->isProcessedParam(OAuth2Protocol::OAuth2Protocol_Prompt_SelectAccount),
+            'select_account must be marked processed in the memento the login resumes from'
+        );
+    }
+
+    public function testPromptSelectAccountDoesNotLogOutAgainOnceProcessed(): void
+    {
+        $request = $this->buildOIDCRequest([
+            OAuth2Protocol::OAuth2Protocol_Prompt => OAuth2Protocol::OAuth2Protocol_Prompt_SelectAccount,
+        ]);
+        // second pass: the user already picked an account and signed in
+        $request->markParamAsProcessed(OAuth2Protocol::OAuth2Protocol_Prompt_SelectAccount);
+
+        $client = $this->setupValidClient();
+        $user = $this->setupLoggedInUser();
+        $this->setupSecurityContext();
+
+        $this->auth_service->shouldNotReceive('logout');
+
+        $this->token_service->shouldReceive('canCreateAccessToken')->with($user, $client)->andReturn(true);
+        $this->auth_service->shouldReceive('getUserAuthorizationResponse')
+            ->andReturn(IAuthService::AuthorizationResponse_AllowOnce);
+        $this->auth_service->shouldReceive('registerRPLogin')->once();
+        $this->auth_service->shouldReceive('clearUserAuthorizationResponse')->once();
+        $user->shouldReceive('findFirstConsentByClientAndScopes')->andReturn(null);
+        $this->user_consent_service->shouldReceive('addUserConsent')->once();
+        $this->memento_service->shouldReceive('forget')->once();
+
+        $result = $this->grant_type->publicHandle($request);
+
+        $this->assertInstanceOf(OAuth2Response::class, $result);
+    }
+
+    public function testPromptSelectAccountCombinedWithNoneIsRejectedAsInvalid(): void
+    {
+        $request = $this->buildOIDCRequest([
+            OAuth2Protocol::OAuth2Protocol_Prompt => OAuth2Protocol::OAuth2Protocol_Prompt_None . ' ' . OAuth2Protocol::OAuth2Protocol_Prompt_SelectAccount,
+        ]);
+
+        $this->assertFalse($request->isValid());
+        $this->assertSame('not valid prompt', $request->getLastValidationError());
+    }
 }

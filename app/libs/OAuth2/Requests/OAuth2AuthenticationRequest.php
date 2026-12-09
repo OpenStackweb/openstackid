@@ -243,4 +243,32 @@ class OAuth2AuthenticationRequest extends OAuth2AuthorizationRequest
         $this->setParam('processed_params', $res);
         return $this;
     }
+
+    /**
+     * @param string $param_name
+     * @return $this
+     */
+    public function unmarkParamAsProcessed(string $param_name)
+    {
+        $res = array_filter
+        (
+            explode(' ', (string)$this->getParam('processed_params')),
+            fn(string $p) => $p !== '' && $p !== $param_name
+        );
+        $this->setParam('processed_params', implode(' ', $res));
+        return $this;
+    }
+
+    /**
+     * The RP named the user (login_hint / id_token_hint), so the request cannot be handed
+     * to another account. Presence counts, not truthiness: login_hint=0 is still a hint.
+     * @return bool
+     */
+    public function isPinnedToUser(): bool
+    {
+        foreach ([OAuth2Protocol::OAuth2Protocol_LoginHint, OAuth2Protocol::OAuth2Protocol_IDTokenHint] as $hint) {
+            if (strlen((string)$this->getParam($hint)) > 0) return true;
+        }
+        return false;
+    }
 }

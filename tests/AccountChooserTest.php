@@ -1,0 +1,406 @@
+<?php namespace Tests;
+/**
+ * Copyright 2026 OpenStack Foundation
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ * http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ **/
+
+use App\Services\Auth\IUserService;
+use Auth\User;
+use Illuminate\Support\Facades\App;
+use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Session;
+use LaravelDoctrine\ORM\Facades\EntityManager;
+use OAuth2\OAuth2Protocol;
+use RyanChandler\LaravelCloudflareTurnstile\Facades\Turnstile;
+use Tests\Concerns\CreatesPlainUsers;
+use Tests\Concerns\RememberedAccountsCookie;
+use Utils\Services\IAuthService;
+use Utils\Services\UtilsServiceCatalog;
+
+/**
+ * Class AccountChooserTest
+ *
+ * Remembered accounts (idp_acc cookie of user ids) and the account chooser page.
+ *
+ * @package Tests
+ */
+final class AccountChooserTest extends OpenStackIDBaseTestCase
+{
+    use CreatesPlainUsers;
+    use RememberedAccountsCookie;
+
+    // seeded confidential client allowed to redirect to ChooserTestRedirectUri
+    private const ChooserTestClientId = '.-_~87D8/Vcvr6fvQbH4HyNgwTlfSyQ3x.openstack.client';
+    private const ChooserTestRedirectUri = 'https://www.test.com/oauth2';
+
+    protected function prepareForTests(): void
+    {
+        parent::prepareForTests();
+        Session::start();
+    }
+
+    private function postLogin(string $username, string $password)
+    {
+        return $this->action('POST', 'UserController@postLogin', [
+            'username' => $username,
+            'password' => $password,
+            'flow'     => 'password',
+            '_token'   => Session::token(),
+        ]);
+    }
+
+    private function getLogin(array $query = [], array $cookies = [])
+    {
+        return $this->call('GET', '/auth/login', $query, $cookies);
+    }
+
+    // -------------------------------------------------------------------------
+    // getLogin gate: guests with remembered accounts land on the chooser
+    // -------------------------------------------------------------------------
+
+    public function testGuestWithRememberedAccountsIsRedirectedToChooser(): void
+    {
+        $user = $this->createPlainUser('carol');
+
+        $this->getLogin([], $this->rememberedAccountsCookie([$user->getId()]));
+
+        $this->assertResponseStatus(302);
+        $this->assertStringEndsWith('/auth/select-account', $this->response->headers->get('Location'));
+    }
+
+    public function testGuestWithoutRememberedAccountsSeesLoginForm(): void
+    {
+        $this->getLogin();
+
+        $this->assertResponseStatus(200);
+    }
+
+    /**
+     * @dataProvider bypassProvider
+     */
+    public function testChooserIsBypassedWhenTheLoginAlreadyHasAContext(array $query, array $session): void
+    {
+        $user = $this->createPlainUser('dave');
+        foreach ($session as $k => $v) Session::put($k, $v);
+
+        $this->getLogin($query, $this->rememberedAccountsCookie([$user->getId()]));
+
+        $this->assertResponseStatus(200);
+    }
+
+    public static function bypassProvider(): array
+    {
+        return [
+            'login_hint in the query'           => [['login_hint' => 'someone@test.invalid'], []],
+            'use another account'               => [['use_another' => '1'], []],
+            'identity already in the session'   => [[], ['username' => 'someone@test.invalid']],
+            'pending 2FA / OTP flow'            => [[], ['flow' => '2fa']],
+        ];
+    }
+
+    public function testUseAnotherAccountSurvivesRefreshWithoutTheQueryString(): void
+    {
+        $user = $this->createPlainUser('erin');
+        $cookies = $this->rememberedAccountsCookie([$user->getId()]);
+
+        $this->getLogin(['use_another' => '1'], $cookies);
+        $this->getLogin([], $cookies);
+
+        $this->assertResponseStatus(200, 'the form must not bounce back to the chooser while the user is adding another account');
+    }
+
+    public function testAuthenticatedUserIsNotSentToChooser(): void
+    {
+        $user = $this->createPlainUser('frank');
+        $this->postLogin($user->getEmail(), self::$plainUserPassword);
+        $this->assertTrue(Auth::check());
+
+        $this->getLogin([], $this->rememberedAccountsCookie([$user->getId()]));
+
+        $location = (string)$this->response->headers->get('Location');
+        $this->assertStringNotContainsString('select-account', $location);
+    }
+
+    // -------------------------------------------------------------------------
+    // Chooser page
+    // -------------------------------------------------------------------------
+
+    public function testChooserListsRememberedAccountsNewestFirst(): void
+    {
+        $older = $this->createPlainUser('gina');
+        $newer = $this->createPlainUser('hank');
+
+        $this->call('GET', '/auth/select-account', [], $this->rememberedAccountsCookie([$newer->getId(), $older->getId()]));
+
+        $this->assertResponseStatus(200, substr(strip_tags((string)$this->response->getContent()), 0, 600));
+        $content = $this->response->getContent();
+        $this->assertStringContainsString($newer->getEmail(), $content);
+        $this->assertStringContainsString($older->getEmail(), $content);
+        $this->assertLessThan(strpos($content, $older->getEmail()), strpos($content, $newer->getEmail()));
+    }
+
+    public function testChooserPageLoadsItsBundleAndStylesheet(): void
+    {
+        $user = $this->createPlainUser('ivan');
+
+        $this->call('GET', '/auth/select-account', [], $this->rememberedAccountsCookie([$user->getId()]));
+
+        $this->assertResponseStatus(200);
+        $content = $this->response->getContent();
+        $this->assertStringContainsString('assets/selectAccount.js', $content);
+        // webpack extracts the page's styles to their own file; without it the card renders unstyled
+        $this->assertStringContainsString('assets/css/selectAccount.css', $content);
+    }
+
+    public function testChooserPrunesUnknownUsersAndFallsBackToTheLoginForm(): void
+    {
+        $this->call('GET', '/auth/select-account', [], $this->rememberedAccountsCookie([999999991, 999999992]));
+
+        $this->assertResponseStatus(302);
+        $this->assertStringContainsString('use_another=1', $this->response->headers->get('Location'));
+        $this->assertSame([], $this->responseAccountIds(), 'stale ids must be dropped so /auth/login can never loop');
+    }
+
+    public function testChooserKeepsOnlyUsersThatCanStillLogin(): void
+    {
+        $alive = $this->createPlainUser('ivy');
+        $gone = $this->createPlainUser('jack');
+        $gone->deActivate();
+        EntityManager::flush();
+
+        $this->call('GET', '/auth/select-account', [], $this->rememberedAccountsCookie([$gone->getId(), $alive->getId()]));
+
+        $this->assertResponseStatus(200);
+        $this->assertSame([$alive->getId()], $this->responseAccountIds());
+        $this->assertStringNotContainsString($gone->getEmail(), $this->response->getContent());
+    }
+
+    public function testChooserConfigIsEscapedForTheScriptContext(): void
+    {
+        $user = $this->createPlainUser('kate');
+        $user->setFirstName("O'Brien\\</script><b>");
+        EntityManager::flush();
+
+        $this->call('GET', '/auth/select-account', [], $this->rememberedAccountsCookie([$user->getId()]));
+
+        $this->assertResponseStatus(200);
+        $content = $this->response->getContent();
+        $this->assertStringNotContainsString("O'Brien\\</script>", $content, 'a name must not be able to close the config script');
+        $this->assertStringContainsString('\u003C\/script\u003E', $content, 'the name must be JSON-escaped inside the config');
+        $this->assertStringNotContainsString('<b>', $content);
+    }
+
+    // -------------------------------------------------------------------------
+    // Remove endpoint
+    // -------------------------------------------------------------------------
+
+    public function testRemoveEndpointIsCsrfProtected(): void
+    {
+        $route = app('router')->getRoutes()->getByAction('App\Http\Controllers\UserController@removeRememberedAccount');
+
+        $this->assertNotNull($route, 'the remove route must exist');
+        $this->assertSame(['POST'], array_values(array_diff($route->methods(), ['HEAD'])));
+        $this->assertContains('csrf', $route->gatherMiddleware());
+    }
+
+    public function testRemoveEndpointDropsOnlyThatAccount(): void
+    {
+        $a = $this->createPlainUser('leo');
+        $b = $this->createPlainUser('mia');
+
+        $this->action('POST', 'UserController@removeRememberedAccount', [
+            'id'     => $a->getId(),
+            '_token' => Session::token(),
+        ], [], $this->rememberedAccountsCookie([$a->getId(), $b->getId()]));
+
+        $this->assertResponseStatus(200);
+        $this->assertSame([$b->getId()], $this->responseAccountIds());
+        $payload = json_decode($this->response->getContent(), true);
+        $this->assertSame([$b->getEmail()], array_column($payload['accounts'], 'username'));
+    }
+
+    public function testRemoveEndpointRejectsAMissingId(): void
+    {
+        $this->action('POST', 'UserController@removeRememberedAccount', ['_token' => Session::token()]);
+
+        $this->assertResponseStatus(412);
+    }
+
+    public function testPasswordLoginRecordsAccount(): void
+    {
+        $user = $this->createPlainUser('alice');
+
+        $this->postLogin($user->getEmail(), self::$plainUserPassword);
+
+        $this->assertResponseStatus(302);
+        $this->assertTrue(Auth::check(), 'a plain user must sign in with the password');
+        $this->assertSame([$user->getId()], $this->responseAccountIds());
+    }
+
+    public function testFailedPasswordLoginDoesNotRecordAccount(): void
+    {
+        $user = $this->createPlainUser('bob');
+
+        $this->postLogin($user->getEmail(), 'wrong-password');
+
+        $this->assertFalse(Auth::check());
+        $this->assertNull($this->responseAccountIds(), 'only a successful sign-in may touch idp_acc');
+    }
+
+    public function testRegistrationThatSignsTheUserInRecordsAccount(): void
+    {
+        $email = 'register.' . uniqid() . '@test.invalid';
+
+        $this->action('POST', 'Auth\RegisterController@register', [
+            'first_name'            => 'Reg',
+            'last_name'             => 'Istered',
+            'country_iso_code'      => 'US',
+            'email'                 => $email,
+            'password'              => self::$plainUserPassword,
+            'password_confirmation' => self::$plainUserPassword,
+            'cf-turnstile-response' => Turnstile::fake()->dummy(),
+            'agree_code_of_conduct' => 'true',
+            // RegisterController signs the new user in only when it continues a relying party's flow
+            'client_id'             => self::ChooserTestClientId,
+            'redirect_uri'          => self::ChooserTestRedirectUri,
+            '_token'                => Session::token(),
+        ]);
+
+        $this->assertTrue(Auth::check(), 'registration with a client must sign the new user in');
+        $this->assertSame([Auth::user()->getId()], $this->responseAccountIds());
+    }
+
+    public function testInvitationPasswordSetRecordsAccount(): void
+    {
+        $email = 'invited.' . uniqid() . '@test.invalid';
+        $request = App::make(IUserService::class)->createRegistrationRequest(self::ChooserTestClientId, [
+            'email'      => $email,
+            'first_name' => 'Invi',
+            'last_name'  => 'Ted',
+        ]);
+
+        $this->action('POST', 'Auth\PasswordSetController@setPassword', [
+            'token'                 => $request->getHash(),
+            'first_name'            => 'Invi',
+            'last_name'             => 'Ted',
+            'country_iso_code'      => 'US',
+            'password'              => self::$plainUserPassword,
+            'password_confirmation' => self::$plainUserPassword,
+            'cf-turnstile-response' => Turnstile::fake()->dummy(),
+            '_token'                => Session::token(),
+        ]);
+
+        $this->assertTrue(Auth::check(), 'setting the password must sign the invited user in');
+        $this->assertSame($email, Auth::user()->getEmail());
+        $this->assertSame([Auth::user()->getId()], $this->responseAccountIds());
+    }
+
+    // -------------------------------------------------------------------------
+    // End to end: picking an account never skips authentication, and an OAuth2
+    // request survives the detour through the chooser.
+    // -------------------------------------------------------------------------
+
+    public function testPickingAnEnforced2FAAccountStillRequiresTheChallenge(): void
+    {
+        // seeded super admin: member of an enforced 2FA group
+        $admin = EntityManager::getRepository(User::class)->getByEmailOrName('sebastian@tipit.net');
+        $this->assertNotNull($admin);
+        $cookies = $this->rememberedAccountsCookie([$admin->getId()]);
+
+        $this->getLogin([], $cookies);
+        $this->assertStringEndsWith('/auth/select-account', $this->response->headers->get('Location'));
+
+        // the chooser row links to the login pre-filled with that email
+        $this->getLogin([OAuth2Protocol::OAuth2Protocol_LoginHint => $admin->getEmail()], $cookies);
+        $this->assertResponseStatus(200);
+
+        $this->postLogin($admin->getEmail(), self::$plainUserPassword);
+
+        $this->assertResponseStatus(302);
+        $this->assertFalse(Auth::check(), 'no session before the second factor, chooser or not');
+        $this->assertSame('2fa', Session::get('flow'));
+        $this->assertNull($this->responseAccountIds(), 'a pending challenge is not a sign-in yet');
+    }
+
+    public function testOAuth2RequestGoesThroughTheChooserAndResumesWithItsOriginalState(): void
+    {
+        App::singleton(
+            UtilsServiceCatalog::ServerConfigurationService,
+            StubServerConfigurationService::class
+        );
+        $user = $this->createPlainUser('olga');
+        $cookies = $this->rememberedAccountsCookie([$user->getId()]);
+
+        $response = $this->action('POST', 'OAuth2\OAuth2ProviderController@auth', [
+            'client_id'     => self::ChooserTestClientId,
+            'redirect_uri'  => self::ChooserTestRedirectUri,
+            'response_type' => 'code',
+            'scope'         => 'openid profile email',
+            'state'         => 'chooser-state',
+        ]);
+        $this->assertResponseStatus(302);
+
+        // the browser follows the redirect to the login route and lands on the chooser
+        $this->call('GET', $response->getTargetUrl(), [], $cookies);
+        $this->assertStringEndsWith('/auth/select-account', $this->response->headers->get('Location'));
+
+        $this->call('GET', '/auth/select-account', [], $cookies);
+        $this->assertResponseStatus(200);
+        $this->assertStringContainsString($user->getEmail(), $this->response->getContent());
+
+        $this->getLogin([OAuth2Protocol::OAuth2Protocol_LoginHint => $user->getEmail()], $cookies);
+        $this->assertResponseStatus(200);
+
+        $this->postLogin($user->getEmail(), self::$plainUserPassword);
+        $this->assertTrue(Auth::check());
+
+        $response = $this->action('GET', 'OAuth2\OAuth2ProviderController@auth');
+        $this->assertStringContainsString('/accounts/user/consent', $response->getTargetUrl());
+
+        $this->action('POST', 'UserController@postConsent', [
+            'trust'  => IAuthService::AuthorizationResponse_AllowOnce,
+            '_token' => Session::token(),
+        ]);
+        $response = $this->action('GET', 'OAuth2\OAuth2ProviderController@auth');
+
+        $this->assertStringStartsWith(self::ChooserTestRedirectUri, $response->getTargetUrl());
+        parse_str(parse_url($response->getTargetUrl(), PHP_URL_QUERY), $query);
+        $this->assertArrayHasKey('code', $query);
+        $this->assertSame('chooser-state', $query['state']);
+    }
+
+    public function testOAuth2RequestThatNamesAProviderSkipsTheChooser(): void
+    {
+        App::singleton(
+            UtilsServiceCatalog::ServerConfigurationService,
+            StubServerConfigurationService::class
+        );
+        $user = $this->createPlainUser('pia');
+
+        $response = $this->action('POST', 'OAuth2\OAuth2ProviderController@auth', [
+            'client_id'     => self::ChooserTestClientId,
+            'redirect_uri'  => self::ChooserTestRedirectUri,
+            'response_type' => 'code',
+            'scope'         => 'openid profile email',
+            'state'         => 'provider-state',
+            'provider'      => 'facebook',
+        ]);
+        $this->assertResponseStatus(302);
+
+        $this->call('GET', $response->getTargetUrl(), [], $this->rememberedAccountsCookie([$user->getId()]));
+
+        $this->assertStringNotContainsString(
+            'select-account',
+            (string)$this->response->headers->get('Location'),
+            'the relying party chose the provider: the chooser must not get in the way'
+        );
+    }
+}

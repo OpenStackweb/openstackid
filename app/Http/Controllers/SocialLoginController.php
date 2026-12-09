@@ -14,6 +14,7 @@
 
 use App\Http\Controllers\Traits\MFACookieManager;
 use App\libs\Auth\SocialLoginProviders;
+use App\Services\Auth\IRememberedAccountsService;
 use App\Services\Auth\ITwoFactorChallengeService;
 use App\Services\Auth\IUserService;
 use Auth\Exceptions\AuthenticationException;
@@ -57,20 +58,28 @@ final class SocialLoginController extends Controller
     private $two_factor_challenge_service;
 
     /**
+     * @var IRememberedAccountsService
+     */
+    private $remembered_accounts_service;
+
+    /**
      * SocialLoginController constructor.
      * @param IAuthService $auth_service
      * @param IUserService $user_service
      * @param IMementoOAuth2SerializerService $memento_service
      * @param ILoginStrategyFactory $login_strategy_factory
      * @param ITwoFactorChallengeService $two_factor_challenge_service
+     * @param IRememberedAccountsService $remembered_accounts_service
      */
     public function __construct(
         IAuthService $auth_service,
         IUserService $user_service,
         IMementoOAuth2SerializerService $memento_service,
         ILoginStrategyFactory $login_strategy_factory,
-        ITwoFactorChallengeService $two_factor_challenge_service
+        ITwoFactorChallengeService $two_factor_challenge_service,
+        IRememberedAccountsService $remembered_accounts_service
     ){
+        $this->remembered_accounts_service = $remembered_accounts_service;
         $this->auth_service = $auth_service;
         $this->user_service = $user_service;
         $this->memento_service = $memento_service;
@@ -191,6 +200,7 @@ final class SocialLoginController extends Controller
             }
 
             Auth::login($user, true);
+            $this->remembered_accounts_service->add($user);
             // and continue the usual flow
             return $this->login_strategy->postLogin(['provider' => $provider]);
         }

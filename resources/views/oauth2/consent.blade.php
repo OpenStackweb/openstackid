@@ -16,7 +16,15 @@
         <div class="row">
             <div class="col-md-6 col-md-offset-8">
                 Welcome, <a target="_self"
-                            href="{!! URL::action("UserController@getProfile") !!}">{!!Auth::user()->getIdentifier()!!}</a>
+                            href="{!! URL::action("UserController@getProfile") !!}">{{ Auth::user()->getIdentifier() }}</a>.
+                @if($can_switch_account ?? false)
+                    Not you?
+                    <form method="POST" action="{{ URL::action("UserController@switchAccount") }}" target="_self" style="display:inline">
+                        <input type="hidden" name="_token" value="{{ csrf_token() }}">
+                        {{-- this layout has no Bootstrap: styled inline to read like the link before it --}}
+                        <button type="submit" style="padding:0;border:0;background:none;font:inherit;color:LinkText;text-decoration:underline;cursor:pointer;vertical-align:baseline">Switch account</button>
+                    </form>
+                @endif
             </div>
         </div>
     @endif

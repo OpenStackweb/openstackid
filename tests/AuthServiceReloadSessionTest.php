@@ -14,6 +14,7 @@
 
 use App\libs\OAuth2\Exceptions\ReloadSessionException;
 use App\libs\OAuth2\Repositories\IOAuth2OTPRepository;
+use App\Services\Auth\IRememberedAccountsService;
 use Auth\AuthService;
 use Auth\Repositories\IUserRepository;
 use Auth\User;
@@ -59,6 +60,7 @@ final class AuthServiceReloadSessionTest extends PHPUnitTestCase
     private $mock_user_repository;
     private $mock_principal_service;
     private $mock_cache_service;
+    private $mock_remembered_accounts_service;
 
     private $auth_mock;
     private $session_mock;
@@ -78,6 +80,7 @@ final class AuthServiceReloadSessionTest extends PHPUnitTestCase
         $mock_auth_user_service = $this->createMock(IAuthUserService::class);
         $mock_security_context_service = $this->createMock(ISecurityContextService::class);
         $mock_tx_service = $this->createMock(ITransactionService::class);
+        $this->mock_remembered_accounts_service = $this->createMock(IRememberedAccountsService::class);
 
         $this->auth_mock = Mockery::mock('alias:Illuminate\Support\Facades\Auth');
         $this->session_mock = Mockery::mock('alias:Illuminate\Support\Facades\Session');
@@ -99,7 +102,8 @@ final class AuthServiceReloadSessionTest extends PHPUnitTestCase
             $this->mock_cache_service,
             $mock_auth_user_service,
             $mock_security_context_service,
-            $mock_tx_service
+            $mock_tx_service,
+            $this->mock_remembered_accounts_service
         );
     }
 
@@ -146,6 +150,25 @@ final class AuthServiceReloadSessionTest extends PHPUnitTestCase
         // not with "now" - the user did not authenticate on this request.
         $this->mock_principal_service->expects($this->once())->method('clear');
         $this->mock_principal_service->expects($this->once())->method('register')->with(42, 1700000000);
+
+        $this->service->reloadSession(SessionReloadHint::withSubFallback('jti-1', 42, 1700000000));
+    }
+
+    /**
+     * A silent id_token_hint reload is not a deliberate sign-in: it must not add or
+     * reorder an entry in the remembered-accounts cookie (idp_acc).
+     */
+    public function testReloadSessionDoesNotRecordRememberedAccount(): void
+    {
+        $this->mock_cache_service->method('getSingleValue')->with('jti-1')->willReturn(null);
+
+        $user = $this->mockUser(42, can_login: true);
+        $this->mock_user_repository->method('getByIdWithGroups')->with(42)->willReturn($user);
+
+        $this->session_mock->shouldReceive('getId')->once()->andReturn('former-session-id');
+        $this->auth_mock->shouldReceive('login')->once()->with($user);
+
+        $this->mock_remembered_accounts_service->expects($this->never())->method('add');
 
         $this->service->reloadSession(SessionReloadHint::withSubFallback('jti-1', 42, 1700000000));
     }
