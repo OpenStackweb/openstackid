@@ -834,16 +834,18 @@ abstract class InteractiveGrantType extends AbstractGrantType
             }
         }
 
-        if($this->shouldPromptLogin($request))
-        {
-            Log::warning("InteractiveGrant::mustAuthenticateUser: shouldPromptLogin");
-            $this->auth_service->logout(false);
-            return true;
-        }
+        // evaluate both before the shared logout: each call marks its prompt processed,
+        // and an unmarked one (prompt=login select_account) would log the user out
+        // again on the resumed request
+        $prompt_login = $this->shouldPromptLogin($request);
+        $prompt_select_account = $this->shouldPromptSelectAccount($request);
 
-        if($this->shouldPromptSelectAccount($request))
+        if($prompt_login || $prompt_select_account)
         {
-            Log::debug("InteractiveGrant::mustAuthenticateUser: shouldPromptSelectAccount");
+            Log::warning("InteractiveGrant::mustAuthenticateUser: prompt", [
+                'login'          => $prompt_login,
+                'select_account' => $prompt_select_account,
+            ]);
             $this->auth_service->logout(false);
             return true;
         }

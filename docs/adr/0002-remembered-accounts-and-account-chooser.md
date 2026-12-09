@@ -22,7 +22,7 @@ Constraints from the current code:
 
 ## Decision
 
-1. **The remembered accounts are user ids in an encrypted, httpOnly cookie.** The cookie `idp_acc` (`CookieConstants::RememberedAccounts`) holds at most 5 ids, most recent first, for 365 days. It is `secure`, `httpOnly` and `sameSite=lax`, uses the session cookie's path and domain, and is encrypted by the default `EncryptCookies` middleware. Name, email and photo are never stored in it: the chooser page resolves the ids against the database on each render. A missing, malformed or foreign value reads as an empty list. `RememberedAccountsService` (`IRememberedAccountsService`) owns the cookie.
+1. **The remembered accounts are user ids in an encrypted, httpOnly cookie.** The cookie `idp_acc` (`CookieConstants::RememberedAccounts`) holds at most 5 ids, most recent first, for 365 days. It is `secure` and `httpOnly`, and uses the session cookie's path, domain and SameSite policy (`session.same_site`, `none` by default). It is encrypted by the default `EncryptCookies` middleware. The SameSite policy has to match the session's: Sign in with Apple returns through a cross-site POST (`response_mode=form_post`), and a `lax` cookie would not reach that callback, so the account it records would replace the whole list. Name, email and photo are never stored in it: the chooser page resolves the ids against the database on each render. A missing, malformed or foreign value reads as an empty list. `RememberedAccountsService` (`IRememberedAccountsService`) owns the cookie.
 2. **Only a deliberate, completed sign-in in the user's own browser records an account**, and the call is explicit, not a `Login` event listener. The recording points are:
    - `AuthService::loginUser()`: password, also after a passed 2FA or recovery-code challenge;
    - `AuthService::loginWithOTPEnforcing2FA()`: web OTP login;
@@ -38,11 +38,12 @@ Constraints from the current code:
    - a requested user in the security context;
    - a pending login or challenge in the session (`username`, `flow`);
    - "use another account" (`use_another=1`, remembered for the session until the next sign-in);
-   - a pending OAuth2 request that names a `provider`.
+   - a pending OAuth2 request that names a `provider`;
+   - a pending OAuth2 request with `display=native`, whose client expects the JSON login response (412), not an HTML page.
 
    The chooser page drops ids that no longer resolve or cannot sign in, rewrites the cookie, and falls through to the plain form when none remain, so it can never loop.
-5. **Removing an account is a CSRF-protected POST** (`/auth/select-account/remove`) that only rewrites the caller's own cookie and returns the remaining list.
-6. **`prompt=select_account` ends the current session once per request** (`InteractiveGrantType::shouldPromptSelectAccount()`, mirroring `prompt=login`): `logout(false)`, then the login route, which shows the chooser. The value is marked processed in the memento, so the resumed request does not log the user out again. A request that pins the user (`login_hint`, `id_token_hint`) skips the chooser through the gate in item 4. `prompt=none select_account` stays invalid at request validation.
+5. **Removing an account is a CSRF-protected POST** (`/auth/select-account/remove`) that only rewrites the caller's own cookie and returns the remaining list. The page sends one removal at a time: concurrent requests would carry the same cookie, and the later response would bring back an account the earlier one removed.
+6. **`prompt=select_account` ends the current session once per request** (`InteractiveGrantType::shouldPromptSelectAccount()`, mirroring `prompt=login`): `logout(false)`, then the login route, which shows the chooser. The value is marked processed in the memento, so the resumed request does not log the user out again. With `prompt=login select_account` both values are marked before a single logout. A request that pins the user (`login_hint`, `id_token_hint`) skips the chooser through the gate in item 4. `prompt=none select_account` stays invalid at request validation.
 7. **Consent "Not you? Switch account"** (from #175) keeps its contract: a CSRF POST behind `auth`, the memento kept across the logout, `prompt=consent` reopened and `prompt=login` kept processed. It now lands on the chooser through item 4. A request is pinned to its user when it carries a `login_hint` or `id_token_hint` at all (`OAuth2AuthenticationRequest::isPinnedToUser()`). For such a request the link is hidden and the POST is refused. Presence, not `empty()`, closes the `login_hint=0` bypass #175 had.
 
 ### Alternatives considered
@@ -62,6 +63,7 @@ Constraints from the current code:
 **Accepted trade-offs:**
 - **Shared computers show who signed in before.** Anyone using the browser sees the names, emails and photos of up to 5 previous accounts on the chooser page, as with Google. Mitigations: each account can be removed, signing out does not add accounts, and the cookie can be cleared with the browser's cookies. No authentication is ever skipped.
 - **User ids reach the page.** The chooser config carries each account's internal id so the remove call can name it. The ids belong to accounts that signed in on that browser.
+- **The cookie travels on cross-site requests**, as the session cookie already does (decision 1). It is `httpOnly` and encrypted, and the remove endpoint still requires the CSRF token.
 - **Signing out keeps the account in the list.** This is intended (the point is to pick it again). Removing it is an explicit action.
 - **A user who only ever obtains tokens through `grant_type=passwordless`** (a native or backend client) never appears in the chooser, because that exchange happens outside their browser (decision 2).
 

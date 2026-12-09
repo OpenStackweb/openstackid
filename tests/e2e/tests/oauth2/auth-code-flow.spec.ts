@@ -234,9 +234,17 @@ test.describe('OAuth2 Authorization Code Flow', () => {
       // available to let this second login skip the MFA challenge.
       await page.request.get(new URL('/accounts/user/logout', page.url()).toString());
       await page.goto(authorizeUrl());
-      await expect(page).toHaveURL(/\/auth\/login/);
 
-      await loginPage.fillEmail(MFA_USER_EMAIL_TRUST);
+      // Signing out keeps the account remembered (idp_acc), so the login route
+      // now offers the account chooser. Picking the account opens the login
+      // pre-filled for it (login_hint), straight on the password step. The row's
+      // href is built from config('app.url'), so follow it on the current origin.
+      await expect(page).toHaveURL(/\/auth\/select-account/);
+      const accountHref = await page.getByRole('link', { name: MFA_USER_EMAIL_TRUST }).getAttribute('href');
+      expect(accountHref).toBeTruthy();
+      await page.goto(sameOriginUrl(page, accountHref!));
+      await expect(page).toHaveURL(/\/auth\/login\?login_hint=/);
+      await expect(loginPage.passwordInput).toBeVisible();
 
       // The password step's native form POST redirects (on success) via
       // Redirect::action() - same config('app.url') cross-origin caveat as

@@ -171,6 +171,29 @@ final class RememberedAccountsServiceTest extends TestCase
         $this->assertSame([], $this->queuedIds());
     }
 
+    /**
+     * @dataProvider sessionSameSiteProvider
+     */
+    public function testCookieFollowsTheSessionCookieSameSitePolicy(string $policy): void
+    {
+        // Sign in with Apple returns through a cross-site POST: a Lax cookie would not
+        // reach that callback, and the account it records would replace the whole list.
+        $this->app->make('config')->set('session.same_site', $policy);
+
+        (new RememberedAccountsService())->replaceIds([1]);
+
+        $queued = Cookie::getQueuedCookies();
+        $this->assertSame($policy, end($queued)->getSameSite());
+    }
+
+    public static function sessionSameSiteProvider(): array
+    {
+        return [
+            'none (default, survives the Apple form_post)' => ['none'],
+            'lax (plain-http environments)' => ['lax'],
+        ];
+    }
+
     public function testReplaceIdsCapsAndRewritesTheCookie(): void
     {
         $this->withCookie('[1,2,3]');

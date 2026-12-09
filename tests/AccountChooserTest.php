@@ -403,4 +403,31 @@ final class AccountChooserTest extends OpenStackIDBaseTestCase
             'the relying party chose the provider: the chooser must not get in the way'
         );
     }
+
+    public function testNativeDisplayRequestSkipsTheChooserAndGetsTheJsonLoginResponse(): void
+    {
+        App::singleton(
+            UtilsServiceCatalog::ServerConfigurationService,
+            StubServerConfigurationService::class
+        );
+        $user = $this->createPlainUser('nina');
+
+        $response = $this->action('POST', 'OAuth2\OAuth2ProviderController@auth', [
+            'client_id'     => self::ChooserTestClientId,
+            'redirect_uri'  => self::ChooserTestRedirectUri,
+            'response_type' => 'code',
+            'scope'         => 'openid profile email',
+            'state'         => 'native-state',
+            'display'       => OAuth2Protocol::OAuth2Protocol_Display_Native,
+        ]);
+        $this->assertResponseStatus(302);
+
+        // a native client keeps its cookie jar, so it carries idp_acc after its first login
+        $this->call('GET', $response->getTargetUrl(), [], $this->rememberedAccountsCookie([$user->getId()]));
+
+        $this->assertResponseStatus(412, 'a native client reads the JSON login response, not the HTML chooser');
+        $payload = json_decode($this->response->getContent(), true);
+        $this->assertSame('POST', $payload['method']);
+        $this->assertArrayHasKey('_token', $payload['required_params_valid_values']);
+    }
 }

@@ -327,12 +327,17 @@ final class UserController extends OpenIdController
         // cheap cookie read first: most guests have no remembered accounts
         if (empty($this->remembered_accounts_service->getIds())) return null;
 
-        if ($this->pendingOAuth2RequestNamesProvider()) return null;
+        if ($this->pendingOAuth2RequestBypassesChooser()) return null;
 
         return Redirect::action('UserController@getSelectAccount');
     }
 
-    private function pendingOAuth2RequestNamesProvider(): bool
+    /**
+     * The pending OAuth2 request already decides how the user signs in: it names a
+     * provider, or it is a display=native client that expects the JSON login response
+     * (DisplayResponseJsonStrategy), not an HTML page.
+     */
+    private function pendingOAuth2RequestBypassesChooser(): bool
     {
         if (!$this->oauth2_memento_service->exists()) return false;
 
@@ -340,6 +345,8 @@ final class UserController extends OpenIdController
         (
             OAuth2Message::buildFromMemento($this->oauth2_memento_service->load())
         );
+
+        if ($auth_request->getDisplay() === OAuth2Protocol::OAuth2Protocol_Display_Native) return true;
 
         return $auth_request instanceof OAuth2AuthenticationRequest && !empty($auth_request->getProvider());
     }

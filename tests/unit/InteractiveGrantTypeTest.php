@@ -1178,6 +1178,39 @@ class InteractiveGrantTypeTest extends TestCase
         $this->assertInstanceOf(OAuth2Response::class, $result);
     }
 
+    public function testPromptLoginAndSelectAccountLogOutOnceAndAreBothProcessed(): void
+    {
+        // prompt=login select_account: marking only login would make the resumed
+        // request log the user out a second time for select_account
+        $request = $this->buildOIDCRequest([
+            OAuth2Protocol::OAuth2Protocol_Prompt => OAuth2Protocol::OAuth2Protocol_Prompt_Login . ' ' . OAuth2Protocol::OAuth2Protocol_Prompt_SelectAccount,
+        ]);
+
+        $this->setupValidClient();
+        $this->setupLoggedInUser();
+        $this->setupSecurityContext();
+        $this->allowCleanupCalls();
+
+        $this->auth_service->shouldReceive('logout')->with(false)->once();
+
+        $serialized = null;
+        $this->memento_service->shouldReceive('serialize')->once()
+            ->andReturnUsing(function ($memento) use (&$serialized) { $serialized = $memento; });
+
+        $this->auth_strategy->shouldReceive('doLogin')->once()->andReturn('login-redirect');
+
+        $this->assertSame('login-redirect', $this->grant_type->publicHandle($request));
+
+        $rebuilt = new OAuth2AuthenticationRequest(
+            new OAuth2AuthorizationRequest(OAuth2Message::buildFromMemento($serialized))
+        );
+        $this->assertTrue($rebuilt->isProcessedParam(OAuth2Protocol::OAuth2Protocol_Prompt_Login));
+        $this->assertTrue(
+            $rebuilt->isProcessedParam(OAuth2Protocol::OAuth2Protocol_Prompt_SelectAccount),
+            'both prompts must be processed in the memento the login resumes from'
+        );
+    }
+
     public function testPromptSelectAccountCombinedWithNoneIsRejectedAsInvalid(): void
     {
         $request = $this->buildOIDCRequest([

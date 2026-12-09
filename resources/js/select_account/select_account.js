@@ -28,8 +28,13 @@ const SelectAccountPage = ({
   useAnotherUrl,
 }) => {
   const [accounts, setAccounts] = useState(initialAccounts);
+  // one removal at a time: concurrent requests would carry the same idp_acc cookie,
+  // so the later response would bring back an account the earlier one removed
+  const [removing, setRemoving] = useState(false);
 
   const handleRemove = (account) => {
+    if (removing) return;
+    setRemoving(true);
     removeAccount(removeAccountEndpoint, token, account.id)
       .then((remaining) => {
         if (remaining.length === 0) {
@@ -37,8 +42,12 @@ const SelectAccountPage = ({
           return;
         }
         setAccounts(remaining);
+        setRemoving(false);
       })
-      .catch(() => Swal("Something went wrong!", "The account could not be removed.", "error"));
+      .catch(() => {
+        setRemoving(false);
+        Swal("Something went wrong!", "The account could not be removed.", "error");
+      });
   };
 
   return (
@@ -84,6 +93,7 @@ const SelectAccountPage = ({
                     edge="end"
                     size="small"
                     aria-label={`Remove account ${account.username}`}
+                    disabled={removing}
                     onClick={() => handleRemove(account)}
                   >
                     <CloseIcon fontSize="small" />

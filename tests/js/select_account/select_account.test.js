@@ -90,6 +90,32 @@ describe('SelectAccountPage', () => {
     expect(screen.getByText('Ana Perez')).toBeInTheDocument();
   });
 
+  it('does not start another removal while one is pending, so a finished removal is never undone', async () => {
+    // both requests would carry the same idp_acc cookie: the second response would bring Ana back
+    let resolveFirst;
+    removeAccount.mockReturnValueOnce(new Promise((resolve) => { resolveFirst = resolve; }));
+    renderPage();
+
+    fireEvent.click(screen.getByLabelText('Remove account ana@example.com'));
+    expect(screen.getByLabelText('Remove account bob@example.com')).toBeDisabled();
+    fireEvent.click(screen.getByLabelText('Remove account bob@example.com'));
+    expect(removeAccount).toHaveBeenCalledTimes(1);
+
+    resolveFirst([ACCOUNTS[1]]);
+
+    await waitFor(() => expect(screen.queryByText('Ana Perez')).not.toBeInTheDocument());
+    expect(screen.getByLabelText('Remove account bob@example.com')).not.toBeDisabled();
+  });
+
+  it('allows removing again after a failed removal', async () => {
+    removeAccount.mockRejectedValueOnce(new Error('boom'));
+    renderPage();
+
+    fireEvent.click(screen.getByLabelText('Remove account ana@example.com'));
+
+    await waitFor(() => expect(screen.getByLabelText('Remove account ana@example.com')).not.toBeDisabled());
+  });
+
   it('labels the logo with the app name and announces each account once', () => {
     renderPage([{ ...ACCOUNTS[0], pic: 'http://idp/pic/ana.png' }]);
 

@@ -83,7 +83,10 @@ final class RememberedAccountsService implements IRememberedAccountsService
             true,   // secure
             true,   // httpOnly
             false,  // raw
-            'lax'   // sameSite
+            // the session cookie's policy ("none" by default): Sign in with Apple returns
+            // through a cross-site POST, and a Lax cookie would not reach that callback,
+            // so the account it records would replace the whole list
+            Config::get('session.same_site')
         );
     }
 }
