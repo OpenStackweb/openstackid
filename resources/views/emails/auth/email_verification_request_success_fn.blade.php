@@ -17,7 +17,7 @@
                             </tr>
                         </tbody>
                     </table>
-                    <p style="font-family: 'Open Sans', Helvetica, Arial, sans-serif; font-size: 15px; color: #5F5E5A; margin: 12px 0 24px; line-height: 1.6;"><span style="font-family: 'Courier New', monospace; font-size: 14px; color: #0A0A0A;">{{ $user_email }}</span> is now your {!! Config::get('app.app_name') !!}.</p>
+                    <p style="font-family: 'Open Sans', Helvetica, Arial, sans-serif; font-size: 15px; color: #5F5E5A; margin: 12px 0 24px; line-height: 1.6;"><span style="font-family: 'Courier New', monospace; font-size: 14px; color: #0A0A0A; word-break: break-word; overflow-wrap: break-word;">{{ $user_email }}</span> is now your {!! Config::get('app.app_name') !!}.</p>
                 </td>
             </tr>
             @if(!empty($reset_password_link) || !$user_is_complete)
