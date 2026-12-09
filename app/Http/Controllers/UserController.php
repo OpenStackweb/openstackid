@@ -791,6 +791,9 @@ final class UserController extends OpenIdController
             }
 
             if(!is_null($user)){
+                // keeps the login on this user: without it the account chooser gate would
+                // take a guest with remembered accounts away from the error
+                $response_data['username'] = $user->getEmail();
                 $response_data['user_fullname'] = $user->getFullName();
                 $response_data['user_pic'] = $user->getPic();
                 $response_data['user_verified'] = 1;

@@ -132,6 +132,20 @@ final class AccountChooserTest extends OpenStackIDBaseTestCase
         $location = (string)$this->response->headers->get('Location');
         $this->assertStringNotContainsString('select-account', $location);
     }
+    public function testALoginThatFailsValidationShowsItsErrorInsteadOfTheChooser(): void
+    {
+        $user = $this->createPlainUser('vera');
+
+        $response = $this->postLogin($user->getEmail(), '   ');
+        $this->assertResponseStatus(302);
+        $this->assertFalse(Auth::check());
+
+        $this->call('GET', $response->getTargetUrl(), [], $this->rememberedAccountsCookie([$user->getId()]));
+
+        $this->assertResponseStatus(200, 'the login page must show the error, not bounce to the chooser');
+        $this->assertStringContainsString('The password field is required.', $this->response->getContent());
+    }
+
 
     // -------------------------------------------------------------------------
     // Chooser page
