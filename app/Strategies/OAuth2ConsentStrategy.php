@@ -149,8 +149,13 @@ class OAuth2ConsentStrategy implements IConsentStrategy
         // prompt=login stays processed, otherwise the user who just logged in is logged out again.
         // The redirect lands on the login route, which shows the account chooser when this
         // browser has remembered accounts.
-        if ($auth_request instanceof OAuth2AuthenticationRequest)
+        // A provider the RP named already served the sign-in being left: marked processed, or
+        // the login would skip the chooser and send the user straight back to that provider.
+        if ($auth_request instanceof OAuth2AuthenticationRequest) {
             $auth_request->unmarkParamAsProcessed(OAuth2Protocol::OAuth2Protocol_Prompt_Consent);
+            if (!empty($auth_request->getPendingProvider()))
+                $auth_request->markParamAsProcessed(OAuth2Protocol::OAuth2Protocol_Provider);
+        }
 
         $memento = $auth_request->getMessage()->createMemento();
 

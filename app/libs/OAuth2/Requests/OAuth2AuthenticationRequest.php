@@ -125,6 +125,18 @@ class OAuth2AuthenticationRequest extends OAuth2AuthorizationRequest
     }
 
     /**
+     * The provider the login still has to send the user to. "Switch account" marks it
+     * processed: it already served the sign-in the user is leaving, and applying it again
+     * would hand the user back to that provider's session instead of the account chooser.
+     * @return string|null
+     */
+    public function getPendingProvider():?string{
+        $provider = $this->getProvider();
+        if (empty($provider)) return null;
+        return $this->isProcessedParam(OAuth2Protocol::OAuth2Protocol_Provider) ? null : $provider;
+    }
+
+    /**
      * @param OAuth2AuthorizationRequest $auth_request
      */
     public function __construct(OAuth2AuthorizationRequest $auth_request)
@@ -224,7 +236,7 @@ class OAuth2AuthenticationRequest extends OAuth2AuthorizationRequest
      * @return bool
      */
     public function isProcessedParam(string $param_name):bool{
-        $res = explode(' ', $this->getParam('processed_params'));
+        $res = explode(' ', (string)$this->getParam('processed_params'));
         return in_array($param_name, $res);
     }
 

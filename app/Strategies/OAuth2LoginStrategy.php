@@ -79,7 +79,8 @@ class OAuth2LoginStrategy extends DefaultLoginStrategy
 
         $response_strategy = DisplayResponseStrategyFactory::build($auth_request->getDisplay());
 
-        $provider = $auth_request instanceof OAuth2AuthenticationRequest ? $auth_request->getProvider() : null;
+        // null once "Switch account" marked the provider as served for this request
+        $provider = $auth_request instanceof OAuth2AuthenticationRequest ? $auth_request->getPendingProvider() : null;
 
         // A pending 2FA challenge means challengeRequired() sent us here to RENDER
         // the login page so login.js can show the 2FA screen. The memento still

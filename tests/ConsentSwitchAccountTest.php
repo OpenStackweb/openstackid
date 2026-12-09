@@ -236,6 +236,65 @@ final class ConsentSwitchAccountTest extends OpenStackIDBaseTestCase
         $this->assertSame('s123', $query['state']);
     }
 
+    /**
+     * A request that names a provider sends the login straight to it. After "Switch account"
+     * that would hand the user back to the provider session they are leaving, so the provider
+     * counts as served for this request: the login shows the chooser, and the picked account
+     * signs in on the login form.
+     */
+    public function testSwitchAccountOnARequestThatNamesAProviderLandsOnTheChooser(): void
+    {
+        $this->loginAndReachConsent($this->userA, [OAuth2Protocol::OAuth2Protocol_Provider => 'facebook']);
+        $cookies = $this->rememberedAccountsCookie([$this->userA->getId(), $this->userB->getId()]);
+
+        $response = $this->postSwitchAccount();
+        $this->assertResponseStatus(302);
+
+        $this->call('GET', $response->getTargetUrl(), [], $cookies);
+        $this->assertResponseStatus(302);
+        $this->assertStringEndsWith('/auth/select-account', $this->response->headers->get('Location'));
+
+        $this->call('GET', '/auth/login', [OAuth2Protocol::OAuth2Protocol_LoginHint => $this->userB->getEmail()], $cookies);
+        $this->assertResponseStatus(200, 'a picked account must reach the login form, not the provider');
+
+        $this->loginAndResume($this->userB);
+        $this->assertSame($this->userB->getId(), Auth::user()->getId());
+
+        $query = $this->consentAndGetCode();
+        $this->assertArrayHasKey('code', $query);
+        $this->assertSame('s123', $query['state']);
+    }
+
+    public function testSwitchAccountOnARequestThatNamesAProviderShowsTheLoginFormWithoutRememberedAccounts(): void
+    {
+        $this->loginAndReachConsent($this->userA, [OAuth2Protocol::OAuth2Protocol_Provider => 'facebook']);
+
+        $response = $this->postSwitchAccount();
+        $this->call('GET', $response->getTargetUrl());
+
+        $this->assertResponseStatus(200, 'the user must be able to sign in as someone else, not be sent back to the provider');
+    }
+
+    /**
+     * The provider is served for the switched request only: a request started afterwards
+     * that names it goes to the provider again.
+     */
+    public function testARequestStartedAfterASwitchIsStillSentToTheProviderItNames(): void
+    {
+        $this->loginAndReachConsent($this->userA, [OAuth2Protocol::OAuth2Protocol_Provider => 'facebook']);
+        $this->postSwitchAccount();
+
+        $response = $this->action(
+            'POST',
+            'OAuth2\OAuth2ProviderController@auth',
+            $this->authorizeParams([OAuth2Protocol::OAuth2Protocol_Provider => 'facebook'])
+        );
+        $this->call('GET', $response->getTargetUrl());
+
+        $this->assertResponseStatus(302);
+        $this->assertStringEndsWith('/auth/login/facebook', $this->response->headers->get('Location'));
+    }
+
     public function testSwitchAccountReopensConsentPromptButKeepsLoginPromptProcessed(): void
     {
         $this->loginAndReachConsent($this->userA, [

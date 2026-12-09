@@ -345,8 +345,9 @@ final class UserController extends OpenIdController
 
     /**
      * The pending OAuth2 request already decides how the user signs in: it names a
-     * provider, or it is a display=native client that expects the JSON login response
-     * (DisplayResponseJsonStrategy), not an HTML page.
+     * provider (one "Switch account" has not marked as served), or it is a display=native
+     * client that expects the JSON login response (DisplayResponseJsonStrategy), not an
+     * HTML page.
      */
     private function pendingOAuth2RequestBypassesChooser(): bool
     {
@@ -355,7 +356,7 @@ final class UserController extends OpenIdController
 
         if ($auth_request->getDisplay() === OAuth2Protocol::OAuth2Protocol_Display_Native) return true;
 
-        return $auth_request instanceof OAuth2AuthenticationRequest && !empty($auth_request->getProvider());
+        return $auth_request instanceof OAuth2AuthenticationRequest && !empty($auth_request->getPendingProvider());
     }
 
     /**
