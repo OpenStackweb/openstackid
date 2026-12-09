@@ -291,52 +291,9 @@ final class AuthService extends AbstractService implements IAuthService
     }
 
     /**
-     * @param OAuth2OTP $otpClaim
-     * @param Client|null $client
-     * @param bool $remember
-     * @return OAuth2OTP|null
-     * @throws Exception
-     */
-    public function loginWithOTPEnforcing2FA(OAuth2OTP $otpClaim, ?Client $client = null, bool $remember = false): ?OAuth2OTP
-    {
-        Log::debug(sprintf("AuthService::loginWithOTPEnforcing2FA otp %s user %s", $otpClaim->getValue(), $otpClaim->getUserName()));
-
-        $otp = $this->findAndValidateOTP(
-            $otpClaim->getValue(),
-            $otpClaim->getUserName(),
-            $otpClaim->getConnection(),
-            $otpClaim->getScope(),
-            $client
-        );
-
-        // TX-C: resolve or create user, enforce 2FA, finalize, login
-        return $this->tx_service->transaction(function () use ($otp, $client, $remember) {
-            $user = $this->resolveOTPUser($otp);
-
-            // Passwordless login is single-factor (email access only) and must not
-            // be usable to satisfy MFA enforcement (SDS idp-mfa.md §7.4 / Open
-            // Question #3). Checked here - after the OTP is proven valid, before
-            // finalizeRedemption()/Auth::login() - so neither a guessed code nor a
-            // rejected valid code ever triggers a login side effect (redemption,
-            // Auth::login, the Login event / queued PostLoginUser job).
-            if ($user->shouldRequire2FA()) {
-                throw new AuthenticationException(
-                    "This account requires password and two-factor authentication. Please use the password login option."
-                );
-            }
-
-            $this->finalizeRedemption($otp, $user, $client);
-            Auth::login($user, $remember);
-            $this->rememberAccount($user);
-            Log::debug(sprintf("AuthService::loginWithOTPEnforcing2FA user %s logged in.", $user->getId()));
-            return $otp;
-        });
-    }
-
-    /**
      * Resolves the user for an already-validated passwordless OTP, auto-registering
      * a brand-new email if needed. Does not finalize redemption or log in - callers
-     * decide that (and whether to enforce 2FA first).
+     * decide that.
      * @param OAuth2OTP $otp
      * @return User
      * @throws AuthenticationException
