@@ -12,19 +12,17 @@
  * limitations under the License.
  **/
 
-use App\libs\Auth\Factories\UserFactory;
 use App\Services\Auth\IUserService;
 use Auth\User;
 use Illuminate\Support\Facades\App;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Session;
-use Laravel\Socialite\Facades\Socialite;
 use LaravelDoctrine\ORM\Facades\EntityManager;
-use Mockery;
 use OAuth2\OAuth2Protocol;
 use RyanChandler\LaravelCloudflareTurnstile\Facades\Turnstile;
 use Tests\Concerns\CreatesPlainUsers;
+use Tests\Concerns\FakesSocialLogin;
 use Tests\Concerns\RememberedAccountsCookie;
 use Utils\Services\IAuthService;
 use Utils\Services\UtilsServiceCatalog;
@@ -39,6 +37,7 @@ use Utils\Services\UtilsServiceCatalog;
 final class AccountChooserTest extends OpenStackIDBaseTestCase
 {
     use CreatesPlainUsers;
+    use FakesSocialLogin;
     use RememberedAccountsCookie;
 
     // seeded confidential client allowed to redirect to ChooserTestRedirectUri
@@ -132,6 +131,7 @@ final class AccountChooserTest extends OpenStackIDBaseTestCase
         $location = (string)$this->response->headers->get('Location');
         $this->assertStringNotContainsString('select-account', $location);
     }
+
     public function testALoginThatFailsValidationShowsItsErrorInsteadOfTheChooser(): void
     {
         $user = $this->createPlainUser('vera');
@@ -145,7 +145,6 @@ final class AccountChooserTest extends OpenStackIDBaseTestCase
         $this->assertResponseStatus(200, 'the login page must show the error, not bounce to the chooser');
         $this->assertStringContainsString('The password field is required.', $this->response->getContent());
     }
-
 
     // -------------------------------------------------------------------------
     // Chooser page
@@ -219,27 +218,6 @@ final class AccountChooserTest extends OpenStackIDBaseTestCase
     // -------------------------------------------------------------------------
     // Accounts created through a social provider, without a password
     // -------------------------------------------------------------------------
-
-    /**
-     * A user as SocialLoginController registers it: the provider it came from, no password.
-     */
-    private function createSocialUser(string $label, string $provider, string $domain = 'test.invalid'): User
-    {
-        $user = UserFactory::build([
-            'first_name'        => ucfirst($label),
-            'last_name'         => 'Social',
-            'email'             => $label . '.' . uniqid() . '@' . $domain,
-            'active'            => true,
-            'email_verified'    => true,
-            'identifier'        => $label . '.' . uniqid(),
-            'external_id'       => uniqid(),
-            'external_provider' => $provider,
-        ]);
-        EntityManager::persist($user);
-        EntityManager::flush();
-        $this->assertFalse($user->hasPasswordSet(), 'fixture: a social sign-up has no password');
-        return $user;
-    }
 
     private function enableProvider(string $provider, string $tenants = ''): void
     {
@@ -394,51 +372,6 @@ final class AccountChooserTest extends OpenStackIDBaseTestCase
     // -------------------------------------------------------------------------
     // The social hand-off signs in the account that was chosen, or no one
     // -------------------------------------------------------------------------
-
-    /**
-     * Fake the provider: its authorize redirect, and the account it returns on the callback.
-     */
-    private function fakeProvider(string $provider, string $returned_email, bool $expects_login_hint = false, ?string $hint = null)
-    {
-        Config::set("services.$provider.client_id", 'test-client-id');
-        Config::set("services.$provider.client_secret", 'test-client-secret');
-
-        $driver = Mockery::mock(\Laravel\Socialite\Two\AbstractProvider::class);
-        // like Socialite: a fresh OAuth state in the session and in the authorize URL
-        $driver->shouldReceive('redirect')->andReturnUsing(function () {
-            Session::put('state', $state = \Illuminate\Support\Str::random(40));
-            return redirect('https://provider.test/authorize?state=' . $state);
-        });
-        if ($expects_login_hint) {
-            $driver->shouldReceive('with')->once()->with([OAuth2Protocol::OAuth2Protocol_LoginHint => $hint])->andReturnSelf();
-        } else {
-            $driver->shouldNotReceive('with');
-        }
-        $driver->shouldReceive('user')->andReturn((new \Laravel\Socialite\Two\User())->map([
-            'id' => 'social-' . uniqid(), 'email' => $returned_email, 'name' => 'Social User', 'avatar' => null,
-        ]));
-        Socialite::shouldReceive('driver')->with($provider)->andReturn($driver);
-    }
-
-    private function socialRedirect(string $provider, array $query = [])
-    {
-        return $this->action('GET', 'SocialLoginController@redirect', array_merge(['provider' => $provider], $query));
-    }
-
-    /**
-     * The OAuth state the provider would send back for that redirect.
-     */
-    private function stateOf($redirect_response): string
-    {
-        parse_str((string)parse_url($redirect_response->getTargetUrl(), PHP_URL_QUERY), $query);
-        $this->assertNotEmpty($query['state'] ?? null);
-        return $query['state'];
-    }
-
-    private function socialCallback(string $provider, string $state)
-    {
-        return $this->action('GET', 'SocialLoginController@callback', ['provider' => $provider, 'state' => $state]);
-    }
 
     public function testSocialCallbackSignsInTheChosenAccount(): void
     {
@@ -788,6 +721,88 @@ final class AccountChooserTest extends OpenStackIDBaseTestCase
         parse_str(parse_url($url, PHP_URL_QUERY), $query);
         $this->assertArrayHasKey('code', $query, 'picking another account must complete the request');
         $this->assertSame('select-state', $query['state']);
+    }
+
+    /**
+     * An authorize request with prompt=select_account, sent by whoever is signed in (or no one).
+     */
+    private function requestAccountSelection(array $extra = [])
+    {
+        App::singleton(
+            UtilsServiceCatalog::ServerConfigurationService,
+            StubServerConfigurationService::class
+        );
+        return $this->action('POST', 'OAuth2\OAuth2ProviderController@auth', array_merge([
+            'client_id'     => self::ChooserTestClientId,
+            'redirect_uri'  => self::ChooserTestRedirectUri,
+            'response_type' => 'code',
+            'scope'         => 'openid profile email',
+            'state'         => 'select-state',
+            'prompt'        => OAuth2Protocol::OAuth2Protocol_Prompt_SelectAccount,
+        ], $extra));
+    }
+
+    /**
+     * prompt=select_account asks the user to pick an account. A provider the request also
+     * names would send the login straight to it, back into the session it already has, so
+     * it is skipped for that request.
+     */
+    public function testPromptSelectAccountShowsTheChooserForARequestThatNamesAProvider(): void
+    {
+        $alice = $this->createPlainUser('alma');
+        $bob = $this->createPlainUser('beto');
+        $cookies = $this->rememberedAccountsCookie([$alice->getId(), $bob->getId()]);
+        $this->postLogin($alice->getEmail(), self::$plainUserPassword);
+        $this->assertTrue(Auth::check());
+
+        $response = $this->requestAccountSelection([OAuth2Protocol::OAuth2Protocol_Provider => 'facebook']);
+        $this->assertFalse(Auth::check(), 'prompt=select_account ends the session');
+
+        $this->call('GET', $response->getTargetUrl(), [], $cookies);
+        $this->assertStringEndsWith(
+            '/auth/select-account',
+            (string)$this->response->headers->get('Location'),
+            'the provider must not skip the account selection the request asked for'
+        );
+
+        $this->getLogin([OAuth2Protocol::OAuth2Protocol_LoginHint => $bob->getEmail()], $cookies);
+        $this->assertResponseStatus(200, 'a picked account must reach the login form, not the provider');
+        $url = $this->signInAndConsent($bob->getEmail());
+        $this->assertStringStartsWith(self::ChooserTestRedirectUri, $url);
+        parse_str(parse_url($url, PHP_URL_QUERY), $query);
+        $this->assertArrayHasKey('code', $query);
+        $this->assertSame('select-state', $query['state']);
+    }
+
+    public function testPromptSelectAccountWithAProviderShowsTheLoginFormWithoutRememberedAccounts(): void
+    {
+        $alice = $this->createPlainUser('alma');
+        $this->postLogin($alice->getEmail(), self::$plainUserPassword);
+
+        $response = $this->requestAccountSelection([OAuth2Protocol::OAuth2Protocol_Provider => 'facebook']);
+        $this->call('GET', $response->getTargetUrl());
+
+        $this->assertResponseStatus(200, 'the user must be able to sign in as someone else, not be sent back to the provider');
+    }
+
+    /**
+     * A request that names the user leaves nothing to select: it keeps its provider.
+     */
+    public function testPromptSelectAccountKeepsTheProviderOfARequestThatNamesTheUser(): void
+    {
+        $alice = $this->createPlainUser('alma');
+        $bob = $this->createPlainUser('beto');
+        $cookies = $this->rememberedAccountsCookie([$alice->getId(), $bob->getId()]);
+        $this->postLogin($alice->getEmail(), self::$plainUserPassword);
+
+        $response = $this->requestAccountSelection([
+            OAuth2Protocol::OAuth2Protocol_Provider  => 'facebook',
+            OAuth2Protocol::OAuth2Protocol_LoginHint => $alice->getEmail(),
+        ]);
+        $this->call('GET', $response->getTargetUrl(), [], $cookies);
+
+        $this->assertResponseStatus(302);
+        $this->assertStringEndsWith('/auth/login/facebook', (string)$this->response->headers->get('Location'));
     }
 
     public function testPromptSelectAccountWithAnUnusableIdTokenHintNeedsASingleSignIn(): void

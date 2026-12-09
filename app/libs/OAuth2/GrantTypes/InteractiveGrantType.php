@@ -708,6 +708,11 @@ abstract class InteractiveGrantType extends AbstractGrantType
         )
         {
             $request->markParamAsProcessed(OAuth2Protocol::OAuth2Protocol_Prompt_SelectAccount);
+            // the relying party asked for account selection: a provider it also named would
+            // send the login straight to that provider, back into the session it already
+            // has. A request that names the user leaves nothing to select and keeps it.
+            if (!$request->isPinnedToUser() && !empty($request->getPendingProvider()))
+                $request->markParamAsProcessed(OAuth2Protocol::OAuth2Protocol_Provider);
             return true;
         }
         return false;

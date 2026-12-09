@@ -125,9 +125,9 @@ class OAuth2AuthenticationRequest extends OAuth2AuthorizationRequest
     }
 
     /**
-     * The provider the login still has to send the user to. "Switch account" marks it
-     * processed: it already served the sign-in the user is leaving, and applying it again
-     * would hand the user back to that provider's session instead of the account chooser.
+     * The provider the login still has to send the user to. "Switch account" and
+     * prompt=select_account mark it processed: the user is choosing an account, and the
+     * provider would skip the account chooser and send the login straight to itself.
      * @return string|null
      */
     public function getPendingProvider():?string{
