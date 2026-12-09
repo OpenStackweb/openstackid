@@ -235,6 +235,7 @@ return [
     'tenant_name' => env('TENANT_NAME', 'Open Infrastructure'),
     'logo_url'    => env('LOGO_URL', '/assets/img/openstack-logo-full.svg'),
     'email_url'    => env('EMAIL_URL', '/assets/img/openstack-logo-full.svg'),
+    'email_info_icon_url' => env('EMAIL_INFO_ICON_URL', '/assets/img/email-info-circle.png'),
     'tenant_favicon' => env('TENANT_FAV_ICON_URL', '/assets/img/favicon-32x32.png'),
     'help_email' => env('HELP_EMAIL', 'support@openstack.org'),
     'code_of_conduct_link' => env("CODE_OF_CONDUCT_LINK","https://www.openstack.org/legal/community-code-of-conduct"),
