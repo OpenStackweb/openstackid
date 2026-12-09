@@ -28,7 +28,7 @@
                                     <img src="{{ Config::get('app.email_info_icon_url') }}" width="18" height="18" alt="" style="display: block; border: 0; width: 18px; height: 18px;">
                                 </td>
                                 <td valign="top" style="padding-top: 20px;">
-                                    <p style="font-family: 'Open Sans', Helvetica, Arial, sans-serif; font-size: 13px; color: #5F5E5A; margin: 0; line-height: 1.6;">Didn't sign up for an {!! Config::get('app.app_name') !!} account? You can ignore this email &mdash; your account will be inactive without verification.</p>
+                                    <p style="font-family: 'Open Sans', Helvetica, Arial, sans-serif; font-size: 13px; color: #5F5E5A; margin: 0; line-height: 1.6;">Didn't sign up for an {!! Config::get('app.app_name') !!}? You can ignore this email &mdash; your account will be inactive without verification.</p>
                                 </td>
                             </tr>
                         </tbody>
