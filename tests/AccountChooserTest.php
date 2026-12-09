@@ -209,12 +209,12 @@ final class AccountChooserTest extends OpenStackIDBaseTestCase
     /**
      * A user as SocialLoginController registers it: the provider it came from, no password.
      */
-    private function createSocialUser(string $label, string $provider): User
+    private function createSocialUser(string $label, string $provider, string $domain = 'test.invalid'): User
     {
         $user = UserFactory::build([
             'first_name'        => ucfirst($label),
             'last_name'         => 'Social',
-            'email'             => $label . '.' . uniqid() . '@test.invalid',
+            'email'             => $label . '.' . uniqid() . '@' . $domain,
             'active'            => true,
             'email_verified'    => true,
             'identifier'        => $label . '.' . uniqid(),
@@ -390,7 +390,11 @@ final class AccountChooserTest extends OpenStackIDBaseTestCase
         Config::set("services.$provider.client_secret", 'test-client-secret');
 
         $driver = Mockery::mock(\Laravel\Socialite\Two\AbstractProvider::class);
-        $driver->shouldReceive('redirect')->andReturn(redirect('https://provider.test/authorize'));
+        // like Socialite: a fresh OAuth state in the session and in the authorize URL
+        $driver->shouldReceive('redirect')->andReturnUsing(function () {
+            Session::put('state', $state = \Illuminate\Support\Str::random(40));
+            return redirect('https://provider.test/authorize?state=' . $state);
+        });
         if ($expects_login_hint) {
             $driver->shouldReceive('with')->once()->with([OAuth2Protocol::OAuth2Protocol_LoginHint => $hint])->andReturnSelf();
         } else {
@@ -407,9 +411,19 @@ final class AccountChooserTest extends OpenStackIDBaseTestCase
         return $this->action('GET', 'SocialLoginController@redirect', array_merge(['provider' => $provider], $query));
     }
 
-    private function socialCallback(string $provider)
+    /**
+     * The OAuth state the provider would send back for that redirect.
+     */
+    private function stateOf($redirect_response): string
     {
-        return $this->action('GET', 'SocialLoginController@callback', ['provider' => $provider]);
+        parse_str((string)parse_url($redirect_response->getTargetUrl(), PHP_URL_QUERY), $query);
+        $this->assertNotEmpty($query['state'] ?? null);
+        return $query['state'];
+    }
+
+    private function socialCallback(string $provider, string $state)
+    {
+        return $this->action('GET', 'SocialLoginController@callback', ['provider' => $provider, 'state' => $state]);
     }
 
     public function testSocialCallbackSignsInTheChosenAccount(): void
@@ -417,11 +431,24 @@ final class AccountChooserTest extends OpenStackIDBaseTestCase
         $beto = $this->createSocialUser('beto', 'facebook');
         $this->fakeProvider('facebook', $beto->getEmail());
 
-        $this->socialRedirect('facebook', [OAuth2Protocol::OAuth2Protocol_LoginHint => $beto->getEmail()]);
-        $this->socialCallback('facebook');
+        $state = $this->stateOf($this->socialRedirect('facebook', [OAuth2Protocol::OAuth2Protocol_LoginHint => $beto->getEmail()]));
+        $this->socialCallback('facebook', $state);
 
         $this->assertTrue(Auth::check());
         $this->assertSame($beto->getId(), Auth::user()->getId());
+    }
+
+    public function testChosenAccountMatchesWhateverFormOfAnInternationalDomainTheProviderReturns(): void
+    {
+        $user = $this->createSocialUser('ines', 'facebook', 'bücher.example');
+        $this->assertStringContainsString('@bücher.example', $user->getEmail(), 'fixture: the chooser hint is the decoded address');
+        $this->fakeProvider('facebook', str_replace('@bücher.example', '@xn--bcher-kva.example', $user->getEmail()));
+
+        $state = $this->stateOf($this->socialRedirect('facebook', [OAuth2Protocol::OAuth2Protocol_LoginHint => $user->getEmail()]));
+        $this->socialCallback('facebook', $state);
+
+        $this->assertTrue(Auth::check(), 'the same account in its punycode form is not "another account"');
+        $this->assertSame($user->getId(), Auth::user()->getId());
     }
 
     public function testSocialCallbackRefusesAnotherAccountThanTheChosenOne(): void
@@ -431,8 +458,8 @@ final class AccountChooserTest extends OpenStackIDBaseTestCase
         $beto = $this->createSocialUser('beto', 'facebook');
         $this->fakeProvider('facebook', $ana->getEmail());
 
-        $this->socialRedirect('facebook', [OAuth2Protocol::OAuth2Protocol_LoginHint => $beto->getEmail(), 'tenant' => 'acme']);
-        $response = $this->socialCallback('facebook');
+        $state = $this->stateOf($this->socialRedirect('facebook', [OAuth2Protocol::OAuth2Protocol_LoginHint => $beto->getEmail(), 'tenant' => 'acme']));
+        $response = $this->socialCallback('facebook', $state);
 
         $this->assertFalse(Auth::check(), 'another account than the chosen one must not be signed in');
         $this->assertStringContainsString('/auth/login?', $response->getTargetUrl());
@@ -447,8 +474,8 @@ final class AccountChooserTest extends OpenStackIDBaseTestCase
         $stranger = 'stranger.' . uniqid() . '@test.invalid';
         $this->fakeProvider('facebook', $stranger);
 
-        $this->socialRedirect('facebook', [OAuth2Protocol::OAuth2Protocol_LoginHint => $beto->getEmail()]);
-        $this->socialCallback('facebook');
+        $state = $this->stateOf($this->socialRedirect('facebook', [OAuth2Protocol::OAuth2Protocol_LoginHint => $beto->getEmail()]));
+        $this->socialCallback('facebook', $state);
 
         $this->assertFalse(Auth::check());
         $this->assertNull(
@@ -457,7 +484,7 @@ final class AccountChooserTest extends OpenStackIDBaseTestCase
         );
     }
 
-    public function testGenericSocialButtonDropsAnEarlierChoice(): void
+    public function testGenericSocialButtonIsNotHeldToAnEarlierChoice(): void
     {
         // the user picked beto, came back, and used the plain "Continue with Facebook" button
         $ana = $this->createSocialUser('ana', 'facebook');
@@ -465,10 +492,42 @@ final class AccountChooserTest extends OpenStackIDBaseTestCase
         $this->fakeProvider('facebook', $ana->getEmail());
 
         $this->socialRedirect('facebook', [OAuth2Protocol::OAuth2Protocol_LoginHint => $beto->getEmail()]);
-        $this->socialRedirect('facebook');
-        $this->socialCallback('facebook');
+        $generic = $this->stateOf($this->socialRedirect('facebook'));
+        $this->socialCallback('facebook', $generic);
 
         $this->assertTrue(Auth::check());
+        $this->assertSame($ana->getId(), Auth::user()->getId());
+    }
+
+    public function testAChoiceSurvivesAGenericSignInStartedInAnotherTab(): void
+    {
+        // tab 1 picks beto (apple, whose callback outlives a later redirect); tab 2 uses the
+        // plain facebook button; apple then returns ana to tab 1
+        $ana = $this->createSocialUser('ana', 'apple');
+        $beto = $this->createSocialUser('beto', 'apple');
+        $this->fakeProvider('apple', $ana->getEmail());
+        $this->fakeProvider('facebook', $ana->getEmail());
+
+        $tab1 = $this->stateOf($this->socialRedirect('apple', [OAuth2Protocol::OAuth2Protocol_LoginHint => $beto->getEmail()]));
+        $this->socialRedirect('facebook');
+        $this->socialCallback('apple', $tab1);
+
+        $this->assertFalse(Auth::check(), 'tab 1 is still held to the account it chose');
+    }
+
+    public function testEachChoiceIsCheckedAgainstItsOwnAccount(): void
+    {
+        // tab 1 picks ana (apple), tab 2 then picks beto (facebook); tab 1 finishes first
+        $ana = $this->createSocialUser('ana', 'apple');
+        $beto = $this->createSocialUser('beto', 'facebook');
+        $this->fakeProvider('apple', $ana->getEmail());
+        $this->fakeProvider('facebook', $beto->getEmail());
+
+        $tab1 = $this->stateOf($this->socialRedirect('apple', [OAuth2Protocol::OAuth2Protocol_LoginHint => $ana->getEmail()]));
+        $this->socialRedirect('facebook', [OAuth2Protocol::OAuth2Protocol_LoginHint => $beto->getEmail()]);
+        $this->socialCallback('apple', $tab1);
+
+        $this->assertTrue(Auth::check(), 'a later choice in another tab does not refuse this one');
         $this->assertSame($ana->getId(), Auth::user()->getId());
     }
 
