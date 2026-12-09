@@ -20,8 +20,19 @@
                 </td>
             </tr>
             <tr>
-                <td style="padding: 0 40px 24px; border-top: 1px solid #E5E4DE;">
-                    <p style="font-family: 'Open Sans', Helvetica, Arial, sans-serif; font-size: 13px; color: #5F5E5A; margin: 20px 0 0; line-height: 1.6;">Didn't sign up for an {!! Config::get('app.app_name') !!} account? You can ignore this email &mdash; your account will be inactive without verification.</p>
+                <td style="padding: 0 40px 24px;">
+                    <table border="0" cellpadding="0" cellspacing="0" role="presentation" width="100%" style="border-top: 1px solid #E5E4DE;">
+                        <tbody>
+                            <tr>
+                                <td width="30" valign="top" style="width: 30px; padding-top: 22px;">
+                                    <img src="{{ Config::get('app.email_info_icon_url') }}" width="18" height="18" alt="" style="display: block; border: 0; width: 18px; height: 18px;">
+                                </td>
+                                <td valign="top" style="padding-top: 20px;">
+                                    <p style="font-family: 'Open Sans', Helvetica, Arial, sans-serif; font-size: 13px; color: #5F5E5A; margin: 0; line-height: 1.6;">Didn't sign up for an {!! Config::get('app.app_name') !!} account? You can ignore this email &mdash; your account will be inactive without verification.</p>
+                                </td>
+                            </tr>
+                        </tbody>
+                    </table>
                 </td>
             </tr>
             <tr>
