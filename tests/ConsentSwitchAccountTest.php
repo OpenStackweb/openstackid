@@ -21,6 +21,7 @@ use LaravelDoctrine\ORM\Facades\EntityManager;
 use OAuth2\OAuth2Protocol;
 use OAuth2\Services\IMementoOAuth2SerializerService;
 use Tests\Concerns\CreatesPlainUsers;
+use Tests\Concerns\FakesSocialLogin;
 use Tests\Concerns\RememberedAccountsCookie;
 use Utils\Services\IAuthService;
 use Utils\Services\UtilsServiceCatalog;
@@ -35,6 +36,7 @@ use Utils\Services\UtilsServiceCatalog;
 final class ConsentSwitchAccountTest extends OpenStackIDBaseTestCase
 {
     use CreatesPlainUsers;
+    use FakesSocialLogin;
     use RememberedAccountsCookie;
 
     // seeded by TestSeeder
@@ -249,6 +251,11 @@ final class ConsentSwitchAccountTest extends OpenStackIDBaseTestCase
 
         $response = $this->postSwitchAccount();
         $this->assertResponseStatus(302);
+        $this->assertContains(
+            OAuth2Protocol::OAuth2Protocol_Provider,
+            explode(' ', $this->mementoState()['processed_params'] ?? ''),
+            'the mark must survive the logout with the pending request'
+        );
 
         $this->call('GET', $response->getTargetUrl(), [], $cookies);
         $this->assertResponseStatus(302);
@@ -289,10 +296,103 @@ final class ConsentSwitchAccountTest extends OpenStackIDBaseTestCase
             'OAuth2\OAuth2ProviderController@auth',
             $this->authorizeParams([OAuth2Protocol::OAuth2Protocol_Provider => 'facebook'])
         );
-        $this->call('GET', $response->getTargetUrl());
+        // with remembered accounts, so the chooser gate reads the new request too
+        $this->call('GET', $response->getTargetUrl(), [], $this->rememberedAccountsCookie([$this->userA->getId(), $this->userB->getId()]));
 
         $this->assertResponseStatus(302);
         $this->assertStringEndsWith('/auth/login/facebook', $this->response->headers->get('Location'));
+    }
+
+    /**
+     * After the switch the other account can still sign in through the provider, from the
+     * chooser's link to a social-only account, and the original request resumes for it.
+     */
+    public function testAfterASwitchOnAProviderRequestTheChosenAccountSignsInThroughTheProvider(): void
+    {
+        $beto = $this->createSocialUser('beto', 'facebook');
+        $this->fakeProvider('facebook', $beto->getEmail());
+        $this->loginAndReachConsent($this->userA, [OAuth2Protocol::OAuth2Protocol_Provider => 'facebook']);
+        $this->postSwitchAccount();
+
+        $state = $this->stateOf($this->socialRedirect('facebook', [OAuth2Protocol::OAuth2Protocol_LoginHint => $beto->getEmail()]));
+        $this->socialCallback('facebook', $state);
+        $this->assertTrue(Auth::check());
+        $this->assertSame($beto->getId(), Auth::user()->getId());
+
+        $response = $this->action('GET', 'OAuth2\OAuth2ProviderController@auth');
+        $this->assertStringContainsString('/accounts/user/consent', $response->getTargetUrl());
+        $query = $this->consentAndGetCode();
+        $this->assertArrayHasKey('code', $query);
+        $this->assertSame('s123', $query['state']);
+    }
+
+    /**
+     * The provider still holds the session of the account being left and returns it instead
+     * of the chosen one: no one is signed in, and the login it falls back to shows the form
+     * with the notice instead of sending the user to the provider again.
+     */
+    public function testAfterASwitchTheProviderReturningTheAccountBeingLeftSignsNoOneIn(): void
+    {
+        $beto = $this->createSocialUser('beto', 'facebook');
+        $this->fakeProvider('facebook', $this->userA->getEmail());
+        $this->loginAndReachConsent($this->userA, [OAuth2Protocol::OAuth2Protocol_Provider => 'facebook']);
+        $this->postSwitchAccount();
+
+        $state = $this->stateOf($this->socialRedirect('facebook', [OAuth2Protocol::OAuth2Protocol_LoginHint => $beto->getEmail()]));
+        $response = $this->socialCallback('facebook', $state);
+        $this->assertFalse(Auth::check(), 'the account being left must not be signed back in');
+        $this->assertStringContainsString('use_another=1', $response->getTargetUrl());
+        $this->assertStringContainsString('different account', (string)Session::get('flash_notice'));
+
+        $this->call('GET', $response->getTargetUrl(), [], $this->rememberedAccountsCookie([$this->userA->getId(), $beto->getId()]));
+        $this->assertResponseStatus(200, 'the login form with the notice, not a redirect back to the provider');
+    }
+
+    /**
+     * An account that must pass 2FA, picked after a switch on a request that names a
+     * provider: the challenge is shown on the login page and nothing sends the user to
+     * the provider.
+     */
+    public function testSwitchOnAProviderRequestStillChallengesAnEnforced2FAAccount(): void
+    {
+        // seeded super admin: member of an enforced 2FA group
+        $admin = EntityManager::getRepository(User::class)->getByEmailOrName('sebastian@tipit.net');
+        $this->assertNotNull($admin);
+        $this->loginAndReachConsent($this->userA, [OAuth2Protocol::OAuth2Protocol_Provider => 'facebook']);
+        $cookies = $this->rememberedAccountsCookie([$this->userA->getId(), $admin->getId()]);
+        $this->postSwitchAccount();
+
+        $this->call('GET', '/auth/login', [OAuth2Protocol::OAuth2Protocol_LoginHint => $admin->getEmail()], $cookies);
+        $this->assertResponseStatus(200);
+        $response = $this->action('POST', 'UserController@postLogin', [
+            'username' => $admin->getEmail(),
+            'password' => self::$plainUserPassword,
+            'flow'     => 'password',
+            '_token'   => Session::token(),
+        ]);
+        $this->assertTrue(Auth::guest(), 'no session before the second factor');
+        $this->assertSame('2fa', Session::get('flow'));
+
+        $this->call('GET', $response->getTargetUrl(), [], $cookies);
+        $this->assertResponseStatus(200, 'the challenge is rendered on the login page');
+
+        EntityManager::clear();
+        $otps = App::make(IOAuth2OTPRepository::class)->getByUserNameNotRedeemed($admin->getEmail());
+        $this->assertNotEmpty($otps, 'the challenge must have issued a code');
+        $this->action('POST', 'UserController@verify2FA', [
+            'otp_value'    => end($otps)->getValue(),
+            'method'       => User::MFAMethod_OTP,
+            'trust_device' => '0',
+            '_token'       => Session::token(),
+        ]);
+        $this->assertTrue(Auth::check(), 'the verified code signs the picked account in');
+        $this->assertSame($admin->getId(), Auth::user()->getId());
+
+        $response = $this->action('GET', 'OAuth2\OAuth2ProviderController@auth');
+        $this->assertStringContainsString('/accounts/user/consent', $response->getTargetUrl());
+        $query = $this->consentAndGetCode();
+        $this->assertArrayHasKey('code', $query);
+        $this->assertSame('s123', $query['state']);
     }
 
     public function testSwitchAccountReopensConsentPromptButKeepsLoginPromptProcessed(): void
