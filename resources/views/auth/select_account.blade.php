@@ -15,9 +15,9 @@
             'appName'               => Config::get('app.app_name'),
             'appLogo'               => Config::get('app.logo_url'),
             'accounts'              => $accounts,
-            'removeAccountEndpoint' => URL::action('UserController@removeRememberedAccount'),
-            'useAnotherUrl'         => URL::action('UserController@getLogin', ['use_another' => '1']),
-            'loginUrl'              => URL::action('UserController@getLogin'),
+            'removeAccountEndpoint' => URL::action('UserController@removeRememberedAccount', $tenant_query),
+            'useAnotherUrl'         => URL::action('UserController@getLogin', array_merge(['use_another' => '1'], $tenant_query)),
+            'loginUrl'              => URL::action('UserController@getLogin', $tenant_query),
         ];
     @endphp
     <script>

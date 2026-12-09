@@ -330,7 +330,17 @@ final class UserController extends OpenIdController
 
         if ($this->pendingOAuth2RequestBypassesChooser()) return null;
 
-        return Redirect::action('UserController@getSelectAccount');
+        return Redirect::action('UserController@getSelectAccount', $this->explicitTenantQuery());
+    }
+
+    /**
+     * A standalone login names its tenant in the query string (an OAuth2 request keeps it
+     * in the memento). It decides the social providers, so the chooser carries it along.
+     */
+    private function explicitTenantQuery(): array
+    {
+        $tenant = Request::query('tenant');
+        return is_string($tenant) && trim($tenant) !== '' ? ['tenant' => trim($tenant)] : [];
     }
 
     /**
@@ -405,11 +415,14 @@ final class UserController extends OpenIdController
      */
     private function rememberedAccountLoginUrl(User $user, array $offered_providers): string
     {
+        $hint = [OAuth2Protocol::OAuth2Protocol_LoginHint => $user->getEmail()];
+        $tenant = $this->explicitTenantQuery();
         $provider = (string)$user->getExternalProvider();
         if (!$user->hasPasswordSet() && array_key_exists($provider, $offered_providers)) {
-            return route('social_login', ['provider' => $provider]);
+            // the hint names the chosen account: the callback refuses any other one
+            return route('social_login', array_merge(['provider' => $provider], $hint, $tenant));
         }
-        return URL::action('UserController@getLogin', [OAuth2Protocol::OAuth2Protocol_LoginHint => $user->getEmail()]);
+        return URL::action('UserController@getLogin', array_merge($hint, $tenant));
     }
 
     public function getSelectAccount()
@@ -418,11 +431,12 @@ final class UserController extends OpenIdController
 
         $users = $this->resolveRememberedAccounts();
         if (empty($users)) {
-            return Redirect::action('UserController@getLogin', ['use_another' => '1']);
+            return Redirect::action('UserController@getLogin', array_merge(['use_another' => '1'], $this->explicitTenantQuery()));
         }
 
         return View::make('auth.select_account', [
-            'accounts' => $this->serializeRememberedAccounts($users),
+            'accounts'     => $this->serializeRememberedAccounts($users),
+            'tenant_query' => $this->explicitTenantQuery(),
         ]);
     }
 

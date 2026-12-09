@@ -14,14 +14,19 @@
 
 use App\Http\Controllers\Traits\MFACookieManager;
 use App\libs\Auth\SocialLoginProviders;
+use App\libs\Utils\EmailUtils;
 use App\Services\Auth\IRememberedAccountsService;
 use App\Services\Auth\ITwoFactorChallengeService;
 use App\Services\Auth\IUserService;
 use Auth\Exceptions\AuthenticationException;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Redirect;
+use Illuminate\Support\Facades\Request;
+use Illuminate\Support\Facades\Session;
 use Laravel\Socialite\Facades\Socialite;
 use models\exceptions\ValidationException;
+use OAuth2\OAuth2Protocol;
 use OAuth2\Services\IMementoOAuth2SerializerService;
 use Strategies\ILoginStrategy;
 use Strategies\ILoginStrategyFactory;
@@ -33,6 +38,17 @@ use Utils\Services\IAuthService;
 final class SocialLoginController extends Controller
 {
     use MFACookieManager;
+
+    /**
+     * The account the user picked in the account chooser ({email, tenant}), held from
+     * the redirect to the provider until its callback.
+     */
+    const ExpectedAccountSessionKey = 'social_login.expected_account';
+
+    /**
+     * Providers whose authorize endpoint accepts an OIDC login_hint.
+     */
+    const LoginHintProviders = [SocialLoginProviders::OKTA, SocialLoginProviders::LFID];
 
     /**
      * @var IAuthService
@@ -106,12 +122,55 @@ final class SocialLoginController extends Controller
             if(Auth::check()){
                 return $this->login_strategy->postLogin([ 'provider'=> $provider ]);
             }
-            return Socialite::driver($provider)->redirect();
+            $expected = $this->rememberExpectedAccount();
+            $driver = Socialite::driver($provider);
+            // OIDC providers take the chosen account as a hint, so it is preselected there
+            if (!is_null($expected) && in_array($provider, self::LoginHintProviders, true)) {
+                $driver = $driver->with([OAuth2Protocol::OAuth2Protocol_LoginHint => $expected['email']]);
+            }
+            return $driver->redirect();
         }
         catch (\Exception $ex){
             Log::error($ex);
         }
         return view("auth.social_login_error");
+    }
+
+    /**
+     * A redirect that names an account (the chooser's link) expects the callback to return
+     * that account; any other redirect (the login page's provider buttons) drops an earlier
+     * expectation, so it cannot refuse a later, unrelated social sign-in.
+     * @return array|null
+     */
+    private function rememberExpectedAccount(): ?array
+    {
+        $hint = Request::query(OAuth2Protocol::OAuth2Protocol_LoginHint);
+        if (!is_string($hint) || !EmailUtils::isValidEmail($hint)) {
+            Session::forget(self::ExpectedAccountSessionKey);
+            return null;
+        }
+        $tenant = Request::query('tenant');
+        $expected = [
+            'email'  => $hint,
+            'tenant' => is_string($tenant) ? trim($tenant) : '',
+        ];
+        Session::put(self::ExpectedAccountSessionKey, $expected);
+        return $expected;
+    }
+
+    /**
+     * Back to the plain login (its provider buttons, no chooser) with a message: the user
+     * can sign in to the provider as the chosen account, or pick another way in.
+     */
+    private function anotherAccountThanChosen(string $provider, array $expected)
+    {
+        $params = ['use_another' => '1'];
+        if (!empty($expected['tenant'])) $params['tenant'] = $expected['tenant'];
+        $name = ucfirst($provider);
+        return Redirect::action('UserController@getLogin', $params)->with(
+            'flash_notice',
+            sprintf("You signed in to %s with a different account than the one you chose. Sign in to %s with that account, or choose another way to sign in.", $name, $name)
+        );
     }
 
     /**
@@ -152,6 +211,14 @@ final class SocialLoginController extends Controller
                     return Socialite::driver($provider)->reRequest()->redirect();
                 }
                 throw new ValidationException("User email is null");
+            }
+
+            // the account chooser named the account: a provider session for anyone else
+            // must not sign that other account in, nor register it
+            $expected = Session::pull(self::ExpectedAccountSessionKey);
+            if (is_array($expected) && strcasecmp((string)$expected['email'], (string)$user_email) !== 0) {
+                Log::warning("SocialLoginController::callback provider returned another account than the chosen one", ['provider' => $provider]);
+                return $this->anotherAccountThanChosen($provider, $expected);
             }
 
             $user = $this->auth_service->getUserByUsername($user_email);

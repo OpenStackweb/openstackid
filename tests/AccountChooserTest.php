@@ -19,7 +19,9 @@ use Illuminate\Support\Facades\App;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Session;
+use Laravel\Socialite\Facades\Socialite;
 use LaravelDoctrine\ORM\Facades\EntityManager;
+use Mockery;
 use OAuth2\OAuth2Protocol;
 use RyanChandler\LaravelCloudflareTurnstile\Facades\Turnstile;
 use Tests\Concerns\CreatesPlainUsers;
@@ -233,15 +235,30 @@ final class AccountChooserTest extends OpenStackIDBaseTestCase
     }
 
     /**
-     * The accounts the chooser page hands to its React bundle, keyed by user id.
+     * The config the chooser page hands to its React bundle.
      */
-    private function chooserAccounts(array $cookies): array
+    private function chooserConfig(array $cookies, array $query = []): array
     {
-        $this->call('GET', '/auth/select-account', [], $cookies);
+        $this->call('GET', '/auth/select-account', $query, $cookies);
         $this->assertResponseStatus(200);
         $this->assertSame(1, preg_match('/const config = (.*);/', (string)$this->response->getContent(), $m));
-        $accounts = json_decode($m[1], true)['accounts'];
-        return array_column($accounts, null, 'id');
+        return json_decode($m[1], true);
+    }
+
+    /**
+     * The chooser's accounts, keyed by user id.
+     */
+    private function chooserAccounts(array $cookies, array $query = []): array
+    {
+        return array_column($this->chooserConfig($cookies, $query)['accounts'], null, 'id');
+    }
+
+    private function socialLinkFor(User $user, string $provider, array $extra = []): string
+    {
+        return route('social_login', array_merge(
+            ['provider' => $provider, OAuth2Protocol::OAuth2Protocol_LoginHint => $user->getEmail()],
+            $extra
+        ));
     }
 
     public function testSocialAccountWithoutAPasswordLinksStraightToItsProvider(): void
@@ -253,9 +270,9 @@ final class AccountChooserTest extends OpenStackIDBaseTestCase
         $accounts = $this->chooserAccounts($this->rememberedAccountsCookie([$social->getId(), $plain->getId()]));
 
         $this->assertSame(
-            route('social_login', ['provider' => 'facebook']),
+            $this->socialLinkFor($social, 'facebook'),
             $accounts[$social->getId()]['login_url'],
-            'a password step is a dead end for an account that has no password'
+            'a password step is a dead end for an account that has no password; the link names the chosen account'
         );
         $this->assertStringContainsString(
             'login_hint=' . urlencode($plain->getEmail()),
@@ -317,9 +334,162 @@ final class AccountChooserTest extends OpenStackIDBaseTestCase
         ]);
 
         $this->assertSame(
-            route('social_login', ['provider' => 'facebook']),
+            $this->socialLinkFor($user, 'facebook'),
             $this->chooserAccounts($cookies)[$user->getId()]['login_url']
         );
+    }
+
+    public function testExplicitTenantSurvivesTheChooser(): void
+    {
+        // a standalone login (no OAuth2 request) whose tenant decides the social providers
+        $this->enableProvider('facebook', 'acme');
+        $social = $this->createSocialUser('sami', 'facebook');
+        $plain = $this->createPlainUser('pepa');
+        $cookies = $this->rememberedAccountsCookie([$social->getId(), $plain->getId()]);
+
+        $this->getLogin(['tenant' => 'acme'], $cookies);
+        $this->assertStringEndsWith('/auth/select-account?tenant=acme', (string)$this->response->headers->get('Location'));
+
+        $config = $this->chooserConfig($cookies, ['tenant' => 'acme']);
+        $accounts = array_column($config['accounts'], null, 'id');
+
+        $this->assertSame(
+            $this->socialLinkFor($social, 'facebook', ['tenant' => 'acme']),
+            $accounts[$social->getId()]['login_url'],
+            'the provider is offered for tenant acme'
+        );
+        $this->assertStringContainsString('tenant=acme', $accounts[$plain->getId()]['login_url']);
+        $this->assertStringContainsString('tenant=acme', $config['useAnotherUrl']);
+        $this->assertStringContainsString('tenant=acme', $config['removeAccountEndpoint']);
+    }
+
+    public function testRemoveEndpointKeepsAnExplicitTenantInTheLinksItReturns(): void
+    {
+        $this->enableProvider('facebook', 'acme');
+        $social = $this->createSocialUser('seba', 'facebook');
+        $plain = $this->createPlainUser('paco');
+
+        $this->call('POST', '/auth/select-account/remove?tenant=acme', ['id' => $plain->getId(), '_token' => Session::token()],
+            $this->rememberedAccountsCookie([$social->getId(), $plain->getId()]));
+
+        $this->assertResponseStatus(200);
+        $accounts = json_decode($this->response->getContent(), true)['accounts'];
+        $this->assertSame($this->socialLinkFor($social, 'facebook', ['tenant' => 'acme']), $accounts[0]['login_url']);
+    }
+
+    // -------------------------------------------------------------------------
+    // The social hand-off signs in the account that was chosen, or no one
+    // -------------------------------------------------------------------------
+
+    /**
+     * Fake the provider: its authorize redirect, and the account it returns on the callback.
+     */
+    private function fakeProvider(string $provider, string $returned_email, bool $expects_login_hint = false, ?string $hint = null)
+    {
+        Config::set("services.$provider.client_id", 'test-client-id');
+        Config::set("services.$provider.client_secret", 'test-client-secret');
+
+        $driver = Mockery::mock(\Laravel\Socialite\Two\AbstractProvider::class);
+        $driver->shouldReceive('redirect')->andReturn(redirect('https://provider.test/authorize'));
+        if ($expects_login_hint) {
+            $driver->shouldReceive('with')->once()->with([OAuth2Protocol::OAuth2Protocol_LoginHint => $hint])->andReturnSelf();
+        } else {
+            $driver->shouldNotReceive('with');
+        }
+        $driver->shouldReceive('user')->andReturn((new \Laravel\Socialite\Two\User())->map([
+            'id' => 'social-' . uniqid(), 'email' => $returned_email, 'name' => 'Social User', 'avatar' => null,
+        ]));
+        Socialite::shouldReceive('driver')->with($provider)->andReturn($driver);
+    }
+
+    private function socialRedirect(string $provider, array $query = [])
+    {
+        return $this->action('GET', 'SocialLoginController@redirect', array_merge(['provider' => $provider], $query));
+    }
+
+    private function socialCallback(string $provider)
+    {
+        return $this->action('GET', 'SocialLoginController@callback', ['provider' => $provider]);
+    }
+
+    public function testSocialCallbackSignsInTheChosenAccount(): void
+    {
+        $beto = $this->createSocialUser('beto', 'facebook');
+        $this->fakeProvider('facebook', $beto->getEmail());
+
+        $this->socialRedirect('facebook', [OAuth2Protocol::OAuth2Protocol_LoginHint => $beto->getEmail()]);
+        $this->socialCallback('facebook');
+
+        $this->assertTrue(Auth::check());
+        $this->assertSame($beto->getId(), Auth::user()->getId());
+    }
+
+    public function testSocialCallbackRefusesAnotherAccountThanTheChosenOne(): void
+    {
+        // the browser is still signed in to the provider as ana; the user picked beto
+        $ana = $this->createSocialUser('ana', 'facebook');
+        $beto = $this->createSocialUser('beto', 'facebook');
+        $this->fakeProvider('facebook', $ana->getEmail());
+
+        $this->socialRedirect('facebook', [OAuth2Protocol::OAuth2Protocol_LoginHint => $beto->getEmail(), 'tenant' => 'acme']);
+        $response = $this->socialCallback('facebook');
+
+        $this->assertFalse(Auth::check(), 'another account than the chosen one must not be signed in');
+        $this->assertStringContainsString('/auth/login?', $response->getTargetUrl());
+        $this->assertStringContainsString('use_another=1', $response->getTargetUrl(), 'back to the plain login, with its provider buttons');
+        $this->assertStringContainsString('tenant=acme', $response->getTargetUrl());
+        $this->assertStringContainsString('different account', (string)Session::get('flash_notice'));
+    }
+
+    public function testSocialCallbackDoesNotRegisterAnUnknownAccountInsteadOfTheChosenOne(): void
+    {
+        $beto = $this->createSocialUser('beto', 'facebook');
+        $stranger = 'stranger.' . uniqid() . '@test.invalid';
+        $this->fakeProvider('facebook', $stranger);
+
+        $this->socialRedirect('facebook', [OAuth2Protocol::OAuth2Protocol_LoginHint => $beto->getEmail()]);
+        $this->socialCallback('facebook');
+
+        $this->assertFalse(Auth::check());
+        $this->assertNull(
+            EntityManager::getRepository(User::class)->findOneBy(['email' => $stranger]),
+            'no account is created for the provider\'s other user'
+        );
+    }
+
+    public function testGenericSocialButtonDropsAnEarlierChoice(): void
+    {
+        // the user picked beto, came back, and used the plain "Continue with Facebook" button
+        $ana = $this->createSocialUser('ana', 'facebook');
+        $beto = $this->createSocialUser('beto', 'facebook');
+        $this->fakeProvider('facebook', $ana->getEmail());
+
+        $this->socialRedirect('facebook', [OAuth2Protocol::OAuth2Protocol_LoginHint => $beto->getEmail()]);
+        $this->socialRedirect('facebook');
+        $this->socialCallback('facebook');
+
+        $this->assertTrue(Auth::check());
+        $this->assertSame($ana->getId(), Auth::user()->getId());
+    }
+
+    public function testChosenAccountIsForwardedToOidcProvidersAsLoginHint(): void
+    {
+        $user = $this->createSocialUser('olga', 'okta');
+        $this->fakeProvider('okta', $user->getEmail(), true, $user->getEmail());
+
+        $response = $this->socialRedirect('okta', [OAuth2Protocol::OAuth2Protocol_LoginHint => $user->getEmail()]);
+
+        $this->assertStringStartsWith('https://provider.test/authorize', $response->getTargetUrl());
+    }
+
+    public function testChosenAccountIsNotForwardedToProvidersWithoutLoginHint(): void
+    {
+        $user = $this->createSocialUser('fede', 'facebook');
+        $this->fakeProvider('facebook', $user->getEmail());
+
+        $response = $this->socialRedirect('facebook', [OAuth2Protocol::OAuth2Protocol_LoginHint => $user->getEmail()]);
+
+        $this->assertStringStartsWith('https://provider.test/authorize', $response->getTargetUrl());
     }
 
     // -------------------------------------------------------------------------
