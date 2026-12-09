@@ -423,6 +423,36 @@ final class AccountChooserTest extends OpenStackIDBaseTestCase
         $this->assertSame('select-state', $query['state']);
     }
 
+    public function testPromptSelectAccountWithAnUnusableIdTokenHintNeedsASingleSignIn(): void
+    {
+        App::singleton(
+            UtilsServiceCatalog::ServerConfigurationService,
+            StubServerConfigurationService::class
+        );
+        $user = $this->createPlainUser('dora');
+        $this->postLogin($user->getEmail(), self::$plainUserPassword);
+        $this->assertTrue(Auth::check());
+
+        // the hint cannot be used (expired, forged, garbage): its recovery logs the user out
+        $response = $this->action('POST', 'OAuth2\OAuth2ProviderController@auth', [
+            'client_id'     => self::ChooserTestClientId,
+            'redirect_uri'  => self::ChooserTestRedirectUri,
+            'response_type' => 'code',
+            'scope'         => 'openid profile email',
+            'state'         => 'bad-hint-state',
+            'prompt'        => OAuth2Protocol::OAuth2Protocol_Prompt_SelectAccount,
+            OAuth2Protocol::OAuth2Protocol_IDTokenHint => 'not-a-jwt',
+        ]);
+        $this->assertStringContainsString('/auth/login', $response->getTargetUrl());
+        $this->assertFalse(Auth::check());
+
+        $url = $this->signInAndConsent($user->getEmail());
+        $this->assertStringStartsWith(self::ChooserTestRedirectUri, $url, 'one sign-in must satisfy the prompt');
+        parse_str(parse_url($url, PHP_URL_QUERY), $query);
+        $this->assertArrayHasKey('code', $query);
+        $this->assertSame('bad-hint-state', $query['state']);
+    }
+
     /**
      * Sign in with the password, consent once, and return where the authorization ends.
      */

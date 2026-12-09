@@ -1266,6 +1266,52 @@ class InteractiveGrantTypeTest extends TestCase
         $this->assertSame(42, $saved->getRequestedUserId(), 'a pinned request keeps its user: the chooser is skipped for it');
     }
 
+    public static function promptsSatisfiedByASignInProvider(): array
+    {
+        return [
+            'login'                => [[OAuth2Protocol::OAuth2Protocol_Prompt_Login]],
+            'select_account'       => [[OAuth2Protocol::OAuth2Protocol_Prompt_SelectAccount]],
+            'login select_account' => [[OAuth2Protocol::OAuth2Protocol_Prompt_Login, OAuth2Protocol::OAuth2Protocol_Prompt_SelectAccount]],
+        ];
+    }
+
+    /**
+     * @dataProvider promptsSatisfiedByASignInProvider
+     */
+    public function testAFailedUserHintStillMarksThePromptsItsLogoutSatisfies(array $prompts): void
+    {
+        // the hint-error recovery logs the user out too: a prompt left unmarked there
+        // would log them out again once the resumed request reaches the prompt checks
+        $request = $this->buildOIDCRequest([
+            OAuth2Protocol::OAuth2Protocol_Prompt      => implode(' ', $prompts),
+            OAuth2Protocol::OAuth2Protocol_IDTokenHint => $this->buildUnsignedIdTokenHint(['sub' => '42', 'jti' => 'expired-or-forged']),
+        ]);
+
+        $this->setupValidClient();
+        $this->setupLoggedInUser();
+        $this->setupSecurityContext();
+        $this->allowCleanupCalls();
+
+        $this->auth_service->shouldReceive('logout')->with(false)->once();
+        $serialized = null;
+        $this->memento_service->shouldReceive('serialize')->once()
+            ->andReturnUsing(function ($memento) use (&$serialized) { $serialized = $memento; });
+        $this->auth_strategy->shouldReceive('doLogin')->once()->andReturn('login-redirect');
+
+        $this->assertSame('login-redirect', $this->grant_type->publicHandle($request));
+
+        $rebuilt = new OAuth2AuthenticationRequest(
+            new OAuth2AuthorizationRequest(OAuth2Message::buildFromMemento($serialized))
+        );
+        $this->assertTrue($rebuilt->isProcessedParam(OAuth2Protocol::OAuth2Protocol_IDTokenHint));
+        foreach ($prompts as $prompt) {
+            $this->assertTrue(
+                $rebuilt->isProcessedParam($prompt),
+                "prompt=$prompt must be processed in the memento the login resumes from"
+            );
+        }
+    }
+
     public function testPromptSelectAccountCombinedWithNoneIsRejectedAsInvalid(): void
     {
         $request = $this->buildOIDCRequest([

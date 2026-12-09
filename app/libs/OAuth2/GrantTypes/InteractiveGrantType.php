@@ -829,6 +829,10 @@ abstract class InteractiveGrantType extends AbstractGrantType
             }
             catch (Exception $ex){
                 Log::warning("InteractiveGrant::mustAuthenticateUser processUserHint generic error", [ 'error' => $ex]);
+                // this logout already satisfies prompt=login / select_account: mark them, or the
+                // resumed request would log the user out again after the sign-in
+                $this->shouldPromptLogin($request);
+                $this->shouldPromptSelectAccount($request);
                 $this->auth_service->logout(false);
                 return true;
             }
