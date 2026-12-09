@@ -85,7 +85,7 @@ interface IAuthService
 
     /**
      * Records a deliberate sign-in in this browser's remembered accounts (the account chooser).
-     * loginUser() and loginWithOTPEnforcing2FA() already do it; callers that sign a user in
+     * loginUser() already does it; callers that sign a user in
      * some other way in the user's own browser call it themselves.
      * @param User $user
      * @return void
@@ -93,6 +93,10 @@ interface IAuthService
     public function rememberAccount(User $user): void;
 
     /**
+     * Signs a user in with a single-use code. The code is an accepted single
+     * factor for every user, the ones who require 2FA included: the second
+     * factor is required only on password and social sign-in
+     * (SDS idp-mfa.md §7.1 / Open Question #3).
      * @param OAuth2OTP $otpClaim
      * @param Client|null $client
      * @param bool $remember
@@ -100,18 +104,6 @@ interface IAuthService
      * @throws AuthenticationException
      */
     public function loginWithOTP(OAuth2OTP $otpClaim, ?Client $client = null, bool $remember = false): ?OAuth2OTP;
-
-    /**
-     * Same as loginWithOTP(), but rejects the login when the resolved user has
-     * MFA enforced - passwordless (email-only) proof is not sufficient for an
-     * account that requires two-factor authentication.
-     * @param OAuth2OTP $otpClaim
-     * @param Client|null $client
-     * @param bool $remember
-     * @return OAuth2OTP|null
-     * @throws AuthenticationException
-     */
-    public function loginWithOTPEnforcing2FA(OAuth2OTP $otpClaim, ?Client $client = null, bool $remember = false): ?OAuth2OTP;
 
 
     /**
