@@ -18,6 +18,7 @@ use App\Http\Controllers\Traits\JsonResponses;
 use App\Http\Controllers\Traits\MFACookieManager;
 use App\Http\Utils\CountryList;
 use App\libs\Auth\Models\TwoFactorAuditLog;
+use App\libs\Auth\SocialLoginProviders;
 use App\libs\OAuth2\Strategies\LoginHintProcessStrategy;
 use App\ModelSerializers\SerializerRegistry;
 use App\Services\Auth\IDeviceTrustService;
@@ -339,12 +340,8 @@ final class UserController extends OpenIdController
      */
     private function pendingOAuth2RequestBypassesChooser(): bool
     {
-        if (!$this->oauth2_memento_service->exists()) return false;
-
-        $auth_request = OAuth2AuthorizationRequestFactory::getInstance()->build
-        (
-            OAuth2Message::buildFromMemento($this->oauth2_memento_service->load())
-        );
+        $auth_request = $this->pendingOAuth2Request();
+        if (is_null($auth_request)) return false;
 
         if ($auth_request->getDisplay() === OAuth2Protocol::OAuth2Protocol_Display_Native) return true;
 
@@ -371,15 +368,48 @@ final class UserController extends OpenIdController
         return $users;
     }
 
+    /**
+     * @return \OAuth2\Requests\OAuth2AuthorizationRequest|null the request the login resumes, if any
+     */
+    private function pendingOAuth2Request()
+    {
+        if (!$this->oauth2_memento_service->exists()) return null;
+
+        return OAuth2AuthorizationRequestFactory::getInstance()->build
+        (
+            OAuth2Message::buildFromMemento($this->oauth2_memento_service->load())
+        );
+    }
+
     private function serializeRememberedAccounts(array $users): array
     {
+        // the providers the login page would offer now, for the tenant of the pending request
+        $auth_request = $this->pendingOAuth2Request();
+        $offered_providers = SocialLoginProviders::buildSupportedProviders(
+            (string)(is_null($auth_request) ? '' : $auth_request->getTenant())
+        );
+
         return array_map(fn(User $u) => [
             'id'        => $u->getId(),
             'username'  => $u->getEmail(),
             'full_name' => $u->getFullName(),
             'pic'       => $u->getPic(),
-            'login_url' => URL::action('UserController@getLogin', [OAuth2Protocol::OAuth2Protocol_LoginHint => $u->getEmail()]),
+            'login_url' => $this->rememberedAccountLoginUrl($u, $offered_providers),
         ], $users);
+    }
+
+    /**
+     * An account created through a social provider and still without a password would land
+     * on a password step it cannot use, so it goes straight to that provider while the login
+     * page still offers it. Any other account opens the login pre-filled for that user.
+     */
+    private function rememberedAccountLoginUrl(User $user, array $offered_providers): string
+    {
+        $provider = (string)$user->getExternalProvider();
+        if (!$user->hasPasswordSet() && array_key_exists($provider, $offered_providers)) {
+            return route('social_login', ['provider' => $provider]);
+        }
+        return URL::action('UserController@getLogin', [OAuth2Protocol::OAuth2Protocol_LoginHint => $user->getEmail()]);
     }
 
     public function getSelectAccount()

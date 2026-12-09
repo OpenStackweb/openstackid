@@ -32,7 +32,7 @@ Constraints from the current code:
    - `InteractiveGrantType::processUserHint()`: the inline `otp_login_hint` code, through `IAuthService::rememberAccount()`.
 
    A pending 2FA challenge records nothing. Two sign-ins never record: the silent `id_token_hint` reload (`AuthService::reloadSession()`), where the user chose nothing, and `grant_type=passwordless` at the token endpoint, whose response goes to the relying party and never reaches the user's browser. An account is recorded whether or not "remember me" was checked, as Google does.
-3. **The chooser only pre-fills; it never authenticates.** Each entry links to `/auth/login?login_hint=<email>`. That reuses the existing login-hint path, so password, 2FA and social MFA gating run unchanged.
+3. **The chooser only pre-fills; it never authenticates.** Each entry links to `/auth/login?login_hint=<email>`. That reuses the existing login-hint path, so password, 2FA and social MFA gating run unchanged. The exception is an account created through a social provider that still has no password: the pre-filled login would open a password step it cannot use, so its entry links to that provider (`/auth/login/{provider}`) instead, as long as the login page would offer it for the pending request's tenant (`SocialLoginProviders::buildSupportedProviders()`). The social callback still applies the MFA gate.
 4. **`/auth/login` sends a guest to `/auth/select-account` only when nothing else decides the user.** It does not do so when the login already has a context the chooser would discard:
    - a `login_hint` query parameter (presence, so `login_hint=0` counts);
    - a requested user in the security context;

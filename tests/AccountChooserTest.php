@@ -12,10 +12,12 @@
  * limitations under the License.
  **/
 
+use App\libs\Auth\Factories\UserFactory;
 use App\Services\Auth\IUserService;
 use Auth\User;
 use Illuminate\Support\Facades\App;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Session;
 use LaravelDoctrine\ORM\Facades\EntityManager;
 use OAuth2\OAuth2Protocol;
@@ -196,6 +198,128 @@ final class AccountChooserTest extends OpenStackIDBaseTestCase
         $this->assertStringNotContainsString("O'Brien\\</script>", $content, 'a name must not be able to close the config script');
         $this->assertStringContainsString('\u003C\/script\u003E', $content, 'the name must be JSON-escaped inside the config');
         $this->assertStringNotContainsString('<b>', $content);
+    }
+
+    // -------------------------------------------------------------------------
+    // Accounts created through a social provider, without a password
+    // -------------------------------------------------------------------------
+
+    /**
+     * A user as SocialLoginController registers it: the provider it came from, no password.
+     */
+    private function createSocialUser(string $label, string $provider): User
+    {
+        $user = UserFactory::build([
+            'first_name'        => ucfirst($label),
+            'last_name'         => 'Social',
+            'email'             => $label . '.' . uniqid() . '@test.invalid',
+            'active'            => true,
+            'email_verified'    => true,
+            'identifier'        => $label . '.' . uniqid(),
+            'external_id'       => uniqid(),
+            'external_provider' => $provider,
+        ]);
+        EntityManager::persist($user);
+        EntityManager::flush();
+        $this->assertFalse($user->hasPasswordSet(), 'fixture: a social sign-up has no password');
+        return $user;
+    }
+
+    private function enableProvider(string $provider, string $tenants = ''): void
+    {
+        Config::set("services.$provider.client_id", 'test-client-id');
+        Config::set("services.$provider.client_secret", 'test-client-secret');
+        Config::set("services.$provider.tenants", $tenants);
+    }
+
+    /**
+     * The accounts the chooser page hands to its React bundle, keyed by user id.
+     */
+    private function chooserAccounts(array $cookies): array
+    {
+        $this->call('GET', '/auth/select-account', [], $cookies);
+        $this->assertResponseStatus(200);
+        $this->assertSame(1, preg_match('/const config = (.*);/', (string)$this->response->getContent(), $m));
+        $accounts = json_decode($m[1], true)['accounts'];
+        return array_column($accounts, null, 'id');
+    }
+
+    public function testSocialAccountWithoutAPasswordLinksStraightToItsProvider(): void
+    {
+        $this->enableProvider('facebook');
+        $social = $this->createSocialUser('sofi', 'facebook');
+        $plain = $this->createPlainUser('pablo');
+
+        $accounts = $this->chooserAccounts($this->rememberedAccountsCookie([$social->getId(), $plain->getId()]));
+
+        $this->assertSame(
+            route('social_login', ['provider' => 'facebook']),
+            $accounts[$social->getId()]['login_url'],
+            'a password step is a dead end for an account that has no password'
+        );
+        $this->assertStringContainsString(
+            'login_hint=' . urlencode($plain->getEmail()),
+            $accounts[$plain->getId()]['login_url'],
+            'accounts with a password keep the pre-filled login'
+        );
+    }
+
+    public function testSocialAccountWithAPasswordKeepsThePreFilledLogin(): void
+    {
+        $this->enableProvider('facebook');
+        $user = $this->createSocialUser('sara', 'facebook');
+        $user->setPassword(self::$plainUserPassword);
+        EntityManager::flush();
+
+        $accounts = $this->chooserAccounts($this->rememberedAccountsCookie([$user->getId()]));
+
+        $this->assertStringContainsString('login_hint=', $accounts[$user->getId()]['login_url']);
+    }
+
+    public function testSocialAccountWhoseProviderIsNotOfferedKeepsThePreFilledLogin(): void
+    {
+        Config::set('services.facebook.client_id', null);
+        $user = $this->createSocialUser('susi', 'facebook');
+
+        $accounts = $this->chooserAccounts($this->rememberedAccountsCookie([$user->getId()]));
+
+        $this->assertStringContainsString(
+            'login_hint=',
+            $accounts[$user->getId()]['login_url'],
+            'a provider the login page does not offer must not be linked'
+        );
+    }
+
+    public function testSocialLinkFollowsTheTenantOfThePendingOAuth2Request(): void
+    {
+        App::singleton(
+            UtilsServiceCatalog::ServerConfigurationService,
+            StubServerConfigurationService::class
+        );
+        // the provider is exclusive to tenant "acme", as the login page would apply it
+        $this->enableProvider('facebook', 'acme');
+        $user = $this->createSocialUser('sol', 'facebook');
+        $cookies = $this->rememberedAccountsCookie([$user->getId()]);
+
+        $this->assertStringContainsString(
+            'login_hint=',
+            $this->chooserAccounts($cookies)[$user->getId()]['login_url'],
+            'without the tenant the login page would not offer the provider'
+        );
+
+        $this->action('POST', 'OAuth2\OAuth2ProviderController@auth', [
+            'client_id'     => self::ChooserTestClientId,
+            'redirect_uri'  => self::ChooserTestRedirectUri,
+            'response_type' => 'code',
+            'scope'         => 'openid profile email',
+            'state'         => 'tenant-state',
+            'tenant'        => 'acme',
+        ]);
+
+        $this->assertSame(
+            route('social_login', ['provider' => 'facebook']),
+            $this->chooserAccounts($cookies)[$user->getId()]['login_url']
+        );
     }
 
     // -------------------------------------------------------------------------
