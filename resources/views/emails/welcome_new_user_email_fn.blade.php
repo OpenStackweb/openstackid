@@ -12,7 +12,16 @@
             <tr>
                 <td style="padding: 0 40px 32px;">
                     <div style="background: #F5F4EF; border-radius: 6px; padding: 14px 16px;">
-                        <span style="font-family: 'Courier New', monospace; font-size: 14px; color: #0A0A0A; word-break: break-all;">{{ $user_email }}</span>
+                        <table border="0" cellpadding="0" cellspacing="0" role="presentation" width="100%">
+                            <tbody>
+                                <tr>
+                                    <td width="32" valign="middle" style="width: 32px;">
+                                        <img src="{{ Config::get('app.email_id_badge_icon_url') }}" width="20" height="20" alt="" style="display: block; border: 0; width: 20px; height: 20px;">
+                                    </td>
+                                    <td valign="middle" style="font-family: 'Courier New', monospace; font-size: 14px; color: #0A0A0A; word-break: break-all;">{{ $user_email }}</td>
+                                </tr>
+                            </tbody>
+                        </table>
                     </div>
                 </td>
             </tr>
@@ -61,7 +70,10 @@
                     <table border="0" cellpadding="0" cellspacing="0" role="presentation" width="100%" style="border-top: 1px solid #E5E4DE;">
                         <tbody>
                             <tr>
-                                <td style="padding-top: 20px;">
+                                <td width="30" valign="top" style="width: 30px; padding-top: 22px;">
+                                    <img src="{{ Config::get('app.email_shield_icon_url') }}" width="18" height="18" alt="" style="display: block; border: 0; width: 18px; height: 18px;">
+                                </td>
+                                <td valign="top" style="padding-top: 20px;">
                                     <p style="font-family: 'Open Sans', Helvetica, Arial, sans-serif; font-size: 13px; color: #5F5E5A; margin: 0; line-height: 1.6;">You stay in control. Each {!! Config::get('app.tenant_name') !!} app will ask before accessing your information or acting on your behalf.</p>
                                 </td>
                             </tr>

@@ -237,6 +237,8 @@ return [
     'email_url'    => env('EMAIL_URL', '/assets/img/openstack-logo-full.svg'),
     'tenant_favicon' => env('TENANT_FAV_ICON_URL', '/assets/img/favicon-32x32.png'),
     'help_email' => env('HELP_EMAIL', 'support@openstack.org'),
+    'email_id_badge_icon_url' => env('EMAIL_ID_BADGE_ICON_URL', '/assets/img/email-id-badge.png'),
+    'email_shield_icon_url' => env('EMAIL_SHIELD_ICON_URL', '/assets/img/email-shield-lock.png'),
     'code_of_conduct_link' => env("CODE_OF_CONDUCT_LINK","https://www.openstack.org/legal/community-code-of-conduct"),
     'app_info' => env("APP_INFO_TEXT"),
     "homepage_info" => env("APP_HOME_PAGE_INFO_TEXT", "Once you\'re signed in, you can manage your trusted sites, change your settings and more."),
