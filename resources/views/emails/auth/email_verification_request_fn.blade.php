@@ -1,4 +1,4 @@
-@extends('emails.email_layout')
+@extends('emails.email_layout_fn')
 
 @section('content')
     <table border="0" cellpadding="0" cellspacing="0" role="presentation" width="100%">
