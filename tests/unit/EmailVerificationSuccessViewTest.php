@@ -27,6 +27,7 @@ class EmailVerificationSuccessViewTest extends BrowserKitTestCase
         $_SERVER['HTTP_CLIENT_IP'] = '127.0.0.1';
         Queue::fake();
         Mail::fake();
+        Config::set('app.tenant_name', 'FNTECH');
     }
 
     private function makeUser(string $email, bool $complete): User
@@ -91,5 +92,18 @@ class EmailVerificationSuccessViewTest extends BrowserKitTestCase
         // Footer always present
         $this->assertStringContainsString(Config::get('app.help_email'), $html);
 
+    }
+
+    public function testOtherTenantsKeepTheLegacyView(): void
+    {
+        Config::set('app.tenant_name', 'Open Infrastructure');
+        $email = 'preview+legacy@example.com';
+
+        $mailable = new UserEmailVerificationSuccess($this->makeUser($email, true), null);
+
+        $html = $mailable->render();
+
+        $this->assertStringContainsString('has been successfully verified', $html);
+        $this->assertStringNotContainsString("You're verified.", $html);
     }
 }
