@@ -23,7 +23,7 @@ use App\libs\OAuth2\Strategies\LoginHintProcessStrategy;
 use App\ModelSerializers\SerializerRegistry;
 use App\Services\Auth\IDeviceTrustService;
 use App\Services\Auth\IRecoveryCodeService;
-use App\Services\Auth\IRememberedAccountsService;
+use App\Services\Auth\IAccountChooserService;
 use App\Services\Auth\ITwoFactorAuditService;
 use App\Services\Auth\ITwoFactorChallengeService;
 use App\Services\Auth\IUserService as AuthUserService;
@@ -51,7 +51,6 @@ use OAuth2\OAuth2Message;
 use OAuth2\OAuth2Protocol;
 use OAuth2\Repositories\IApiScopeRepository;
 use OAuth2\Repositories\IClientRepository;
-use OAuth2\Requests\OAuth2AuthenticationRequest;
 use OAuth2\Services\IMementoOAuth2SerializerService;
 use OAuth2\Services\IResourceServerService;
 use OAuth2\Services\ISecurityContextService;
@@ -64,6 +63,7 @@ use Services\IUserActionService;
 use Sokil\IsoCodes\IsoCodesFactory;
 use Strategies\DefaultLoginStrategy;
 use Strategies\IConsentStrategy;
+use Strategies\ILoginStrategy;
 use Strategies\MFA\MFAChallengeStrategyFactory;
 use Strategies\OAuth2ConsentStrategy;
 use Strategies\OAuth2LoginStrategy;
@@ -167,9 +167,9 @@ final class UserController extends OpenIdController
     private $two_factor_challenge_service;
 
     /**
-     * @var IRememberedAccountsService
+     * @var IAccountChooserService
      */
-    private $remembered_accounts_service;
+    private $account_chooser_service;
 
     /**
      * @param IMementoOpenIdSerializerService $openid_memento_service
@@ -211,7 +211,7 @@ final class UserController extends OpenIdController
         ITwoFactorAuditService $two_factor_audit_service,
         IRecoveryCodeService $recovery_code_service,
         ITwoFactorChallengeService $two_factor_challenge_service,
-        IRememberedAccountsService $remembered_accounts_service,
+        IAccountChooserService $account_chooser_service,
     )
     {
         $this->openid_memento_service = $openid_memento_service;
@@ -233,7 +233,7 @@ final class UserController extends OpenIdController
         $this->two_factor_audit_service = $two_factor_audit_service;
         $this->recovery_code_service = $recovery_code_service;
         $this->two_factor_challenge_service = $two_factor_challenge_service;
-        $this->remembered_accounts_service = $remembered_accounts_service;
+        $this->account_chooser_service = $account_chooser_service;
 
         $this->middleware(function ($request, $next) use($login_hint_process_strategy){
 
@@ -293,49 +293,21 @@ final class UserController extends OpenIdController
 
     public function getLogin()
     {
-        $chooser = $this->redirectToAccountChooser();
-        if (!is_null($chooser)) return $chooser;
+        if (Request::query('use_another') === '1')
+            $this->account_chooser_service->skipForThisSession();
 
-        return $this->login_strategy->getLogin();
+        // presence, not truthiness: login_hint=0 still names a user
+        $params = [];
+        if ($this->account_chooser_service->shouldOfferChooser(Request::has(OAuth2Protocol::OAuth2Protocol_LoginHint)))
+            $params[ILoginStrategy::AccountChooserUrlParam] = URL::action('UserController@getSelectAccount', $this->explicitTenantQuery());
+
+        return $this->login_strategy->getLogin($params);
     }
 
     /**
-     * Sends a guest with remembered accounts to the account chooser, unless the login
-     * already has a context the chooser would discard (a pinned user, a pending
-     * challenge, a provider the relying party asked for) or the user chose
-     * "use another account".
-     * @return \Illuminate\Http\RedirectResponse|null
-     */
-    private function redirectToAccountChooser()
-    {
-        if (!Auth::guest()) return null;
-
-        if (Request::query('use_another') === '1') {
-            Session::put(IRememberedAccountsService::SkipChooserSessionKey, true);
-            return null;
-        }
-
-        if (Session::get(IRememberedAccountsService::SkipChooserSessionKey)) return null;
-
-        // presence, not truthiness: login_hint=0 is still a pinned user
-        if (Request::has(OAuth2Protocol::OAuth2Protocol_LoginHint)) return null;
-
-        $ctx = $this->security_context_service->get();
-        if (!is_null($ctx) && !empty($ctx->getRequestedUserId())) return null;
-
-        if (Session::has('username') || Session::has('flow')) return null;
-
-        // cheap cookie read first: most guests have no remembered accounts
-        if (empty($this->remembered_accounts_service->getIds())) return null;
-
-        if ($this->pendingOAuth2RequestBypassesChooser()) return null;
-
-        return Redirect::action('UserController@getSelectAccount', $this->explicitTenantQuery());
-    }
-
-    /**
-     * A standalone login names its tenant in the query string (an OAuth2 request keeps it
-     * in the memento). It decides the social providers, so the chooser carries it along.
+     * The tenant decides the social providers, so the chooser carries it along in the query
+     * string: a standalone login's own, or the one the login strategy added from an OAuth2
+     * request's memento when it sent the guest to the chooser.
      */
     private function explicitTenantQuery(): array
     {
@@ -343,62 +315,10 @@ final class UserController extends OpenIdController
         return is_string($tenant) && trim($tenant) !== '' ? ['tenant' => trim($tenant)] : [];
     }
 
-    /**
-     * The pending OAuth2 request already decides how the user signs in: it names a
-     * provider (one "Switch account" has not marked as served), or it is a display=native
-     * client that expects the JSON login response (DisplayResponseJsonStrategy), not an
-     * HTML page.
-     */
-    private function pendingOAuth2RequestBypassesChooser(): bool
-    {
-        $auth_request = $this->pendingOAuth2Request();
-        if (is_null($auth_request)) return false;
-
-        if ($auth_request->getDisplay() === OAuth2Protocol::OAuth2Protocol_Display_Native) return true;
-
-        return $auth_request instanceof OAuth2AuthenticationRequest && !empty($auth_request->getPendingProvider());
-    }
-
-    /**
-     * Remembered users that can still sign in, most recent first. Ids that no longer
-     * resolve are pruned from the cookie so the chooser can never loop.
-     * @return User[]
-     */
-    private function resolveRememberedAccounts(?array $ids = null): array
-    {
-        $ids = $ids ?? $this->remembered_accounts_service->getIds();
-        $users = [];
-        foreach ($ids as $id) {
-            $user = $this->auth_service->getUserById($id);
-            if (!is_null($user) && $user->canLogin()) $users[] = $user;
-        }
-
-        $alive = array_map(fn(User $u) => $u->getId(), $users);
-        if ($alive !== $ids) $this->remembered_accounts_service->replaceIds($alive);
-
-        return $users;
-    }
-
-    /**
-     * @return \OAuth2\Requests\OAuth2AuthorizationRequest|null the request the login resumes, if any
-     */
-    private function pendingOAuth2Request()
-    {
-        if (!$this->oauth2_memento_service->exists()) return null;
-
-        return OAuth2AuthorizationRequestFactory::getInstance()->build
-        (
-            OAuth2Message::buildFromMemento($this->oauth2_memento_service->load())
-        );
-    }
-
     private function serializeRememberedAccounts(array $users): array
     {
-        // the providers the login page would offer now, for the tenant of the pending request
-        $auth_request = $this->pendingOAuth2Request();
-        $offered_providers = SocialLoginProviders::buildSupportedProviders(
-            (string)(is_null($auth_request) ? '' : $auth_request->getTenant())
-        );
+        // the providers the login page would offer now, for the tenant in the query string
+        $offered_providers = SocialLoginProviders::buildSupportedProviders();
 
         return array_map(fn(User $u) => [
             'id'        => $u->getId(),
@@ -430,7 +350,7 @@ final class UserController extends OpenIdController
     {
         if (!Auth::guest()) return Redirect::action('UserController@getProfile');
 
-        $users = $this->resolveRememberedAccounts();
+        $users = $this->account_chooser_service->getAccounts();
         if (empty($users)) {
             return Redirect::action('UserController@getLogin', array_merge(['use_another' => '1'], $this->explicitTenantQuery()));
         }
@@ -448,15 +368,9 @@ final class UserController extends OpenIdController
             return $this->error412('invalid id.');
         }
 
-        $this->remembered_accounts_service->remove(intval($id));
+        $remaining = $this->account_chooser_service->removeAccount(intval($id));
 
-        // the queued cookie is not visible to this request yet: derive the rest from the old list
-        $remaining = array_values(array_filter(
-            $this->remembered_accounts_service->getIds(),
-            fn(int $known) => $known !== intval($id)
-        ));
-
-        return $this->ok(['accounts' => $this->serializeRememberedAccounts($this->resolveRememberedAccounts($remaining))]);
+        return $this->ok(['accounts' => $this->serializeRememberedAccounts($remaining)]);
     }
 
     /**

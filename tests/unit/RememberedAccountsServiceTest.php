@@ -157,9 +157,10 @@ final class RememberedAccountsServiceTest extends TestCase
     {
         $this->withCookie('[3,2,1]');
 
-        (new RememberedAccountsService())->remove(2);
+        $remaining = (new RememberedAccountsService())->remove(2);
 
         $this->assertSame([3, 1], $this->queuedIds());
+        $this->assertSame([3, 1], $remaining, 'the request still reads the old cookie: the ids left come back to the caller');
     }
 
     public function testRemovingTheLastIdExpiresTheCookie(): void

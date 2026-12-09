@@ -58,7 +58,7 @@ class OAuth2LoginStrategy extends DefaultLoginStrategy
         $this->memento_service = $memento_service;
     }
 
-    public function getLogin()
+    public function getLogin(array $params = [])
     {
         Log::debug("OAuth2LoginStrategy::getLogin");
 
@@ -94,10 +94,16 @@ class OAuth2LoginStrategy extends DefaultLoginStrategy
             $provider = null;
         }
 
-        return $response_strategy->getLoginResponse([
+        $data = [
             'provider' => $provider,
             'tenant' => $auth_request instanceof OAuth2AuthorizationRequest ? $auth_request->getTenant() : null
-        ]);
+        ];
+        // the response strategy decides whether the chooser applies: after the provider,
+        // and never for a native client's JSON
+        if (!empty($params[ILoginStrategy::AccountChooserUrlParam]))
+            $data[ILoginStrategy::AccountChooserUrlParam] = $params[ILoginStrategy::AccountChooserUrlParam];
+
+        return $response_strategy->getLoginResponse($data);
     }
 
     public function postLogin(array $params = [])

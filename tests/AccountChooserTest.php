@@ -316,7 +316,7 @@ final class AccountChooserTest extends OpenStackIDBaseTestCase
             'without the tenant the login page would not offer the provider'
         );
 
-        $this->action('POST', 'OAuth2\OAuth2ProviderController@auth', [
+        $response = $this->action('POST', 'OAuth2\OAuth2ProviderController@auth', [
             'client_id'     => self::ChooserTestClientId,
             'redirect_uri'  => self::ChooserTestRedirectUri,
             'response_type' => 'code',
@@ -325,9 +325,13 @@ final class AccountChooserTest extends OpenStackIDBaseTestCase
             'tenant'        => 'acme',
         ]);
 
+        // the login strategy reads the tenant from the memento and hands it to the chooser
+        $this->call('GET', $response->getTargetUrl(), [], $cookies);
+        $this->assertStringEndsWith('/auth/select-account?tenant=acme', (string)$this->response->headers->get('Location'));
+
         $this->assertSame(
-            $this->socialLinkFor($user, 'facebook'),
-            $this->chooserAccounts($cookies)[$user->getId()]['login_url']
+            $this->socialLinkFor($user, 'facebook', ['tenant' => 'acme']),
+            $this->chooserAccounts($cookies, ['tenant' => 'acme'])[$user->getId()]['login_url']
         );
     }
 
@@ -904,5 +908,10 @@ final class AccountChooserTest extends OpenStackIDBaseTestCase
         $payload = json_decode($this->response->getContent(), true);
         $this->assertSame('POST', $payload['method']);
         $this->assertArrayHasKey('_token', $payload['required_params_valid_values']);
+        $this->assertArrayNotHasKey(
+            \Strategies\ILoginStrategy::AccountChooserUrlParam,
+            $payload,
+            'the chooser is an HTML page: the JSON login response must not point at it'
+        );
     }
 }

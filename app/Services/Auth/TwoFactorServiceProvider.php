@@ -46,6 +46,7 @@ final class TwoFactorServiceProvider extends ServiceProvider implements Deferrab
         $this->app->singleton(IRecoveryCodeService::class, RecoveryCodeService::class);
         $this->app->singleton(ITwoFactorChallengeService::class, TwoFactorChallengeService::class);
         $this->app->singleton(IRememberedAccountsService::class, RememberedAccountsService::class);
+        $this->app->singleton(IAccountChooserService::class, AccountChooserService::class);
     }
 
     /**
@@ -143,6 +144,7 @@ final class TwoFactorServiceProvider extends ServiceProvider implements Deferrab
             IRecoveryCodeService::class,
             ITwoFactorChallengeService::class,
             IRememberedAccountsService::class,
+            IAccountChooserService::class,
         ];
     }
 }

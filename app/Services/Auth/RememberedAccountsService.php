@@ -58,9 +58,11 @@ final class RememberedAccountsService implements IRememberedAccountsService
     /**
      * @inheritDoc
      */
-    public function remove(int $id): void
+    public function remove(int $id): array
     {
-        $this->replaceIds(array_values(array_diff($this->getIds(), [$id])));
+        $remaining = array_values(array_diff($this->getIds(), [$id]));
+        $this->replaceIds($remaining);
+        return $remaining;
     }
 
     /**

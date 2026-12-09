@@ -61,6 +61,9 @@ class DisplayResponseJsonStrategy implements IDisplayResponseStrategy
      */
     public function getLoginResponse(array $data = [])
     {
+        // a native client reads this JSON: there is no HTML account chooser to send it to
+        unset($data[ILoginStrategy::AccountChooserUrlParam]);
+
         $data['required_params'] = array('username','password', '_token');
         $data['optional_params'] = array('remember');
         $data['url']             = URL::action('UserController@postLogin');

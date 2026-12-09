@@ -47,11 +47,12 @@ interface IRememberedAccountsService
     public function getIds(): array;
 
     /**
-     * Removes one id from the cookie.
+     * Removes one id from the cookie. The queued cookie is not visible to this request
+     * (getIds() still reads the old one), so the ids left are returned.
      * @param int $id
-     * @return void
+     * @return int[] the ids left, most recent first
      */
-    public function remove(int $id): void;
+    public function remove(int $id): array;
 
     /**
      * Overwrites the cookie with the given ids (used to prune stale users).
