@@ -90,7 +90,8 @@ class WelcomeNewUserEmail extends Mailable
     {
         $this->user_email = $user->getEmail();
         $this->user_fullname = $user->getFullName();
-        $this->profile_link = URL::signedRoute('auth.profile-link', ['user_id' => $user->getId()]);
+        // relative signature: independent of scheme/host, so it validates behind a TLS-terminating proxy
+        $this->profile_link = url(URL::signedRoute('auth.profile-link', ['user_id' => $user->getId()], null, false));
         $this->user_is_complete = !empty($user->getFirstName()) &&
                                   !empty($user->getLastName()) &&
                                   !empty($user->getCompany()) &&

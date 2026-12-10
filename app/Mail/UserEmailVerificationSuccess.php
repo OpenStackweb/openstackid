@@ -86,7 +86,8 @@ class UserEmailVerificationSuccess extends Mailable
             !empty($user->getLastName()) &&
             !empty($user->getCompany()) &&
             !empty($user->getCountry());
-        $this->profile_link = URL::signedRoute('auth.profile-link', ['user_id' => $user->getId()]);
+        // relative signature: independent of scheme/host, so it validates behind a TLS-terminating proxy
+        $this->profile_link = url(URL::signedRoute('auth.profile-link', ['user_id' => $user->getId()], null, false));
     }
 
     /**
