@@ -765,6 +765,10 @@ abstract class InteractiveGrantType extends AbstractGrantType
     protected function shouldForceReLogin(OAuth2AuthorizationRequest $request, IClient $client)
     {
         $now       = time();
+        // resolve the guard first: a "remember me" cookie signs the user in on the first
+        // Auth::check() of the request, and only then is its principal registered (see
+        // OnUserLogin); read before that, a restored session has no principal at all
+        $this->auth_service->isUserLogged();
         $principal = $this->principal_service->get();
 
         if($request instanceof OAuth2AuthenticationRequest)
@@ -784,11 +788,18 @@ abstract class InteractiveGrantType extends AbstractGrantType
                     $this->security_context_service->get()->setAuthTimeRequired(true)
                 );
 
+                // A session a "remember me" cookie signed in carries the restoration time
+                // as auth_time, not an authentication: it must sign in for max_age too.
                 if
                 (
                     !is_null($principal) &&
-                    $principal->getAuthTime() > 0 &&
-                    ($now - $principal->getAuthTime()) > $max_age
+                    (
+                        $principal->isRecalled() ||
+                        (
+                            $principal->getAuthTime() > 0 &&
+                            ($now - $principal->getAuthTime()) > $max_age
+                        )
+                    )
                 )
                 {
                     if (!$this->canInteractWithEndUser($request))

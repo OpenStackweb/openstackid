@@ -22,6 +22,11 @@ final class Principal implements IPrincipal
     private $opbs;
 
     /**
+     * @var bool
+     */
+    private $recalled = false;
+
+    /**
      * @return int
      */
     public function getAuthTime()
@@ -51,7 +56,15 @@ final class Principal implements IPrincipal
     }
 
     /**
-     * @param array $state
+     * @return bool
+     */
+    public function isRecalled(): bool
+    {
+        return $this->recalled;
+    }
+
+    /**
+     * @param array $state user id, auth time, op browser state and, optionally, recalled
      * @return $this
      */
     public function setState(array $state)
@@ -59,6 +72,7 @@ final class Principal implements IPrincipal
         $this->user_id   = intval($state[0]);
         $this->auth_time = intval($state[1]);
         $this->opbs      = $state[2];
+        $this->recalled  = (bool)($state[3] ?? false);
         return $this;
     }
 }

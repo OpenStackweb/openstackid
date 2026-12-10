@@ -113,6 +113,15 @@ interface IAuthService
     public function registerPrincipal(User $user): void;
 
     /**
+     * Registers this session's principal for a user a "remember me" cookie signed in, with
+     * auth_time = now, so the logout cutoff (see reloadSession()) does not treat the session
+     * as authenticated at epoch 0. The principal is marked as recalled: the user did not
+     * authenticate, so a max_age request makes them sign in (see
+     * InteractiveGrantType::shouldForceReLogin()) instead of reporting now as auth_time.
+     */
+    public function registerRecalledPrincipal(User $user): void;
+
+    /**
      * Signs a user in with a single-use code. The code is an accepted single
      * factor for every user, the ones who require 2FA included: the second
      * factor is required only on password and social sign-in
