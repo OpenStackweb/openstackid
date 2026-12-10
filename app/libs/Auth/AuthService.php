@@ -380,6 +380,7 @@ final class AuthService extends AbstractService implements IAuthService
             $user = $this->resolveOTPUser($otp);
             $this->finalizeRedemption($otp, $user, $client);
             Auth::login($user, $remember);
+            $this->registerPrincipal($user);
             Log::debug(sprintf("AuthService::loginWithOTP user %s logged in.", $user->getId()));
             return $otp;
         });
@@ -583,7 +584,15 @@ final class AuthService extends AbstractService implements IAuthService
     public function registerBrowserSignIn(User $user): void
     {
         $this->rememberAccount($user);
+        $this->registerPrincipal($user);
+    }
 
+    /**
+     * @param User $user
+     * @return void
+     */
+    public function registerPrincipal(User $user): void
+    {
         $this->principal_service->clear();
         $this->principal_service->register
         (

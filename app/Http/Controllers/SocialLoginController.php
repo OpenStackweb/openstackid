@@ -310,6 +310,7 @@ final class SocialLoginController extends Controller
             }
 
             Auth::login($user, true);
+            $this->auth_service->registerPrincipal($user);
             $this->remembered_accounts_service->add($user);
             // and continue the usual flow
             return $this->login_strategy->postLogin(['provider' => $provider]);
