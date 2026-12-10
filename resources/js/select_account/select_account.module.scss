@@ -1,0 +1,40 @@
+@import '../../styles/global.scss';
+
+// mirrors login.module.scss so the chooser and the login form it leads to share one card
+.main_container {
+  margin-top: 5%;
+  margin-bottom: 10%;
+  max-width: 544px !important;
+}
+
+.accounts_container {
+  border: solid 1px $border-color;
+  color: $base-color;
+  background-color: white;
+}
+
+.inner_container {
+  display: flex;
+  flex-direction: column;
+  margin-top: 64px;
+  padding-bottom: 10%;
+
+  .app_logo_container {
+    text-align: center;
+  }
+
+  .app_logo {
+    max-width: 40%;
+    margin-bottom: 15%;
+  }
+
+  .subtitle {
+    margin-top: 4px;
+    margin-bottom: 8px;
+  }
+
+  .account_text {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+}

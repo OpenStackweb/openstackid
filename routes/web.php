@@ -42,6 +42,11 @@ Route::group(array('middleware' => ['ssl']), function () {
     //user interaction
     Route::group(array('prefix' => 'auth'), function () {
 
+        Route::group(array('prefix' => 'select-account'), function () {
+            Route::get('', 'UserController@getSelectAccount');
+            Route::post('remove', ['middleware' => ['csrf'], 'uses' => 'UserController@removeRememberedAccount']);
+        });
+
         Route::group(array('prefix' => 'login'), function () {
             Route::get('', "UserController@getLogin");
             Route::post('account-verify', [ 'middleware' => ['csrf'], 'uses' => 'UserController@getAccount']);
@@ -134,6 +139,7 @@ Route::group(['namespace' => 'OAuth2', 'prefix' => 'oauth2', 'middleware' => ['s
 Route::group(array('middleware' => ['ssl', 'auth']), function () {
     Route::get('/accounts/user/consent', "UserController@getConsent");
     Route::post('/accounts/user/consent', ['middleware' => 'csrf', 'uses' => 'UserController@postConsent']);
+    Route::post('/accounts/user/consent/switch-account', ['middleware' => 'csrf', 'uses' => 'UserController@switchAccount']);
     Route::any("/accounts/user/logout", "UserController@logout");
     Route::get("/accounts/user/profile", "UserController@getProfile");
     Route::any("/accounts/user/profile/trusted_site/delete/{id}", "UserController@deleteTrustedSite");

@@ -16,6 +16,7 @@ use App\Http\Controllers\Controller;
 use RyanChandler\LaravelCloudflareTurnstile\Rules\Turnstile;
 use App\Http\Utils\CountryList;
 use App\libs\Auth\Repositories\IUserRegistrationRequestRepository;
+use App\Services\Auth\IRememberedAccountsService;
 use App\Services\Auth\IUserService;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Log;
@@ -47,19 +48,27 @@ final class PasswordSetController extends Controller
     private $client_repository;
 
     /**
+     * @var IRememberedAccountsService
+     */
+    private $remembered_accounts_service;
+
+    /**
      * PasswordSetController constructor.
      * @param IUserRegistrationRequestRepository $user_registration_request_repository
      * @param IClientRepository $client_repository
      * @param IUserService $user_service
+     * @param IRememberedAccountsService $remembered_accounts_service
      */
     public function __construct
     (
         IUserRegistrationRequestRepository $user_registration_request_repository,
         IClientRepository                  $client_repository,
-        IUserService                       $user_service
+        IUserService                       $user_service,
+        IRememberedAccountsService         $remembered_accounts_service
     )
     {
         $this->middleware('guest');
+        $this->remembered_accounts_service = $remembered_accounts_service;
         $this->user_service = $user_service;
         $this->user_registration_request_repository = $user_registration_request_repository;
         $this->client_repository = $client_repository;
@@ -218,6 +227,7 @@ final class PasswordSetController extends Controller
             }
 
             Auth::login($user_registration_request->getOwner(), true);
+            $this->remembered_accounts_service->add($user_registration_request->getOwner());
 
             return view("auth.passwords.set_success", $params);
         } catch (EntityNotFoundException $ex) {

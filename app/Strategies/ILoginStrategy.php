@@ -15,9 +15,17 @@ interface ILoginStrategy
     const MFA_REQUIRED = MFAConstants::ERROR_CODE_MFA_REQUIRED;
 
     /**
+     * getLogin() param: the account chooser's URL, given when a guest's login should open
+     * on it. Followed only where the strategy would render the HTML login form: a provider
+     * the relying party named, or a native client's JSON response, still take precedence.
+     */
+    const AccountChooserUrlParam = 'account_chooser_url';
+
+    /**
+     * @param array $params optional AccountChooserUrlParam
      * @return mixed
      */
-    public function  getLogin();
+    public function  getLogin(array $params = []);
 
     /**
      * @param array $params

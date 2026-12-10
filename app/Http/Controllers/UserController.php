@@ -18,10 +18,12 @@ use App\Http\Controllers\Traits\JsonResponses;
 use App\Http\Controllers\Traits\MFACookieManager;
 use App\Http\Utils\CountryList;
 use App\libs\Auth\Models\TwoFactorAuditLog;
+use App\libs\Auth\SocialLoginProviders;
 use App\libs\OAuth2\Strategies\LoginHintProcessStrategy;
 use App\ModelSerializers\SerializerRegistry;
 use App\Services\Auth\IDeviceTrustService;
 use App\Services\Auth\IRecoveryCodeService;
+use App\Services\Auth\IAccountChooserService;
 use App\Services\Auth\ITwoFactorAuditService;
 use App\Services\Auth\ITwoFactorChallengeService;
 use App\Services\Auth\IUserService as AuthUserService;
@@ -31,11 +33,13 @@ use Auth\MFAConstants;
 use Auth\User;
 use Exception;
 use Illuminate\Http\Request as LaravelRequest;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Redirect;
 use Illuminate\Support\Facades\Request;
 use Illuminate\Support\Facades\Response;
 use Illuminate\Support\Facades\Session;
+use Illuminate\Support\Facades\URL;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Facades\View;
 use models\exceptions\EntityNotFoundException;
@@ -59,6 +63,7 @@ use Services\IUserActionService;
 use Sokil\IsoCodes\IsoCodesFactory;
 use Strategies\DefaultLoginStrategy;
 use Strategies\IConsentStrategy;
+use Strategies\ILoginStrategy;
 use Strategies\MFA\MFAChallengeStrategyFactory;
 use Strategies\OAuth2ConsentStrategy;
 use Strategies\OAuth2LoginStrategy;
@@ -162,6 +167,11 @@ final class UserController extends OpenIdController
     private $two_factor_challenge_service;
 
     /**
+     * @var IAccountChooserService
+     */
+    private $account_chooser_service;
+
+    /**
      * @param IMementoOpenIdSerializerService $openid_memento_service
      * @param IMementoOAuth2SerializerService $oauth2_memento_service
      * @param IAuthService $auth_service
@@ -201,6 +211,7 @@ final class UserController extends OpenIdController
         ITwoFactorAuditService $two_factor_audit_service,
         IRecoveryCodeService $recovery_code_service,
         ITwoFactorChallengeService $two_factor_challenge_service,
+        IAccountChooserService $account_chooser_service,
     )
     {
         $this->openid_memento_service = $openid_memento_service;
@@ -222,6 +233,7 @@ final class UserController extends OpenIdController
         $this->two_factor_audit_service = $two_factor_audit_service;
         $this->recovery_code_service = $recovery_code_service;
         $this->two_factor_challenge_service = $two_factor_challenge_service;
+        $this->account_chooser_service = $account_chooser_service;
 
         $this->middleware(function ($request, $next) use($login_hint_process_strategy){
 
@@ -281,7 +293,84 @@ final class UserController extends OpenIdController
 
     public function getLogin()
     {
-        return $this->login_strategy->getLogin();
+        if (Request::query('use_another') === '1')
+            $this->account_chooser_service->skipForThisSession();
+
+        // presence, not truthiness: login_hint=0 still names a user
+        $params = [];
+        if ($this->account_chooser_service->shouldOfferChooser(Request::has(OAuth2Protocol::OAuth2Protocol_LoginHint)))
+            $params[ILoginStrategy::AccountChooserUrlParam] = URL::action('UserController@getSelectAccount', $this->explicitTenantQuery());
+
+        return $this->login_strategy->getLogin($params);
+    }
+
+    /**
+     * The tenant decides the social providers, so the chooser carries it along in the query
+     * string: a standalone login's own, or the one the login strategy added from an OAuth2
+     * request's memento when it sent the guest to the chooser.
+     */
+    private function explicitTenantQuery(): array
+    {
+        $tenant = Request::query('tenant');
+        return is_string($tenant) && trim($tenant) !== '' ? ['tenant' => trim($tenant)] : [];
+    }
+
+    private function serializeRememberedAccounts(array $users): array
+    {
+        // the providers the login page would offer now, for the tenant in the query string
+        $offered_providers = SocialLoginProviders::buildSupportedProviders();
+
+        return array_map(fn(User $u) => [
+            'id'        => $u->getId(),
+            'username'  => $u->getEmail(),
+            'full_name' => $u->getFullName(),
+            'pic'       => $u->getPic(),
+            'login_url' => $this->rememberedAccountLoginUrl($u, $offered_providers),
+        ], $users);
+    }
+
+    /**
+     * An account created through a social provider and still without a password would land
+     * on a password step it cannot use, so it goes straight to that provider while the login
+     * page still offers it. Any other account opens the login pre-filled for that user.
+     */
+    private function rememberedAccountLoginUrl(User $user, array $offered_providers): string
+    {
+        $hint = [OAuth2Protocol::OAuth2Protocol_LoginHint => $user->getEmail()];
+        $tenant = $this->explicitTenantQuery();
+        $provider = (string)$user->getExternalProvider();
+        if (!$user->hasPasswordSet() && array_key_exists($provider, $offered_providers)) {
+            // the hint names the chosen account: the callback refuses any other one
+            return route('social_login', array_merge(['provider' => $provider], $hint, $tenant));
+        }
+        return URL::action('UserController@getLogin', array_merge($hint, $tenant));
+    }
+
+    public function getSelectAccount()
+    {
+        if (!Auth::guest()) return Redirect::action('UserController@getProfile');
+
+        $users = $this->account_chooser_service->getAccounts();
+        if (empty($users)) {
+            return Redirect::action('UserController@getLogin', array_merge(['use_another' => '1'], $this->explicitTenantQuery()));
+        }
+
+        return View::make('auth.select_account', [
+            'accounts'     => $this->serializeRememberedAccounts($users),
+            'tenant_query' => $this->explicitTenantQuery(),
+        ]);
+    }
+
+    public function removeRememberedAccount()
+    {
+        $id = Request::input('id');
+        if (!is_numeric($id) || intval($id) <= 0) {
+            return $this->error412('invalid id.');
+        }
+
+        $remaining = $this->account_chooser_service->removeAccount(intval($id));
+
+        return $this->ok(['accounts' => $this->serializeRememberedAccounts($remaining)]);
     }
 
     /**
@@ -616,6 +705,9 @@ final class UserController extends OpenIdController
             }
 
             if(!is_null($user)){
+                // keeps the login on this user: without it the account chooser gate would
+                // take a guest with remembered accounts away from the error
+                $response_data['username'] = $user->getEmail();
                 $response_data['user_fullname'] = $user->getFullName();
                 $response_data['user_pic'] = $user->getPic();
                 $response_data['user_verified'] = 1;
@@ -1104,6 +1196,27 @@ final class UserController extends OpenIdController
             );
         }
         return $this->consent_strategy->getConsent();
+    }
+
+    /**
+     * "Not you? Switch account" on the OAuth2 consent screen.
+     * @return \Illuminate\Http\RedirectResponse|\Illuminate\Http\Response|mixed
+     */
+    public function switchAccount()
+    {
+        if (!($this->consent_strategy instanceof OAuth2ConsentStrategy)) {
+            Log::warning(sprintf("UserController::switchAccount no OAuth2 consent strategy. request %s %s", Request::method(), Request::path()));
+            return Response::view
+            (
+                'errors.400',
+                [
+                    'error' => "Bad Request",
+                    'error_description' => "Generic Error"
+                ],
+                400
+            );
+        }
+        return $this->consent_strategy->switchAccount();
     }
 
     /**

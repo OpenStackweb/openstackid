@@ -47,8 +47,29 @@ class DisplayResponseUserAgentStrategy implements IDisplayResponseStrategy
         if(!empty($provider)) {
             return redirect()->route('social_login', ['provider' => $provider]);
         }
+        $chooser_url = $data[ILoginStrategy::AccountChooserUrlParam] ?? null;
+        if (!empty($chooser_url)) {
+            return redirect()->to(self::withTenant($chooser_url, $provided_tenant));
+        }
         $data['supported_providers'] = SocialLoginProviders::buildSupportedProviders($provided_tenant);
         return Response::view("auth.login", $data, 200);
+    }
+
+    /**
+     * The chooser offers each account the providers of the login's tenant. An OAuth2 request
+     * keeps its tenant in the memento, which the chooser page does not read, so it goes in the
+     * URL; a tenant the URL already names (a standalone login's) is kept.
+     * @param string $url
+     * @param string|null $tenant
+     * @return string
+     */
+    private static function withTenant(string $url, ?string $tenant): string
+    {
+        $tenant = trim((string)$tenant);
+        if ($tenant === '') return $url;
+        parse_str((string)parse_url($url, PHP_URL_QUERY), $query);
+        if (array_key_exists('tenant', $query)) return $url;
+        return $url . (str_contains($url, '?') ? '&' : '?') . http_build_query(['tenant' => $tenant]);
     }
 
     /**

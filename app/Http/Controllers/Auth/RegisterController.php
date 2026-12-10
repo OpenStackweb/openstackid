@@ -13,8 +13,10 @@
  **/
 use App\Http\Controllers\Controller;
 use App\Http\Utils\CountryList;
+use App\Services\Auth\IRememberedAccountsService;
 use RyanChandler\LaravelCloudflareTurnstile\Rules\Turnstile;
 use App\Services\Auth\IUserService;
+use Auth\User;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Log;
@@ -49,17 +51,36 @@ final class RegisterController extends Controller
      */
     private $memento_service;
 
+    /**
+     * @var IRememberedAccountsService
+     */
+    private $remembered_accounts_service;
+
     public function __construct
     (
         IClientRepository $client_repository,
         IUserService $user_service,
-        IMementoOAuth2SerializerService $memento_service
+        IMementoOAuth2SerializerService $memento_service,
+        IRememberedAccountsService $remembered_accounts_service
     )
     {
         $this->middleware('guest');
         $this->user_service = $user_service;
         $this->client_repository = $client_repository;
         $this->memento_service = $memento_service;
+        $this->remembered_accounts_service = $remembered_accounts_service;
+    }
+
+    /**
+     * Signs the new user in to continue a relying party's flow, and remembers the account
+     * for the account chooser.
+     * @param User $user
+     * @return void
+     */
+    private function signInRegisteredUser(User $user): void
+    {
+        Auth::login($user, false);
+        $this->remembered_accounts_service->add($user);
     }
 
     /**
@@ -241,7 +262,7 @@ final class RegisterController extends Controller
 
                     $params['redirect_uri'] = action('OAuth2\OAuth2ProviderController@auth');
 
-                    Auth::login($user, false);
+                    $this->signInRegisteredUser($user);
                 }
             }
             // check redirect uri with associated client
@@ -258,7 +279,7 @@ final class RegisterController extends Controller
 
                 $params['client_id']    = $client_id;
                 $params['redirect_uri'] = $redirect_uri;
-                Auth::login($user, false);
+                $this->signInRegisteredUser($user);
             }
 
             return view("auth.register_success", $params);
