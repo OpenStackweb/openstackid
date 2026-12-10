@@ -612,14 +612,6 @@ final class AuthService extends AbstractService implements IAuthService
      * Marks the current session as void. The marker is keyed by a hash of the
      * session id (Crypt::encrypt() uses a random IV, two encryptions of the same
      * id never match) so reloadSession() can find it.
-     *
-     * The session id can rotate without destroying the old one (Session::regenerate(),
-     * e.g. on a password change): an id_token minted before the rotation keeps
-     * pointing at the old id, which has no marker and still holds its data. The
-     * principal's op_browser_state travels with the session data across rotations
-     * and is unique per login, so a second marker keyed by it voids every id this
-     * browser session ever had, and none of the user's other devices.
-     * Must run before the principal is cleared.
      */
     public function invalidateSession(): void
     {
@@ -629,24 +621,13 @@ final class AuthService extends AbstractService implements IAuthService
             '1',
             self::REVOCATION_MARKER_TTL
         );
-
-        $op_browser_state = $this->principal_service->get()->getOPBrowserState();
-        if (!empty($op_browser_state)) {
-            $this->cache_service->setSingleValue
-            (
-                self::browserRevocationKey($op_browser_state),
-                '1',
-                self::REVOCATION_MARKER_TTL
-            );
-        }
     }
 
     /**
-     * Records "now" as the moment the user logged out: any id_token_hint whose
-     * authentication happened at or before it can't log the user back in from stored
-     * data (a cached session without an authenticated guard, or the sub fallback). It
-     * is not consulted when the hint's session is still authenticated (see
-     * reloadSession()): it does not revoke other devices' live sessions.
+     * Records "now" as the moment the user logged out: no session or id_token_hint
+     * whose authentication happened at or before it can be restored or log the user
+     * back in (see reloadSession() and loginFromReloadHint()). It is per user, so a
+     * logout also revokes the hints of the user's other sessions and devices.
      * @param int $user_id
      */
     private function markUserLoggedOut(int $user_id): void
@@ -671,11 +652,6 @@ final class AuthService extends AbstractService implements IAuthService
     private static function sessionRevocationKey(string $session_id): string
     {
         return 'session.revoked.' . hash('sha256', $session_id);
-    }
-
-    private static function browserRevocationKey(string $op_browser_state): string
-    {
-        return 'session.browser.revoked.' . hash('sha256', $op_browser_state);
     }
 
     private static function userLogoutKey(int $user_id): string
@@ -915,39 +891,26 @@ final class AuthService extends AbstractService implements IAuthService
             throw new ReloadSessionException('session was marked as void!');
         }
 
-        // A live (authenticated) cached session is authoritative: logout is per session,
-        // so a hint pointing at another device's session that is still alive resumes it,
-        // even if the user logged out elsewhere after the hint was issued. The user-level
-        // "logged out at" cutoff applies when the user would be logged in again from stored
-        // data instead: a cached session without an authenticated guard (below) and the
-        // sub fallback (loginFromReloadHint).
         try {
             Session::setId($cached_session_id);
             Session::start();
             $principal = $this->principal_service->get();
-            // the hint's session id may be a former id of a browser session that logged
-            // out after rotating it (see invalidateSession()): its data is still there
-            $op_browser_state = $principal->getOPBrowserState();
-            if (!empty($op_browser_state) && $this->cache_service->exists(self::browserRevocationKey($op_browser_state))) {
-                Log::warning("AuthService::reloadSession the browser session was marked as void");
+            // The user logged out after this session's authentication: never restore it.
+            // The session marker above only covers the id that was current at logout. This
+            // also covers a former id of the same browser session (Session::regenerate()
+            // without destroy, e.g. on a password change, leaves the old id's data in the
+            // store), the token endpoint's back-channel session an authorization code flow
+            // id_token maps to, and the user's other sessions.
+            $session_user_id = $principal->getUserId();
+            if ($session_user_id > 0 && $this->userLoggedOutSince($session_user_id, $principal->getAuthTime())) {
+                Log::warning(sprintf("AuthService::reloadSession user %s logged out after the session's authentication", $session_user_id));
                 throw new ReloadSessionException('session was marked as void!');
             }
             if (!Auth::check()) {
-                // No authenticated guard: this is a re-login from the stored principal, not
-                // the resumption of a live browser session. It is what the authorization code
-                // flow produces: the id_token is minted on the token endpoint, so its jti maps
-                // to that back-channel session, which no browser logout ever touches. Same
-                // cutoff as the sub fallback: a user who logged out after this authentication
-                // is not logged back in.
-                $session_user_id = $principal->getUserId();
                 Log::debug(sprintf("AuthService::reloadSession user_id %s", $session_user_id));
                 $user = $this->getUserById($session_user_id);
                 if (is_null($user))
                     throw new ReloadSessionException('user not found!');
-                if ($this->userLoggedOutSince($user->getId(), $principal->getAuthTime())) {
-                    Log::warning(sprintf("AuthService::reloadSession user %s logged out after the session's authentication", $user->getId()));
-                    throw new ReloadSessionException('session was marked as void!');
-                }
                 Auth::login($user);
             }
         }
