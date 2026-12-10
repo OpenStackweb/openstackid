@@ -81,6 +81,7 @@ final class ServicesProvider extends ServiceProvider implements DeferrableProvid
                 $checkpoint_service = new CheckPointService
                 (
                     App::make(IUserExceptionTrailRepository::class),
+                    App::make(\Auth\Repositories\IUserRepository::class),
                     App::make(ITransactionService::class)
                 );
 
