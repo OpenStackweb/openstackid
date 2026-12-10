@@ -131,13 +131,6 @@
       "composer/package-versions-deprecated": true,
       "php-http/discovery": true,
       "tbachert/spi": true
-    },
-    "audit": {
-      "ignore": {
-        "PKSA-b41t-wbzk-9q51": "CVE-2026-114509: patched in laravel/framework 12.68.0, the locked 12.x is newer; the Packagist range '<13.29.0' also matches 12.x",
-        "PKSA-7567-ypy7-f3yn": "CVE-2026-142610: patched in laravel/framework 12.74.0; the Packagist range '<13.44.1' also matches 12.x",
-        "PKSA-273f-gxck-7gpy": "CVE-2026-142612: patched in laravel/framework 12.74.0; the Packagist range '<13.38.0' also matches 12.x"
-      }
     }
   },
   "minimum-stability": "dev",
