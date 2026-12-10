@@ -93,6 +93,18 @@ interface IAuthService
     public function rememberAccount(User $user): void;
 
     /**
+     * Registers this session's principal for a user who just signed in deliberately:
+     * user id, auth_time = now and op_browser_state. Call it right after Auth::login(),
+     * which regenerates the session id. loginUser() and the OTP logins already do it.
+     * The auth_time it records is what the logout cutoff (see reloadSession()), max_age
+     * and the auth_time claim read: a sign-in that skips it looks authenticated at epoch 0.
+     * Not for the silent id_token_hint reload, which keeps the hint's authentication time.
+     * @param User $user
+     * @return void
+     */
+    public function registerPrincipal(User $user): void;
+
+    /**
      * @param OAuth2OTP $otpClaim
      * @param Client|null $client
      * @param bool $remember

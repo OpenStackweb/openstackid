@@ -17,6 +17,7 @@ use RyanChandler\LaravelCloudflareTurnstile\Rules\Turnstile;
 use App\Http\Utils\CountryList;
 use App\libs\Auth\Repositories\IUserRegistrationRequestRepository;
 use App\Services\Auth\IRememberedAccountsService;
+use Utils\Services\IAuthService;
 use App\Services\Auth\IUserService;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Log;
@@ -53,6 +54,11 @@ final class PasswordSetController extends Controller
     private $remembered_accounts_service;
 
     /**
+     * @var IAuthService
+     */
+    private $auth_service;
+
+    /**
      * PasswordSetController constructor.
      * @param IUserRegistrationRequestRepository $user_registration_request_repository
      * @param IClientRepository $client_repository
@@ -64,10 +70,12 @@ final class PasswordSetController extends Controller
         IUserRegistrationRequestRepository $user_registration_request_repository,
         IClientRepository                  $client_repository,
         IUserService                       $user_service,
-        IRememberedAccountsService         $remembered_accounts_service
+        IRememberedAccountsService         $remembered_accounts_service,
+        IAuthService                       $auth_service
     )
     {
         $this->middleware('guest');
+        $this->auth_service = $auth_service;
         $this->remembered_accounts_service = $remembered_accounts_service;
         $this->user_service = $user_service;
         $this->user_registration_request_repository = $user_registration_request_repository;
@@ -227,6 +235,7 @@ final class PasswordSetController extends Controller
             }
 
             Auth::login($user_registration_request->getOwner(), true);
+            $this->auth_service->registerPrincipal($user_registration_request->getOwner());
             $this->remembered_accounts_service->add($user_registration_request->getOwner());
 
             return view("auth.passwords.set_success", $params);

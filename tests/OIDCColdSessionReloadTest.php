@@ -52,6 +52,8 @@ use Utils\Services\UtilsServiceCatalog;
  */
 final class OIDCColdSessionReloadTest extends OpenStackIDBaseTestCase
 {
+    use \Tests\Concerns\FakesSocialLogin;
+
     const ClientId     = '.-_~87D8/Vcvr6fvQbH4HyNgwTlfSyQ3x.openstack.client';
     const ClientSecret = 'ITc/6Y5N7kOtGKhgITc/6Y5N7kOtGKhgITc/6Y5N7kOtGKhgITc/6Y5N7kOtGKhg';
     const RedirectUri  = 'https://www.test.com/oauth2';
@@ -377,6 +379,91 @@ final class OIDCColdSessionReloadTest extends OpenStackIDBaseTestCase
         // the jti mapping the cold-session reload resolves expires with the token, never later
         $ttl = app(ICacheService::class)->ttl($claims->getJWTID()->getValue());
         $this->assertLessThanOrEqual(OAuth2Protocol::MaxIdTokenLifetime, $ttl);
+    }
+
+    /**
+     * Signs $user in through the real social login (SocialLoginController callback with a
+     * faked provider), runs the authorization code flow and returns the id_token the RP
+     * gets on the back channel, unwrapped.
+     */
+    private function mintIdTokenHintAfterSocialLogin(User $user): string
+    {
+        $this->startColdSession();
+        Auth::forgetGuards();
+        $this->fakeProvider('facebook', $user->getEmail());
+        $this->socialCallback('facebook', $this->stateOf($this->socialRedirect('facebook')));
+        $this->assertTrue(Auth::check(), 'precondition: the social callback signs the user in');
+
+        Session::put("openid.authorization.response", IAuthService::AuthorizationResponse_AllowOnce);
+        $this->action("POST", "OAuth2\\OAuth2ProviderController@auth", $this->authorizeParams());
+        parse_str(parse_url($this->response->getTargetUrl(), PHP_URL_QUERY), $query);
+        $this->assertNotEmpty($query['code'] ?? null, 'must return an auth code');
+        $this->browser_session_id = Session::getId();
+
+        $this->startColdSession();
+        $response = $this->action("POST", "OAuth2\\OAuth2ProviderController@token",
+            [
+                'code'         => $query['code'],
+                'redirect_uri' => self::RedirectUri,
+                'grant_type'   => OAuth2Protocol::OAuth2Protocol_GrantType_AuthCode,
+            ],
+            [], [], [],
+            ["HTTP_Authorization" => " Basic " . base64_encode(self::ClientId . ':' . self::ClientSecret)]);
+        $this->assertResponseStatus(200);
+        $id_token_hint = json_decode($response->getContent())->id_token;
+        $jwt = BasicJWTFactory::build($id_token_hint);
+        if ($jwt instanceof IJWE) {
+            $recipient_key = RSAJWKFactory::build
+            (
+                new RSAJWKPEMPrivateKeySpecification
+                (
+                    TestSeeder::$client_private_key_1,
+                    RSAJWKPEMPrivateKeySpecification::WithoutPassword,
+                    $jwt->getJOSEHeader()->getAlgorithm()->getString()
+                )
+            );
+            $recipient_key->setKeyUse(JSONWebKeyPublicKeyUseValues::Encryption)->setId('recipient_public_key');
+            $jwt->setRecipientKey($recipient_key);
+            $id_token_hint = $jwt->getPlainText();
+        }
+        return $id_token_hint;
+    }
+
+    /**
+     * A social sign-in must register the session principal (auth_time = now). Without it the
+     * authorization code carried auth_time 0, so after any logout the cutoff (0 <= logged out
+     * at) rejected every later hint of the user, even one minted after signing in again.
+     */
+    public function testHintMintedAfterSigningInAgainThroughSocialLoginIsRestored()
+    {
+        $social = $this->createSocialUser('reload', 'facebook');
+
+        // signs in through the social provider, then logs out
+        $this->mintIdTokenHintAfterSocialLogin($social);
+        Session::save();
+        Session::setId($this->browser_session_id);
+        Session::start();
+        $this->be($social);
+        app(IAuthService::class)->logout();
+
+        // the cutoff compares whole seconds (auth_time <= logged out at)
+        sleep(1);
+
+        // signs in again through the provider: an RP gets a new id_token
+        $id_token_hint = $this->mintIdTokenHintAfterSocialLogin($social);
+
+        $this->startColdSession();
+        Auth::forgetGuards();
+        $params = $this->authorizeParams();
+        $params[OAuth2Protocol::OAuth2Protocol_IDTokenHint] = $id_token_hint;
+
+        $response = $this->action("POST", "OAuth2\\OAuth2ProviderController@auth", $params);
+
+        $this->assertResponseStatus(302);
+        $this->assertFalse(str_contains($response->getTargetUrl(), '/auth/login'),
+            sprintf('a hint minted after signing in again must restore the session, got %s', $response->getTargetUrl()));
+        $this->assertTrue(Auth::check());
+        $this->assertSame($social->getId(), Auth::user()->getId());
     }
 
     /**
