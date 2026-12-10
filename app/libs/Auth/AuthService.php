@@ -599,7 +599,9 @@ final class AuthService extends AbstractService implements IAuthService
 
     /**
      * Records "now" as the moment the user logged out: any id_token_hint whose
-     * authentication happened at or before it can't log the user back in.
+     * authentication happened at or before it can't log the user back in through
+     * the sub fallback. It is not consulted when the hint's session is still alive
+     * (see reloadSession()): it does not revoke other devices' live sessions.
      * @param int $user_id
      */
     private function markUserLoggedOut(int $user_id): void
@@ -854,6 +856,11 @@ final class AuthService extends AbstractService implements IAuthService
             throw new ReloadSessionException('session was marked as void!');
         }
 
+        // A live cached session is authoritative: logout is per session, so a hint
+        // pointing at another device's session that is still alive resumes it, even
+        // if the user logged out elsewhere after the hint was issued. The user-level
+        // "logged out at" cutoff only applies to the sub fallback (loginFromReloadHint),
+        // where there is no session left to consult.
         try {
             Session::setId($cached_session_id);
             Session::start();

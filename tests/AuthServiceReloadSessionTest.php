@@ -331,6 +331,36 @@ final class AuthServiceReloadSessionTest extends PHPUnitTestCase
         $this->service->reloadSession(SessionReloadHint::withSubFallback('jti-1', 42, 1700000000));
     }
 
+    /**
+     * The user-level "logged out at" cutoff only guards the sub fallback. A hint
+     * whose session is still alive (another device) resumes it even if the user
+     * logged out elsewhere after the hint was issued: logout is per session.
+     */
+    public function testLiveCachedSessionIsResumedEvenIfUserLoggedOutAfterTheHint(): void
+    {
+        $asked = [];
+        $this->mock_cache_service->method('getSingleValue')->willReturnCallback(
+            function ($key) use (&$asked) {
+                $asked[] = $key;
+                return $key === 'jti-1' ? 'encrypted-session-id' : '1700000100';
+            }
+        );
+        $this->mock_cache_service->method('exists')
+            ->with('session.revoked.' . hash('sha256', 'decrypted-session-id'))
+            ->willReturn(false);
+        $this->crypt_mock->shouldReceive('decrypt')->with('encrypted-session-id')->andReturn('decrypted-session-id');
+        $this->session_mock->shouldReceive('getId')->andReturn('former-session-id');
+        $this->session_mock->shouldReceive('setId')->with('decrypted-session-id')->once();
+        $this->auth_mock->shouldReceive('check')->andReturn(true);
+
+        $this->auth_mock->shouldNotReceive('login');
+
+        // hint authenticated at 1700000000, the user logged out at 1700000100
+        $this->service->reloadSession(SessionReloadHint::withSubFallback('jti-1', 42, 1700000000));
+
+        $this->assertSame(['jti-1'], $asked, 'the user logout cutoff must not be consulted for a live session');
+    }
+
     public function testCacheMissFallbackRejectsHintIssuedBeforeUserLoggedOut(): void
     {
         $this->mock_cache_service->method('getSingleValue')->willReturnMap([
