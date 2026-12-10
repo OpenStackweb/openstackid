@@ -66,7 +66,8 @@ final class UserEmailVerificationRequest extends Mailable
         $this->verification_link = $verification_link;
         $this->user_email = $user->getEmail();
         $this->user_fullname = $user->getFullName();
-        $this->profile_link = URL::signedRoute('auth.profile-link', ['user_id' => $user->getId()]);
+        // relative signature: independent of scheme/host, so it validates behind a TLS-terminating proxy
+        $this->profile_link = url(URL::signedRoute('auth.profile-link', ['user_id' => $user->getId()], null, false));
     }
 
     /**

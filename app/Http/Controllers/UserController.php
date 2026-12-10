@@ -286,7 +286,7 @@ final class UserController extends OpenIdController
 
     public function getProfileLink(LaravelRequest $request)
     {
-        if (!$request->hasValidSignature()) {
+        if (!$request->hasValidRelativeSignature()) {
             abort(403);
         }
         $user_id = intval($request->query('user_id'));

@@ -14,6 +14,7 @@
 
 use Auth\User;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Session;
 use Illuminate\Support\Facades\URL;
 use LaravelDoctrine\ORM\Facades\EntityManager;
@@ -40,7 +41,8 @@ final class ProfileLinkSessionTest extends BrowserKitTestCase
 
     private function profileLinkFor(User $user): string
     {
-        return URL::signedRoute('auth.profile-link', ['user_id' => $user->getId()]);
+        // same construction as the mailables: relative signature, absolute URL
+        return url(URL::signedRoute('auth.profile-link', ['user_id' => $user->getId()], null, false));
     }
 
     /**
@@ -53,6 +55,39 @@ final class ProfileLinkSessionTest extends BrowserKitTestCase
         $tampered = preg_replace('/signature=[^&]+/', 'signature=invalid_forged_value', $url);
 
         $this->call('GET', $tampered);
+
+        $this->assertResponseStatus(403);
+    }
+
+    /**
+     * Behind a TLS-terminating proxy (no trusted-proxy setup) the request reaches
+     * PHP over plain HTTP while the link was signed as https://. The relative
+     * signature ignores scheme and host, so the link must still validate.
+     */
+    public function testValidLinkFollowedOverPlainHttpIsAccepted(): void
+    {
+        $url = $this->profileLinkFor($this->user_a);
+        $this->assertStringStartsWith('https://', $url);
+        $http_url = preg_replace('#^https://#', 'http://', $url);
+        // deployments behind the proxy run without SSLMiddleware's http->https redirect
+        Config::set('server.ssl_enabled', false);
+
+        $response = $this->call('GET', $http_url);
+
+        $this->assertResponseStatus(302);
+        $this->assertStringContainsString('login', $response->getTargetUrl());
+    }
+
+    /**
+     * The signature covers the query string: swapping user_id for another
+     * user's id while keeping the original signature must be rejected.
+     */
+    public function testChangedUserIdWithOriginalSignatureReturns403(): void
+    {
+        $url = $this->profileLinkFor($this->user_a);
+        $forged = preg_replace('/user_id=\d+/', 'user_id=' . $this->user_b->getId(), $url);
+
+        $this->call('GET', $forged);
 
         $this->assertResponseStatus(403);
     }
