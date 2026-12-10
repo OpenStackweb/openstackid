@@ -467,6 +467,93 @@ final class OIDCColdSessionReloadTest extends OpenStackIDBaseTestCase
     }
 
     /**
+     * A "remember me" cookie restores the sign-in on a new session (SessionGuard::user()
+     * through the recaller), without Auth::login(): the session must still get a principal
+     * with an auth_time. Without it the authorization code carried auth_time 0, so after any
+     * logout of the user the cutoff (0 <= logged out at) rejected the hints of a user who
+     * signed in again afterwards.
+     */
+    public function testHintOfASessionRestoredByTheRememberMeCookieIsRestored()
+    {
+        // the user logs out
+        $this->startColdSession();
+        $this->be($this->user);
+        app(IAuthService::class)->logout();
+
+        // the cutoff compares whole seconds (auth_time <= logged out at)
+        sleep(1);
+
+        // signs in again with "remember me" (not through startColdSession(): its
+        // Auth::logout() would cycle the remember token and void the cookie)
+        Session::save();
+        Session::setId(Str::random(40));
+        Session::start();
+        Session::flush();
+        Auth::forgetGuards();
+        app(IAuthService::class)->loginUser($this->user, true);
+        $recaller_name = Auth::guard()->getRecallerName();
+        $recaller = null;
+        foreach (\Illuminate\Support\Facades\Cookie::getQueuedCookies() as $cookie)
+            if ($cookie->getName() === $recaller_name) $recaller = $cookie->getValue();
+        $this->assertNotEmpty($recaller, 'precondition: the remember me cookie is set');
+
+        // the session expires: a new, empty one, only the remember me cookie is left
+        Session::save();
+        Session::setId(Str::random(40));
+        Session::start();
+        Session::flush();
+        Auth::forgetGuards();
+        Session::put("openid.authorization.response", IAuthService::AuthorizationResponse_AllowOnce);
+        $this->call('GET', action("OAuth2\\OAuth2ProviderController@auth"), $this->authorizeParams(), [
+            $recaller_name => encrypt(\Illuminate\Cookie\CookieValuePrefix::create($recaller_name, app('encrypter')->getKey()) . $recaller, false),
+        ]);
+        $this->assertTrue(Auth::viaRemember(), 'precondition: signed in through the remember me cookie');
+        parse_str(parse_url($this->response->getTargetUrl(), PHP_URL_QUERY), $query);
+        $this->assertNotEmpty($query['code'] ?? null, 'must return an auth code');
+
+        // the RP exchanges the code on the back channel
+        $this->startColdSession();
+        $response = $this->action("POST", "OAuth2\\OAuth2ProviderController@token",
+            [
+                'code'         => $query['code'],
+                'redirect_uri' => self::RedirectUri,
+                'grant_type'   => OAuth2Protocol::OAuth2Protocol_GrantType_AuthCode,
+            ],
+            [], [], [],
+            ["HTTP_Authorization" => " Basic " . base64_encode(self::ClientId . ':' . self::ClientSecret)]);
+        $this->assertResponseStatus(200);
+        $id_token_hint = json_decode($response->getContent())->id_token;
+        $jwt = BasicJWTFactory::build($id_token_hint);
+        if ($jwt instanceof IJWE) {
+            $recipient_key = RSAJWKFactory::build
+            (
+                new RSAJWKPEMPrivateKeySpecification
+                (
+                    TestSeeder::$client_private_key_1,
+                    RSAJWKPEMPrivateKeySpecification::WithoutPassword,
+                    $jwt->getJOSEHeader()->getAlgorithm()->getString()
+                )
+            );
+            $recipient_key->setKeyUse(JSONWebKeyPublicKeyUseValues::Encryption)->setId('recipient_public_key');
+            $jwt->setRecipientKey($recipient_key);
+            $id_token_hint = $jwt->getPlainText();
+        }
+
+        $this->startColdSession();
+        Auth::forgetGuards();
+        $params = $this->authorizeParams();
+        $params[OAuth2Protocol::OAuth2Protocol_IDTokenHint] = $id_token_hint;
+
+        $response = $this->action("POST", "OAuth2\\OAuth2ProviderController@auth", $params);
+
+        $this->assertResponseStatus(302);
+        $this->assertFalse(str_contains($response->getTargetUrl(), '/auth/login'),
+            sprintf('a hint of a session restored by the remember me cookie must restore it, got %s', $response->getTargetUrl()));
+        $this->assertTrue(Auth::check());
+        $this->assertSame($this->user->getId(), Auth::user()->getId());
+    }
+
+    /**
      * The session id can rotate WITHOUT destroying the old one (UserService::update
      * does Session::regenerate() on a password change): an id_token minted before
      * the rotation keeps pointing at the old id, whose data is still in the store.
