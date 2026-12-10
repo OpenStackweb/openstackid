@@ -291,7 +291,11 @@ final class UserController extends OpenIdController
         }
         $user_id = intval($request->query('user_id'));
         $current = $this->auth_service->getCurrentUser();
-        if ($current && $current->getId() !== $user_id) {
+        // Anyone who is not the link's owner starts from a clean session. This includes
+        // guests: they can carry another user's pending MFA challenge, the login page UI
+        // state and a requested-user id (which takes precedence over login_hint).
+        // logout() flushes the session and clears the security context in both cases.
+        if (is_null($current) || $current->getId() !== $user_id) {
             $this->auth_service->logout();
         }
         if ($this->auth_service->getCurrentUser()) {
