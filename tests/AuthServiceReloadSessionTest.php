@@ -160,7 +160,7 @@ final class AuthServiceReloadSessionTest extends PHPUnitTestCase
      */
     public function testReloadSessionDoesNotRecordRememberedAccount(): void
     {
-        $this->mock_cache_service->method('getSingleValue')->with('jti-1')->willReturn(null);
+        $this->mock_cache_service->method('getSingleValue')->willReturnMap([['jti-1', null]]); // the user never logged out
 
         $user = $this->mockUser(42, can_login: true);
         $this->mock_user_repository->method('getByIdWithGroups')->with(42)->willReturn($user);
