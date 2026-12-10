@@ -16,6 +16,9 @@ use Auth\User;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Session;
+use Auth\MFAConstants;
+use OAuth2\Models\SecurityContext;
+use Services\OAuth2\SecurityContextService;
 use Illuminate\Support\Facades\URL;
 use LaravelDoctrine\ORM\Facades\EntityManager;
 
@@ -138,6 +141,46 @@ final class ProfileLinkSessionTest extends BrowserKitTestCase
         // Hint must point to user A, not user B
         $this->assertStringContainsString(urlencode($this->user_a->getEmail()), $target);
         $this->assertStringNotContainsString(urlencode($this->user_b->getEmail()), $target);
+    }
+
+    /**
+     * A guest in the middle of B's login (password accepted, MFA challenge
+     * pending) follows A's link. B's pending challenge and the UI state of the
+     * login page must be dropped, otherwise B's OTP would still complete B's
+     * login and A would see B's name/picture on the login screen.
+     */
+    public function testGuestWithPendingMfaStateOfAnotherUserHasItCleared(): void
+    {
+        Session::put(MFAConstants::SESSION_KEY_PENDING_USER_ID, $this->user_b->getId());
+        Session::put(MFAConstants::SESSION_KEY_PENDING_AT, time());
+        Session::put('mfa_method', 'email_otp');
+        Session::put('user_fullname', $this->user_b->getFullName());
+
+        $response = $this->call('GET', $this->profileLinkFor($this->user_a));
+
+        $this->assertResponseStatus(302);
+        $this->assertStringContainsString(urlencode($this->user_a->getEmail()), $response->getTargetUrl());
+        $this->assertFalse(Session::has(MFAConstants::SESSION_KEY_PENDING_USER_ID), 'pending MFA user must be cleared');
+        $this->assertFalse(Session::has(MFAConstants::SESSION_KEY_PENDING_AT));
+        $this->assertFalse(Session::has('mfa_method'));
+        $this->assertFalse(Session::has('user_fullname'));
+    }
+
+    /**
+     * A requested-user id preserved in the security context (prompt=login
+     * re-authentication leaves one on a guest session) takes precedence over
+     * the login_hint, so it must not survive a profile link.
+     */
+    public function testGuestWithRequestedUserIdInSecurityContextHasItCleared(): void
+    {
+        $ctx = new SecurityContext();
+        $ctx->setRequestedUserId($this->user_b->getId());
+        app(\OAuth2\Services\ISecurityContextService::class)->save($ctx);
+
+        $this->call('GET', $this->profileLinkFor($this->user_a));
+
+        $this->assertResponseStatus(302);
+        $this->assertNull(Session::get(SecurityContextService::RequestedUserIdParam));
     }
 
     /**
