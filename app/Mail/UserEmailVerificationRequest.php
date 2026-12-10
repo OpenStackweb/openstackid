@@ -50,6 +50,13 @@ final class UserEmailVerificationRequest extends Mailable
     public $profile_link;
 
     /**
+     * @deprecated alias of $profile_link (same signed URL), kept so templates that still
+     * reference {!! $bio_link !!} keep rendering. Remove once they use $profile_link.
+     * @var string
+     */
+    public $bio_link;
+
+    /**
      * The subject of the message.
      *
      * @var string
@@ -68,6 +75,7 @@ final class UserEmailVerificationRequest extends Mailable
         $this->user_fullname = $user->getFullName();
         // relative signature: independent of scheme/host, so it validates behind a TLS-terminating proxy
         $this->profile_link = url(URL::signedRoute('auth.profile-link', ['user_id' => $user->getId()], null, false));
+        $this->bio_link = $this->profile_link;
     }
 
     /**
