@@ -387,8 +387,8 @@ final class OIDCColdSessionReloadTest extends OpenStackIDBaseTestCase
      *
      * This is the case of an id_token minted on the browser session itself (front
      * channel), so the session the jti maps to is made an authenticated browser
-     * session: restoring it does not go through the user cutoff, only the
-     * op_browser_state marker can reject it.
+     * session: the user "logged out at" cutoff must reject it even though its guard
+     * is logged in.
      */
     public function testLogoutRevokesIdTokenHintMintedBeforeSessionIdRotation()
     {
