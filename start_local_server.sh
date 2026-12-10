@@ -21,6 +21,7 @@ until docker compose exec app true 2>/dev/null; do sleep 1; done
 # Now run artisan commands with every service available.
 docker compose exec app php artisan package:discover --ansi
 docker compose exec app php artisan doctrine:migrations:migrate --no-interaction
+docker compose exec app php artisan route:clear
 docker compose exec app php artisan db:seed --force
 docker compose exec app php artisan idp:create-super-admin test@test.com 1Qaz2wsx!
 docker compose exec app php artisan idp:create-raw-user e2e@test.com 1Qaz2wsx!

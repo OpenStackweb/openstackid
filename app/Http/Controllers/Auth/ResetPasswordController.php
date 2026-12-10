@@ -16,11 +16,13 @@ use App\libs\Auth\Repositories\IUserPasswordResetRequestRepository;
 use RyanChandler\LaravelCloudflareTurnstile\Rules\Turnstile;
 use App\Services\Auth\IUserService;
 use Auth\Exceptions\UserPasswordResetRequestVoidException;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Http\Request as LaravelRequest;
 use models\exceptions\EntityNotFoundException;
 use models\exceptions\ValidationException;
+use Utils\Services\IAuthService;
 /**
  * Class ResetPasswordController
  * @package App\Http\Controllers\Auth
@@ -38,17 +40,27 @@ final class ResetPasswordController extends Controller
     private $user_password_reset_request_repository;
 
     /**
+     * @var IAuthService
+     */
+    private $auth_service;
+
+    /**
      * ResetPasswordController constructor.
      * @param IUserPasswordResetRequestRepository $user_password_reset_request_repository
      * @param IUserService $user_service
+     * @param IAuthService $auth_service
      */
     public function __construct
     (
         IUserPasswordResetRequestRepository $user_password_reset_request_repository,
-        IUserService $user_service
+        IUserService $user_service,
+        IAuthService $auth_service
     )
     {
-        $this->middleware('guest');
+        // showResetForm is open to authenticated users: following someone else's
+        // reset link while logged in must log the current user out, not bounce to "/"
+        $this->middleware('guest')->except('showResetForm');
+        $this->auth_service = $auth_service;
         $this->user_service = $user_service;
         $this->user_password_reset_request_repository = $user_password_reset_request_repository;
     }
@@ -72,6 +84,12 @@ final class ResetPasswordController extends Controller
 
             if($request->isRedeem()){
                 throw new ValidationException("Request is already redeem.");
+            }
+
+            // the token is valid: drop any session that belongs to somebody else
+            // (done after the checks so an invalid link never logs anyone out)
+            if (Auth::check()) {
+                $this->auth_service->logout();
             }
 
             return view('auth.passwords.reset')->with(

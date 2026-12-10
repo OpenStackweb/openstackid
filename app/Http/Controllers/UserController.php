@@ -284,6 +284,33 @@ final class UserController extends OpenIdController
         return $this->login_strategy->getLogin();
     }
 
+    public function getProfileLink(LaravelRequest $request)
+    {
+        if (!$request->hasValidRelativeSignature()) {
+            abort(403);
+        }
+        $user_id = intval($request->query('user_id'));
+        $current = $this->auth_service->getCurrentUser();
+        // Anyone who is not the link's owner starts from a clean session. This includes
+        // guests: they can carry another user's pending MFA challenge, the login page UI
+        // state and a requested-user id (which takes precedence over login_hint).
+        // logout() flushes the session and clears the security context in both cases.
+        if (is_null($current) || $current->getId() !== $user_id) {
+            $this->auth_service->logout();
+        }
+        if ($this->auth_service->getCurrentUser()) {
+            return Redirect::action("UserController@getProfile");
+        }
+        // Land on the profile editor once authenticated: postLogin() would otherwise
+        // fall back to the OpenID identity page. Set after logout(), which flushes the
+        // session; "backurl" is the post-login destination getIdentity() consumes.
+        Session::put('backurl', action("UserController@getProfile"));
+        Session::save();
+        $user = $this->auth_service->getUserById($user_id);
+        $hint = $user ? $user->getEmail() : null;
+        return Redirect::action("UserController@getLogin", $hint ? ['login_hint' => $hint] : []);
+    }
+
     /**
      * Aborts the whole sign-in: the login strategy answers the relying party
      * (e.g. access_denied for OAuth2/OIDC).
