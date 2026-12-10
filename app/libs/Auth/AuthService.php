@@ -54,10 +54,12 @@ final class AuthService extends AbstractService implements IAuthService
 {
 
     /**
-     * TTL of the logout revocation markers. It must outlive any id_token an
-     * RP can still hold (OAuth2.IdToken.Lifetime is admin configurable, 1h by default).
+     * TTL of the logout revocation markers. It must outlive any id_token an RP can
+     * still hold: OAuth2.IdToken.Lifetime is admin configurable (1h by default) but
+     * the admin form caps it at OAuth2Protocol::MaxIdTokenLifetime, so that cap is the TTL.
+     * An id_token issued before that cap existed with a longer lifetime is not covered.
      */
-    private const REVOCATION_MARKER_TTL = 2592000; // 30 days
+    private const REVOCATION_MARKER_TTL = OAuth2Protocol::MaxIdTokenLifetime;
 
     /**
      * @var IPrincipalService

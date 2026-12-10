@@ -1536,7 +1536,12 @@ final class TokenService extends AbstractService implements ITokenService
         if (empty($issuer)) throw new ConfigurationException('Missing IDP URL.');
 
         $client = $this->client_repository->getClientById($client_id);
-        $id_token_lifetime = $this->configuration_service->getConfigValue('OAuth2.IdToken.Lifetime');
+        // the admin form bounds this value, but it can also come from the server.OAuth2_IdToken_Lifetime
+        // default (env): never issue an id_token that outlives the logout revocation markers (AuthService)
+        $id_token_lifetime = min(
+            intval($this->configuration_service->getConfigValue('OAuth2.IdToken.Lifetime')),
+            OAuth2Protocol::MaxIdTokenLifetime
+        );
 
         if (is_null($client)) {
             throw new AbsentClientException

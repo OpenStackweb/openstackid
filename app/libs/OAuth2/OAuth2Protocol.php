@@ -78,6 +78,14 @@ final class OAuth2Protocol implements IOAuth2Protocol
 {
 
     /**
+     * Bounds of OAuth2.IdToken.Lifetime (seconds). The upper bound is also the TTL of the
+     * logout revocation markers (see AuthService), which must outlive any id_token an RP can
+     * still hold: do not raise it without reviewing them.
+     */
+    const MinIdTokenLifetime = 60;
+    const MaxIdTokenLifetime = 2592000; // 30 days
+
+    /**
      * @var OAuth2Request
      */
     private $last_request = null;
