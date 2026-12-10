@@ -301,6 +301,11 @@ final class UserController extends OpenIdController
         if ($this->auth_service->getCurrentUser()) {
             return Redirect::action("UserController@getProfile");
         }
+        // Land on the profile editor once authenticated: postLogin() would otherwise
+        // fall back to the OpenID identity page. Set after logout(), which flushes the
+        // session; "backurl" is the post-login destination getIdentity() consumes.
+        Session::put('backurl', action("UserController@getProfile"));
+        Session::save();
         $user = $this->auth_service->getUserById($user_id);
         $hint = $user ? $user->getEmail() : null;
         return Redirect::action("UserController@getLogin", $hint ? ['login_hint' => $hint] : []);

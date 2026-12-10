@@ -184,6 +184,63 @@ final class ProfileLinkSessionTest extends BrowserKitTestCase
     }
 
     /**
+     * After authenticating, the visitor must land on the profile editor linked in
+     * the email, not on the OpenID identity page that postLogin() falls back to.
+     * The destination is the app's "backurl", consumed by getIdentity().
+     */
+    public function testGuestLinkSetsProfileAsPostLoginDestination(): void
+    {
+        $this->call('GET', $this->profileLinkFor($this->user_a));
+
+        $this->assertResponseStatus(302);
+        $this->assertSame(action('UserController@getProfile'), Session::get('backurl'));
+    }
+
+    /**
+     * logout() flushes the session, so the destination must be stored after it.
+     */
+    public function testDifferentUserLinkSetsProfileAsPostLoginDestination(): void
+    {
+        $this->be($this->user_b);
+        Session::put('backurl', 'https://example.test/stale');
+
+        $this->call('GET', $this->profileLinkFor($this->user_a));
+
+        $this->assertResponseStatus(302);
+        $this->assertSame(action('UserController@getProfile'), Session::get('backurl'));
+    }
+
+    /**
+     * The owner is already authenticated and goes straight to the profile:
+     * no pending destination must be left behind.
+     */
+    public function testOwnerAlreadyLoggedInLeavesNoBackurl(): void
+    {
+        $this->be($this->user_a);
+
+        $this->call('GET', $this->profileLinkFor($this->user_a));
+
+        $this->assertResponseStatus(302);
+        $this->assertNull(Session::get('backurl'));
+    }
+
+    /**
+     * End to end: follow the link as a guest, authenticate as the link's owner and
+     * open the identity page (where postLogin() sends the user): it must forward to
+     * the profile editor.
+     */
+    public function testAfterLoginTheIdentityPageForwardsToProfile(): void
+    {
+        $this->call('GET', $this->profileLinkFor($this->user_a));
+        $this->be($this->user_a);
+
+        $response = $this->call('GET', action('UserController@getIdentity', ['identifier' => $this->user_a->getIdentifier()]));
+
+        $this->assertResponseStatus(302);
+        $this->assertSame(action('UserController@getProfile'), $response->getTargetUrl());
+    }
+
+    /**
      * After user B follows user A's link, user B's session is invalidated.
      * Auth::check() must return false — if it were true, user B's profile
      * would still be accessible from the same browser.
