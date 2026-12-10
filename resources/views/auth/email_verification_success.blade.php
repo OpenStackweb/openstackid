@@ -22,11 +22,11 @@
             </a>
         </div>
 
-        <p style="font-size: 13px; color: #888780; margin: 0; line-height: 1.6;">We've also sent next steps to your inbox.</p>
+        <p style="font-size: 13px; color: #5F5E5A; margin: 0; line-height: 1.6;">We've also sent next steps to your inbox.</p>
 
     </div>
 
-    <p style="font-size: 13px; color: #888780; margin: 1.5rem 0 0; line-height: 1.6;">
+    <p style="font-size: 13px; color: #5F5E5A; margin: 1.5rem 0 0; line-height: 1.6;">
         Need help? <a href="mailto:{{ Config::get('app.help_email') }}" style="color: #0C64C8; text-decoration: none;">{{ Config::get('app.help_email') }}</a>
     </p>
 @endsection
