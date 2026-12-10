@@ -17,6 +17,7 @@ use App\libs\OAuth2\Exceptions\ReloadSessionException;
 use App\libs\OAuth2\Repositories\IOAuth2OTPRepository;
 use App\Services\AbstractService;
 use App\Services\Auth\IRememberedAccountsService;
+use App\Services\Auth\ITwoFactorRateLimitService;
 use App\Services\Auth\IUserService as IAuthUserService;
 use Auth\Exceptions\AuthenticationException;
 use Auth\Exceptions\AuthenticationLockedUserLoginAttempt;
@@ -96,6 +97,11 @@ final class AuthService extends AbstractService implements IAuthService
     private $remembered_accounts_service;
 
     /**
+     * @var ITwoFactorRateLimitService|null
+     */
+    private $rate_limit_service;
+
+    /**
      * AuthService constructor.
      * @param IUserRepository $user_repository
      * @param IOAuth2OTPRepository $otp_repository
@@ -107,6 +113,7 @@ final class AuthService extends AbstractService implements IAuthService
      * @param ISecurityContextService $security_context_service
      * @param ITransactionService $tx_service
      * @param IRememberedAccountsService|null $remembered_accounts_service
+     * @param ITwoFactorRateLimitService|null $rate_limit_service
      */
     public function __construct
     (
@@ -119,9 +126,11 @@ final class AuthService extends AbstractService implements IAuthService
         IAuthUserService $auth_user_service,
         ISecurityContextService $security_context_service,
         ITransactionService $tx_service,
-        ?IRememberedAccountsService $remembered_accounts_service = null
+        ?IRememberedAccountsService $remembered_accounts_service = null,
+        ?ITwoFactorRateLimitService $rate_limit_service = null
     ) {
         $this->remembered_accounts_service = $remembered_accounts_service;
+        $this->rate_limit_service = $rate_limit_service;
         parent::__construct($tx_service);
         $this->user_repository = $user_repository;
         $this->principal_service = $principal_service;
@@ -272,6 +281,11 @@ final class AuthService extends AbstractService implements IAuthService
     {
         Log::debug(sprintf("AuthService::loginWithOTP otp %s user %s", $otpClaim->getValue(), $otpClaim->getUserName()));
 
+        // A guessed value matches no row, so the per-code attempt cap never
+        // sees it: the budget has to be per submitted user name.
+        $subject = strtolower(trim($otpClaim->getUserName()));
+        $this->consumeOTPAttempt($subject);
+
         $otp = $this->findAndValidateOTP(
             $otpClaim->getValue(),
             $otpClaim->getUserName(),
@@ -281,13 +295,38 @@ final class AuthService extends AbstractService implements IAuthService
         );
 
         // TX-C: resolve or create user, finalize, login
-        return $this->tx_service->transaction(function () use ($otp, $client, $remember) {
+        $otp = $this->tx_service->transaction(function () use ($otp, $client, $remember) {
             $user = $this->resolveOTPUser($otp);
             $this->finalizeRedemption($otp, $user, $client);
             Auth::login($user, $remember);
             Log::debug(sprintf("AuthService::loginWithOTP user %s logged in.", $user->getId()));
             return $otp;
         });
+
+        // only failures count
+        $this->rate_limit_service?->refund(ITwoFactorRateLimitService::ActionOtpVerify, $subject);
+
+        return $otp;
+    }
+
+    /**
+     * Counts the attempt before it is evaluated, so concurrent submissions
+     * cannot all pass a check made on the same counter value.
+     *
+     * @param string $subject lowercased user name
+     * @throws AuthenticationException
+     */
+    private function consumeOTPAttempt(string $subject): void
+    {
+        // null only when AuthService is built by hand (unit tests); the container autowires it
+        if (is_null($this->rate_limit_service)) return;
+
+        $action = ITwoFactorRateLimitService::ActionOtpVerify;
+
+        if ($this->rate_limit_service->consume($action, $subject) > $this->rate_limit_service->getLimit($action)) {
+            Log::warning(sprintf("AuthService::consumeOTPAttempt too many single-use code attempts for %s", $subject));
+            throw new AuthenticationException("Too many attempts. Please try again later.");
+        }
     }
 
     /**
@@ -475,6 +514,18 @@ final class AuthService extends AbstractService implements IAuthService
         // Session Management) is derived from the FINAL id, not one that
         // Auth::login() is about to invalidate.
         Auth::login($user, $remember);
+        $this->registerBrowserSignIn($user);
+    }
+
+    /**
+     * Records a sign-in the user performed in their own browser: remembered
+     * account plus principal (who and when, read by max_age, auth_time,
+     * session_state and the id_token_hint session reload).
+     * @param User $user
+     * @return void
+     */
+    public function registerBrowserSignIn(User $user): void
+    {
         $this->rememberAccount($user);
 
         $this->principal_service->clear();

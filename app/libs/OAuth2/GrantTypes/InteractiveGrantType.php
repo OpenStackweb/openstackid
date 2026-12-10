@@ -483,7 +483,7 @@ abstract class InteractiveGrantType extends AbstractGrantType
             $this->auth_service->loginWithOTP($otpClaim, $client, true);
             $user = $this->auth_service->getUserByUsername($otpClaim->getUserName());
             // this runs in the user's browser, unlike grant_type=passwordless at the token endpoint
-            $this->auth_service->rememberAccount($user);
+            $this->auth_service->registerBrowserSignIn($user);
             Log::debug(sprintf("InteractiveGrant::processUserHint processing OTP hint. got user %s (%s)", $user->getEmail(), $user->getId()));
             $request->markParamAsProcessed(OAuth2Protocol::OAuth2Protocol_LoginHint);
             $request->markParamAsProcessed(OAuth2Protocol::OAuth2Protocol_OTP_LoginHint);

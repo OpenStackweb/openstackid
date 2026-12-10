@@ -93,6 +93,14 @@ interface IAuthService
     public function rememberAccount(User $user): void;
 
     /**
+     * rememberAccount() plus the principal (who signed in and when). For sign-ins
+     * performed in the user's own browser that do not go through loginUser().
+     * @param User $user
+     * @return void
+     */
+    public function registerBrowserSignIn(User $user): void;
+
+    /**
      * Signs a user in with a single-use code. The code is an accepted single
      * factor for every user, the ones who require 2FA included: the second
      * factor is required only on password and social sign-in

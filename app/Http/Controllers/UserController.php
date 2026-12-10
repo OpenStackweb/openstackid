@@ -660,7 +660,7 @@ final class UserController extends OpenIdController
                         $otpClaim = OAuth2OTP::fromParams($username, $connection, $password);
                         $this->auth_service->loginWithOTP($otpClaim, $client);
                         // this runs in the user's browser, unlike grant_type=passwordless at the token endpoint
-                        $this->auth_service->rememberAccount($this->auth_service->getCurrentUser());
+                        $this->auth_service->registerBrowserSignIn($this->auth_service->getCurrentUser());
                         // A completed login must not leave the OTP screen restorable
                         // on a later refresh - same identity-leakage concern already
                         // fixed for the MFA flow's verify2FA()/verify2FARecovery().
