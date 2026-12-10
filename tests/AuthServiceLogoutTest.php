@@ -333,11 +333,12 @@ final class AuthServiceLogoutTest extends PHPUnitTestCase
         $session_key = 'session.revoked.' . hash('sha256', 'test-session-id');
         $this->assertArrayHasKey($session_key, $this->cache_writes);
         $this->assertSame('1', $this->cache_writes[$session_key][0]);
-        $this->assertGreaterThan(0, $this->cache_writes[$session_key][1]);
+        // the TTL is the cap of OAuth2.IdToken.Lifetime: no accepted id_token outlives the marker
+        $this->assertSame(\OAuth2\OAuth2Protocol::MaxIdTokenLifetime, $this->cache_writes[$session_key][1]);
 
         $this->assertArrayHasKey('user.logged_out_at.42', $this->cache_writes);
         $this->assertEqualsWithDelta(time(), (int)$this->cache_writes['user.logged_out_at.42'][0], 5);
-        $this->assertGreaterThan(0, $this->cache_writes['user.logged_out_at.42'][1]);
+        $this->assertSame(\OAuth2\OAuth2Protocol::MaxIdTokenLifetime, $this->cache_writes['user.logged_out_at.42'][1]);
     }
 
     /**

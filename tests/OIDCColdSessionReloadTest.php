@@ -349,6 +349,25 @@ final class OIDCColdSessionReloadTest extends OpenStackIDBaseTestCase
     }
 
     /**
+     * OAuth2.IdToken.Lifetime can come from the env default, which the admin form
+     * does not validate: an id_token must still never outlive the logout
+     * revocation markers (AuthService), whose TTL is OAuth2Protocol::MaxIdTokenLifetime.
+     */
+    public function testIdTokenLifetimeIsClampedToTheRevocationMarkerTtl()
+    {
+        $_ENV['id.token.lifetime'] = 40 * 24 * 3600; // 40 days
+
+        $claims = BasicJWTFactory::build($this->mintIdTokenHint())->getClaimSet();
+        $lifetime = $claims->getExpirationTime()->getValue() - $claims->getIssuedAt()->getValue();
+
+        $this->assertSame(OAuth2Protocol::MaxIdTokenLifetime, $lifetime);
+
+        // the jti mapping the cold-session reload resolves expires with the token, never later
+        $ttl = app(ICacheService::class)->ttl($claims->getJWTID()->getValue());
+        $this->assertLessThanOrEqual(OAuth2Protocol::MaxIdTokenLifetime, $ttl);
+    }
+
+    /**
      * Logging out of the IDP must revoke the session an id_token_hint points
      * at: the hint, presented from a cold session after the logout, can't log
      * the user back in, and the old session id no longer resolves any data
