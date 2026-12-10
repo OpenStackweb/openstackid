@@ -93,12 +93,14 @@ final class TwoFactorLoginFlowTest extends OpenStackIDBaseTestCase
             }
         }
 
-        // otp is keyed by the (lowercased) submitted email, not a user id -
-        // clear every literal email this test class submits to that action.
-        $otpPrefix = ITwoFactorRateLimitService::RATE_LIMIT_CACHE_KEY_PREFIX . ITwoFactorRateLimitService::ActionOtp . ':';
-        foreach ([self::ADMIN_EMAIL, 'someone-else@example.com'] as $email) {
-            Cache::forget($otpPrefix . strtolower($email));
-            Cache::forget($otpPrefix . strtolower($email) . ':timer');
+        // otp and otp_verify are keyed by the (lowercased) submitted email, not
+        // a user id - clear every literal email this test class submits to them.
+        foreach ([ITwoFactorRateLimitService::ActionOtp, ITwoFactorRateLimitService::ActionOtpVerify] as $action) {
+            foreach ([self::ADMIN_EMAIL, 'someone-else@example.com'] as $email) {
+                $key = ITwoFactorRateLimitService::RATE_LIMIT_CACHE_KEY_PREFIX . $action . ':' . strtolower($email);
+                Cache::forget($key);
+                Cache::forget($key . ':timer');
+            }
         }
     }
 
@@ -248,10 +250,13 @@ final class TwoFactorLoginFlowTest extends OpenStackIDBaseTestCase
         $this->emitOTP(self::ADMIN_EMAIL);
         $code = $this->latestOtpCode(self::ADMIN_EMAIL);
 
+        $signed_in_from = time();
         $this->postLoginOTP(self::ADMIN_EMAIL, $code);
 
         $this->assertTrue(Auth::check(), 'a valid single-use code must sign in a user who requires 2FA');
         $this->assertSame($admin->getId(), (int) Auth::id());
+        $this->assertSame($admin->getId(), (int) Session::get(PrincipalService::UserIdParam), 'the principal must be registered');
+        $this->assertGreaterThanOrEqual($signed_in_from, (int) Session::get(PrincipalService::AuthTimeParam), 'max_age needs a real auth_time');
         $this->assertSame([$admin->getId()], $this->responseAccountIds(), 'the web sign-in must remember the account');
         $this->assertNull(Session::get('flash_notice'), 'no rejection may be flashed');
         $this->assertNull(Session::get('flow'), 'neither the OTP screen nor a 2FA challenge may stay pending');
@@ -313,6 +318,36 @@ final class TwoFactorLoginFlowTest extends OpenStackIDBaseTestCase
             $enforced_notice,
             'an invalid code must not leak that the account is MFA-enforced'
         );
+    }
+
+    public function testPasswordlessLoginStopsAcceptingCodesAfterTooManyWrongOnes(): void
+    {
+        $this->emitOTP(self::ADMIN_EMAIL);
+        $code = $this->latestOtpCode(self::ADMIN_EMAIL);
+
+        for ($i = 0; $i < 5; $i++) {
+            // casing and padding must not open a fresh budget
+            $this->postLoginOTP($i % 2 ? strtoupper(self::ADMIN_EMAIL) : self::ADMIN_EMAIL, 'wrong' . $i);
+        }
+        Session::forget('flash_notice');
+
+        $this->postLoginOTP(self::ADMIN_EMAIL, $code);
+
+        $this->assertFalse(Auth::check(), 'once the budget is spent not even the right code may sign in');
+        $this->assertStringContainsString('Too many attempts', (string) Session::get('flash_notice'));
+    }
+
+    public function testSuccessfulPasswordlessLoginDoesNotSpendTheAttemptBudget(): void
+    {
+        $this->emitOTP(self::ADMIN_EMAIL);
+        $this->postLoginOTP(self::ADMIN_EMAIL, 'wrong-code');
+        $this->postLoginOTP(self::ADMIN_EMAIL, $this->latestOtpCode(self::ADMIN_EMAIL));
+
+        $this->assertTrue(Auth::check());
+        $this->assertSame(1, (int) Cache::get(
+            ITwoFactorRateLimitService::RATE_LIMIT_CACHE_KEY_PREFIX
+            . ITwoFactorRateLimitService::ActionOtpVerify . ':' . self::ADMIN_EMAIL
+        ), 'only the wrong code counts');
     }
 
     public function testNonEnforcedUserStillLogsInViaPasswordlessLogin(): void
