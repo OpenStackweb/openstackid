@@ -62,6 +62,13 @@ final class OIDCColdSessionReloadTest extends OpenStackIDBaseTestCase
      */
     private $user;
 
+    /**
+     * The browser session mintIdTokenHint() authorized on. Not the one the id_token's jti
+     * maps to: the code is exchanged on the token endpoint, in its own back-channel session.
+     * @var string|null
+     */
+    private $browser_session_id = null;
+
     public function createApplication()
     {
         $app = parent::createApplication();
@@ -319,6 +326,7 @@ final class OIDCColdSessionReloadTest extends OpenStackIDBaseTestCase
         $this->assertResponseStatus(302);
         parse_str(parse_url($this->response->getTargetUrl(), PHP_URL_QUERY), $query);
         $this->assertNotEmpty($query['code'] ?? null, 'must return an auth code');
+        $this->browser_session_id = Session::getId();
 
         $this->startColdSession();
 
@@ -376,6 +384,11 @@ final class OIDCColdSessionReloadTest extends OpenStackIDBaseTestCase
      * does Session::regenerate() on a password change): an id_token minted before
      * the rotation keeps pointing at the old id, whose data is still in the store.
      * Logging out on the new id must still revoke that hint.
+     *
+     * This is the case of an id_token minted on the browser session itself (front
+     * channel), so the session the jti maps to is made an authenticated browser
+     * session: restoring it does not go through the user cutoff, only the
+     * op_browser_state marker can reject it.
      */
     public function testLogoutRevokesIdTokenHintMintedBeforeSessionIdRotation()
     {
@@ -389,6 +402,10 @@ final class OIDCColdSessionReloadTest extends OpenStackIDBaseTestCase
         Session::setId($minted_session_id);
         Session::start();
         $this->be($this->user);
+        // the guard's login key, as Auth::login() stores it (without its id migration)
+        Session::put(Auth::guard()->getName(), $this->user->getAuthIdentifier());
+        Session::save();
+        Session::start();
         Session::regenerate(); // destroy = false: the old id keeps its data
         Session::save();
         $rotated_session_id = Session::getId();
@@ -406,6 +423,9 @@ final class OIDCColdSessionReloadTest extends OpenStackIDBaseTestCase
         );
 
         $this->startColdSession();
+        // a real request gets a fresh guard: startColdSession()'s Auth::logout() leaves this
+        // one flagged as logged out, which would hide that the restored session is authenticated
+        Auth::forgetGuards();
 
         $params = $this->authorizeParams();
         $params[OAuth2Protocol::OAuth2Protocol_IDTokenHint] = $id_token_hint;
@@ -428,11 +448,14 @@ final class OIDCColdSessionReloadTest extends OpenStackIDBaseTestCase
     {
         $id_token_hint = $this->mintIdTokenHint();
 
-        // the browser session the hint's jti points at: the one reloadSession() would resume
+        // the jti maps to the token endpoint's back-channel session, not to the browser's:
+        // the browser logout below never touches it
         $jti = BasicJWTFactory::build($id_token_hint)->getClaimSet()->getJWTID()->getValue();
-        $browser_session_id = Crypt::decrypt(app(ICacheService::class)->getSingleValue($jti));
+        $back_channel_session_id = Crypt::decrypt(app(ICacheService::class)->getSingleValue($jti));
+        $browser_session_id = $this->browser_session_id;
+        $this->assertNotEquals($browser_session_id, $back_channel_session_id);
 
-        // the user logs out at the IDP, from that browser session
+        // the user logs out at the IDP, from their browser session
         Session::save();
         Session::setId($browser_session_id);
         Session::start();

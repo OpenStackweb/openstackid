@@ -617,9 +617,10 @@ final class AuthService extends AbstractService implements IAuthService
 
     /**
      * Records "now" as the moment the user logged out: any id_token_hint whose
-     * authentication happened at or before it can't log the user back in through
-     * the sub fallback. It is not consulted when the hint's session is still alive
-     * (see reloadSession()): it does not revoke other devices' live sessions.
+     * authentication happened at or before it can't log the user back in from stored
+     * data (a cached session without an authenticated guard, or the sub fallback). It
+     * is not consulted when the hint's session is still authenticated (see
+     * reloadSession()): it does not revoke other devices' live sessions.
      * @param int $user_id
      */
     private function markUserLoggedOut(int $user_id): void
@@ -630,6 +631,15 @@ final class AuthService extends AbstractService implements IAuthService
             (string)time(),
             self::REVOCATION_MARKER_TTL
         );
+    }
+
+    /**
+     * Whether the user logged out at or after $auth_time (see markUserLoggedOut()).
+     */
+    private function userLoggedOutSince(int $user_id, int $auth_time): bool
+    {
+        $logged_out_at = $this->cache_service->getSingleValue(self::userLogoutKey($user_id));
+        return !empty($logged_out_at) && $auth_time <= intval($logged_out_at);
     }
 
     private static function sessionRevocationKey(string $session_id): string
@@ -879,11 +889,12 @@ final class AuthService extends AbstractService implements IAuthService
             throw new ReloadSessionException('session was marked as void!');
         }
 
-        // A live cached session is authoritative: logout is per session, so a hint
-        // pointing at another device's session that is still alive resumes it, even
-        // if the user logged out elsewhere after the hint was issued. The user-level
-        // "logged out at" cutoff only applies to the sub fallback (loginFromReloadHint),
-        // where there is no session left to consult.
+        // A live (authenticated) cached session is authoritative: logout is per session,
+        // so a hint pointing at another device's session that is still alive resumes it,
+        // even if the user logged out elsewhere after the hint was issued. The user-level
+        // "logged out at" cutoff applies when the user would be logged in again from stored
+        // data instead: a cached session without an authenticated guard (below) and the
+        // sub fallback (loginFromReloadHint).
         try {
             Session::setId($cached_session_id);
             Session::start();
@@ -896,11 +907,21 @@ final class AuthService extends AbstractService implements IAuthService
                 throw new ReloadSessionException('session was marked as void!');
             }
             if (!Auth::check()) {
+                // No authenticated guard: this is a re-login from the stored principal, not
+                // the resumption of a live browser session. It is what the authorization code
+                // flow produces: the id_token is minted on the token endpoint, so its jti maps
+                // to that back-channel session, which no browser logout ever touches. Same
+                // cutoff as the sub fallback: a user who logged out after this authentication
+                // is not logged back in.
                 $session_user_id = $principal->getUserId();
                 Log::debug(sprintf("AuthService::reloadSession user_id %s", $session_user_id));
                 $user = $this->getUserById($session_user_id);
                 if (is_null($user))
                     throw new ReloadSessionException('user not found!');
+                if ($this->userLoggedOutSince($user->getId(), $principal->getAuthTime())) {
+                    Log::warning(sprintf("AuthService::reloadSession user %s logged out after the session's authentication", $user->getId()));
+                    throw new ReloadSessionException('session was marked as void!');
+                }
                 Auth::login($user);
             }
         }
@@ -938,8 +959,7 @@ final class AuthService extends AbstractService implements IAuthService
             throw new ReloadSessionException('user not found!');
 
         // the user logged out after the hint's authentication: the hint is revoked
-        $logged_out_at = $this->cache_service->getSingleValue(self::userLogoutKey($user_id));
-        if (!empty($logged_out_at) && $hint->getAuthTime() <= intval($logged_out_at)) {
+        if ($this->userLoggedOutSince($user_id, $hint->getAuthTime())) {
             Log::warning(sprintf("AuthService::loginFromReloadHint user %s logged out after the hint was issued", $user_id));
             throw new ReloadSessionException('session was marked as void!');
         }

@@ -416,6 +416,59 @@ final class AuthServiceReloadSessionTest extends PHPUnitTestCase
     }
 
     /**
+     * Authorization code flow: the id_token is minted on the token endpoint, so its jti
+     * maps to that back-channel session, which holds the principal but no authenticated
+     * guard and which no browser logout touches. Restoring it logs the user in again from
+     * the stored principal: a user who logged out after that authentication is rejected.
+     */
+    private function mockBackChannelSession(?string $logged_out_at): void
+    {
+        $this->mock_cache_service->method('getSingleValue')->willReturnCallback(
+            fn($key) => match ($key) {
+                'jti-1' => 'encrypted-B',
+                'user.logged_out_at.42' => $logged_out_at,
+                default => null,
+            }
+        );
+        $this->mock_cache_service->method('exists')->willReturn(false);
+        $this->crypt_mock->shouldReceive('decrypt')->with('encrypted-B')->andReturn('B');
+        $this->session_mock->shouldReceive('getId')->andReturn('caller-session-id');
+        $this->session_mock->shouldReceive('setId')->with('B')->once();
+        $this->auth_mock->shouldReceive('check')->andReturn(false);
+
+        $principal = new Principal();
+        $principal->setState([42, 1700000000, 'opbs-back-channel']);
+        $this->mock_principal_service->method('get')->willReturn($principal);
+        $this->mock_user_repository->method('getByIdWithGroups')->with(42)->willReturn($this->mockUser(42, can_login: true));
+    }
+
+    public function testBackChannelSessionIsNotRestoredAfterTheUserLoggedOut(): void
+    {
+        $this->mockBackChannelSession('1700000100');
+        $this->session_mock->shouldReceive('setId')->with('caller-session-id')->once();
+        $this->auth_mock->shouldNotReceive('login');
+
+        $this->expectException(ReloadSessionException::class);
+        $this->service->reloadSession(SessionReloadHint::jtiOnly('jti-1'));
+    }
+
+    public function testBackChannelSessionIsRestoredWhenTheUserLoggedOutBeforeIt(): void
+    {
+        $this->mockBackChannelSession('1699999900');
+        $this->auth_mock->shouldReceive('login')->once();
+
+        $this->service->reloadSession(SessionReloadHint::jtiOnly('jti-1'));
+    }
+
+    public function testBackChannelSessionIsRestoredWhenTheUserNeverLoggedOut(): void
+    {
+        $this->mockBackChannelSession(null);
+        $this->auth_mock->shouldReceive('login')->once();
+
+        $this->service->reloadSession(SessionReloadHint::jtiOnly('jti-1'));
+    }
+
+    /**
      * The user-level "logged out at" cutoff only guards the sub fallback. A hint
      * whose session is still alive (another device) resumes it even if the user
      * logged out elsewhere after the hint was issued: logout is per session.
