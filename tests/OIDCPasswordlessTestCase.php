@@ -34,6 +34,7 @@ use Illuminate\Support\Facades\Session;
  */
 class OIDCPasswordlessTestCase extends OpenStackIDBaseTestCase
 {
+    use \Tests\Concerns\RememberedAccountsCookie;
 
     /**
      * @var Client
@@ -433,6 +434,8 @@ class OIDCPasswordlessTestCase extends OpenStackIDBaseTestCase
         $this->assertResponseStatus(200);
 
         $this->assertEquals('application/json;charset=UTF-8', $response->headers->get('Content-Type'));
+        // the token endpoint answers the relying party, not the user's browser
+        $this->assertNull($this->responseAccountIds(), 'grant_type=passwordless must not set idp_acc');
 
         $content = $response->getContent();
 
@@ -508,6 +511,48 @@ class OIDCPasswordlessTestCase extends OpenStackIDBaseTestCase
         $response = json_decode($content);
 
         $this->assertTrue($response->error === 'invalid_grant');
+    }
+
+    public function testCodeInlineFlowRecordsTheSignedInAccount()
+    {
+        $scope = sprintf('%s profile email', OAuth2Protocol::OpenIdConnect_Scope);
+
+        $response = $this->action("POST", "OAuth2\OAuth2ProviderController@auth",
+            [
+                'client_id' => self::$client2->getClientId(),
+                'scope' => $scope,
+                OAuth2Protocol::OAuth2Protocol_Nonce => '123456',
+                OAuth2Protocol::OAuth2Protocol_ResponseType => OAuth2Protocol::OAuth2Protocol_ResponseType_OTP,
+                OAuth2Protocol::OAuth2PasswordlessConnection => OAuth2Protocol::OAuth2PasswordlessConnectionInline,
+                OAuth2Protocol::OAuth2PasswordlessSend => OAuth2Protocol::OAuth2PasswordlessSendCode,
+                OAuth2Protocol::OAuth2PasswordlessEmail => "test@test.com",
+            ],
+            [],
+            [],
+            [],
+            ["HTTP_Authorization" => " Basic " . base64_encode(self::$resource_server->getClient()->getClientId() . ':' . self::$resource_server->getClient()->getClientSecret())]
+        );
+        $this->assertResponseStatus(200);
+        $otp = json_decode($response->getContent())->value;
+
+        Session::put("openid.authorization.response", IAuthService::AuthorizationResponse_AllowOnce);
+
+        // the relying party carries the code inline: the user signs in without the login page
+        $this->action("GET", "OAuth2\OAuth2ProviderController@auth", [
+            'client_id' => self::$client2->getClientId(),
+            'redirect_uri' => 'https://www.test.com/oauth2',
+            'response_type' => OAuth2Protocol::OAuth2Protocol_ResponseType_Code,
+            'response_mode' => 'fragment',
+            'scope' => $scope,
+            'state' => '123456',
+            OAuth2Protocol::OAuth2Protocol_LoginHint => "test@test.com",
+            OAuth2Protocol::OAuth2Protocol_OTP_LoginHint => $otp,
+        ]);
+
+        $this->assertResponseStatus(302);
+        $user = App::make(IAuthService::class)->getUserByUsername("test@test.com");
+        $this->assertNotNull($user);
+        $this->assertSame([$user->getId()], $this->responseAccountIds());
     }
 
     public function testCodeInlineFlowComplete()

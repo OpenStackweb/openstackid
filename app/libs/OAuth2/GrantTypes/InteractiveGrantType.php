@@ -482,6 +482,8 @@ abstract class InteractiveGrantType extends AbstractGrantType
             $otpClaim = OAuth2OTP::fromParams($login_hint, OAuth2Protocol::OAuth2PasswordlessConnectionInline, $otp_login_hint, $request->getScope(),);
             $this->auth_service->loginWithOTP($otpClaim, $client, true);
             $user = $this->auth_service->getUserByUsername($otpClaim->getUserName());
+            // this runs in the user's browser, unlike grant_type=passwordless at the token endpoint
+            $this->auth_service->rememberAccount($user);
             Log::debug(sprintf("InteractiveGrant::processUserHint processing OTP hint. got user %s (%s)", $user->getEmail(), $user->getId()));
             $request->markParamAsProcessed(OAuth2Protocol::OAuth2Protocol_LoginHint);
             $request->markParamAsProcessed(OAuth2Protocol::OAuth2Protocol_OTP_LoginHint);
@@ -690,6 +692,33 @@ abstract class InteractiveGrantType extends AbstractGrantType
     }
 
     /**
+     * prompt=select_account: the current session ends once so the login page can
+     * offer the account chooser; the resumed request carries the value as processed.
+     * @param OAuth2AuthorizationRequest $request
+     * @return bool
+     */
+    protected function shouldPromptSelectAccount(OAuth2AuthorizationRequest $request): bool
+    {
+        if
+        (
+            $request instanceof OAuth2AuthenticationRequest &&
+            $request->hasParam(OAuth2Protocol::OAuth2Protocol_Prompt) &&
+            !$request->isProcessedParam(OAuth2Protocol::OAuth2Protocol_Prompt_SelectAccount) &&
+            in_array(OAuth2Protocol::OAuth2Protocol_Prompt_SelectAccount, $request->getPrompt())
+        )
+        {
+            $request->markParamAsProcessed(OAuth2Protocol::OAuth2Protocol_Prompt_SelectAccount);
+            // the relying party asked for account selection: a provider it also named would
+            // send the login straight to that provider, back into the session it already
+            // has. A request that names the user leaves nothing to select and keeps it.
+            if (!$request->isPinnedToUser() && !empty($request->getPendingProvider()))
+                $request->markParamAsProcessed(OAuth2Protocol::OAuth2Protocol_Provider);
+            return true;
+        }
+        return false;
+    }
+
+    /**
      * @param OAuth2AuthorizationRequest $request
      * @return bool
      */
@@ -805,14 +834,37 @@ abstract class InteractiveGrantType extends AbstractGrantType
             }
             catch (Exception $ex){
                 Log::warning("InteractiveGrant::mustAuthenticateUser processUserHint generic error", [ 'error' => $ex]);
+                // this logout already satisfies prompt=login / select_account: mark them, or the
+                // resumed request would log the user out again after the sign-in
+                $this->shouldPromptLogin($request);
+                $this->shouldPromptSelectAccount($request);
                 $this->auth_service->logout(false);
                 return true;
             }
         }
 
-        if($this->shouldPromptLogin($request))
+        // evaluate both before the shared logout: each call marks its prompt processed,
+        // and an unmarked one (prompt=login select_account) would log the user out
+        // again on the resumed request
+        $prompt_login = $this->shouldPromptLogin($request);
+        $prompt_select_account = $this->shouldPromptSelectAccount($request);
+
+        if($prompt_login || $prompt_select_account)
         {
-            Log::warning("InteractiveGrant::mustAuthenticateUser: shouldPromptLogin");
+            Log::warning("InteractiveGrant::mustAuthenticateUser: prompt", [
+                'login'          => $prompt_login,
+                'select_account' => $prompt_select_account,
+            ]);
+            // logout(false) keeps the requested user, which an earlier hinted request may
+            // have left in the session. Unless this request names the user itself, that
+            // user would skip the chooser and refuse any other account after the login.
+            if ($prompt_select_account
+                && !($request instanceof OAuth2AuthenticationRequest && $request->isPinnedToUser())) {
+                $this->security_context_service->save
+                (
+                    $this->security_context_service->get()->setRequestedUserId(null)
+                );
+            }
             $this->auth_service->logout(false);
             return true;
         }

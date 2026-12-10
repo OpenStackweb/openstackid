@@ -56,17 +56,33 @@ class DefaultLoginStrategy implements ILoginStrategy
         $this->login_hint_process_strategy = $login_hint_process_strategy;
     }
 
-    public function getLogin()
+    public function getLogin(array $params = [])
     {
         Log::debug(sprintf("DefaultLoginStrategy::getLogin"));
 
         $this->login_hint_process_strategy->process();
 
-        if (Auth::guest())
+        if (Auth::guest()) {
+            $chooser = $this->accountChooserRedirect($params);
+            if (!is_null($chooser)) return $chooser;
+
             return View::make("auth.login", [
                 'supported_providers' => SocialLoginProviders::buildSupportedProviders()
             ]);
+        }
         return Redirect::action("UserController@getProfile");
+    }
+
+    /**
+     * The account chooser takes the place of the HTML login form when getLogin() was given
+     * its URL (ILoginStrategy::AccountChooserUrlParam).
+     * @param array $params
+     * @return \Illuminate\Http\RedirectResponse|null
+     */
+    protected function accountChooserRedirect(array $params)
+    {
+        $url = $params[ILoginStrategy::AccountChooserUrlParam] ?? null;
+        return empty($url) ? null : Redirect::to($url);
     }
 
     public function  postLogin(array $params = [])

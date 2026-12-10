@@ -53,24 +53,27 @@ final class OpenIdLoginStrategy extends DefaultLoginStrategy
         parent::__construct($user_action_service, $auth_service, $login_hint_process_strategy);
     }
 
-    public function getLogin()
+    public function getLogin(array $params = [])
     {
         if (Auth::guest()) {
             $msg          = OpenIdMessage::buildFromMemento($this->memento_service->load());
             $auth_request = new OpenIdAuthenticationRequest($msg);
-            $params       = array('realm' => $auth_request->getRealm());
+            $view_data    = array('realm' => $auth_request->getRealm());
 
             if (!$auth_request->isIdentitySelectByOP()) {
-                $params['claimed_id']      = $auth_request->getClaimedId();
-                $params['identity']        = $auth_request->getIdentity();
-                $params['identity_select'] = false;
+                $view_data['claimed_id']      = $auth_request->getClaimedId();
+                $view_data['identity']        = $auth_request->getIdentity();
+                $view_data['identity_select'] = false;
             } else {
-                $params['identity_select'] = true;
+                $view_data['identity_select'] = true;
             }
-            $params['supported_providers'] = SocialLoginProviders::buildSupportedProviders();
+            $view_data['supported_providers'] = SocialLoginProviders::buildSupportedProviders();
             $this->login_hint_process_strategy->process();
 
-            return View::make("auth.login", $params);
+            $chooser = $this->accountChooserRedirect($params);
+            if (!is_null($chooser)) return $chooser;
+
+            return View::make("auth.login", $view_data);
         }
         return Redirect::action("UserController@getProfile");
     }

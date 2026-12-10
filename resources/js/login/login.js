@@ -70,10 +70,12 @@ class LoginPage extends React.Component {
         twofactor: "",
         recovery: "",
       },
-      notification: {
-        message: null,
-        severity: "info",
-      },
+      // A server error for a page that opens on the email step (no user: e.g. a refused
+      // social sign-in) has no password/otp field to show it, so it goes in the snackbar.
+      notification:
+        props.authError && !props.user_verified
+          ? { message: props.authError, severity: "error" }
+          : { message: null, severity: "info" },
       showPassword: false,
       disableInput: false,
       authFlow: props.flow,

@@ -16,6 +16,7 @@ namespace Auth;
 use App\libs\OAuth2\Exceptions\ReloadSessionException;
 use App\libs\OAuth2\Repositories\IOAuth2OTPRepository;
 use App\Services\AbstractService;
+use App\Services\Auth\IRememberedAccountsService;
 use App\Services\Auth\IUserService as IAuthUserService;
 use Auth\Exceptions\AuthenticationException;
 use Auth\Exceptions\AuthenticationLockedUserLoginAttempt;
@@ -90,6 +91,11 @@ final class AuthService extends AbstractService implements IAuthService
     private $security_context_service;
 
     /**
+     * @var IRememberedAccountsService|null
+     */
+    private $remembered_accounts_service;
+
+    /**
      * AuthService constructor.
      * @param IUserRepository $user_repository
      * @param IOAuth2OTPRepository $otp_repository
@@ -100,6 +106,7 @@ final class AuthService extends AbstractService implements IAuthService
      * @param IAuthUserService $auth_user_service
      * @param ISecurityContextService $security_context_service
      * @param ITransactionService $tx_service
+     * @param IRememberedAccountsService|null $remembered_accounts_service
      */
     public function __construct
     (
@@ -111,8 +118,10 @@ final class AuthService extends AbstractService implements IAuthService
         ICacheService $cache_service,
         IAuthUserService $auth_user_service,
         ISecurityContextService $security_context_service,
-        ITransactionService $tx_service
+        ITransactionService $tx_service,
+        ?IRememberedAccountsService $remembered_accounts_service = null
     ) {
+        $this->remembered_accounts_service = $remembered_accounts_service;
         parent::__construct($tx_service);
         $this->user_repository = $user_repository;
         $this->principal_service = $principal_service;
@@ -318,6 +327,7 @@ final class AuthService extends AbstractService implements IAuthService
 
             $this->finalizeRedemption($otp, $user, $client);
             Auth::login($user, $remember);
+            $this->rememberAccount($user);
             Log::debug(sprintf("AuthService::loginWithOTPEnforcing2FA user %s logged in.", $user->getId()));
             return $otp;
         });
@@ -508,6 +518,7 @@ final class AuthService extends AbstractService implements IAuthService
         // Session Management) is derived from the FINAL id, not one that
         // Auth::login() is about to invalidate.
         Auth::login($user, $remember);
+        $this->rememberAccount($user);
 
         $this->principal_service->clear();
         $this->principal_service->register
@@ -515,6 +526,21 @@ final class AuthService extends AbstractService implements IAuthService
             $user->getId(),
             time()
         );
+    }
+
+    /**
+     * Records a deliberate sign-in in the remembered-accounts cookie. Deliberately NOT
+     * hooked on the global Login event: Auth::login() also runs for the silent session
+     * reload (id_token_hint) and for grant_type=passwordless at the token endpoint, where
+     * the user chose nothing or the response never reaches their browser.
+     * @param User $user
+     * @return void
+     */
+    public function rememberAccount(User $user): void
+    {
+        // null only when AuthService is built by hand (unit tests); the container autowires it
+        if (is_null($this->remembered_accounts_service)) return;
+        $this->remembered_accounts_service->add($user);
     }
 
     /**

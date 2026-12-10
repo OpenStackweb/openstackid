@@ -84,6 +84,15 @@ interface IAuthService
     public function loginUser(User $user, bool $remember): void;
 
     /**
+     * Records a deliberate sign-in in this browser's remembered accounts (the account chooser).
+     * loginUser() and loginWithOTPEnforcing2FA() already do it; callers that sign a user in
+     * some other way in the user's own browser call it themselves.
+     * @param User $user
+     * @return void
+     */
+    public function rememberAccount(User $user): void;
+
+    /**
      * @param OAuth2OTP $otpClaim
      * @param Client|null $client
      * @param bool $remember

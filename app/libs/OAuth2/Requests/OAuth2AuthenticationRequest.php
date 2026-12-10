@@ -125,6 +125,18 @@ class OAuth2AuthenticationRequest extends OAuth2AuthorizationRequest
     }
 
     /**
+     * The provider the login still has to send the user to. "Switch account" and
+     * prompt=select_account mark it processed: the user is choosing an account, and the
+     * provider would skip the account chooser and send the login straight to itself.
+     * @return string|null
+     */
+    public function getPendingProvider():?string{
+        $provider = $this->getProvider();
+        if (empty($provider)) return null;
+        return $this->isProcessedParam(OAuth2Protocol::OAuth2Protocol_Provider) ? null : $provider;
+    }
+
+    /**
      * @param OAuth2AuthorizationRequest $auth_request
      */
     public function __construct(OAuth2AuthorizationRequest $auth_request)
@@ -224,7 +236,7 @@ class OAuth2AuthenticationRequest extends OAuth2AuthorizationRequest
      * @return bool
      */
     public function isProcessedParam(string $param_name):bool{
-        $res = explode(' ', $this->getParam('processed_params'));
+        $res = explode(' ', (string)$this->getParam('processed_params'));
         return in_array($param_name, $res);
     }
 
@@ -242,5 +254,33 @@ class OAuth2AuthenticationRequest extends OAuth2AuthorizationRequest
         $res = $res .$param_name;
         $this->setParam('processed_params', $res);
         return $this;
+    }
+
+    /**
+     * @param string $param_name
+     * @return $this
+     */
+    public function unmarkParamAsProcessed(string $param_name)
+    {
+        $res = array_filter
+        (
+            explode(' ', (string)$this->getParam('processed_params')),
+            fn(string $p) => $p !== '' && $p !== $param_name
+        );
+        $this->setParam('processed_params', implode(' ', $res));
+        return $this;
+    }
+
+    /**
+     * The RP named the user (login_hint / id_token_hint), so the request cannot be handed
+     * to another account. Presence counts, not truthiness: login_hint=0 is still a hint.
+     * @return bool
+     */
+    public function isPinnedToUser(): bool
+    {
+        foreach ([OAuth2Protocol::OAuth2Protocol_LoginHint, OAuth2Protocol::OAuth2Protocol_IDTokenHint] as $hint) {
+            if (strlen((string)$this->getParam($hint)) > 0) return true;
+        }
+        return false;
     }
 }

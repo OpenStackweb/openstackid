@@ -28,6 +28,7 @@ module.exports = {
         login: './resources/js/login/login.js',
         profile: './resources/js/profile/profile.js',
         resetPassword: './resources/js/reset_password/reset_password.js',
+        selectAccount: './resources/js/select_account/select_account.js',
         setPassword: './resources/js/set_password/set_password.js',
         signup: './resources/js/signup/signup.js',
         editClient: './resources/js/oauth2/profile/edit_client/edit_client_wrapper.js',
