@@ -40,6 +40,16 @@ interface IPrincipalService
     public function register($user_id, $auth_time);
 
     /**
+     * Registers the principal of a session a "remember me" cookie signed in: like register(),
+     * but the principal reports isRecalled(), so max_age asks the user to authenticate.
+     * register() and clear() drop the mark.
+     * @param int $user_id
+     * @param int $auth_time
+     * @return void
+     */
+    public function registerRecalled($user_id, $auth_time): void;
+
+    /**
      * @return $this
      */
     public function clear();

@@ -548,6 +548,20 @@ final class AuthService extends AbstractService implements IAuthService
     }
 
     /**
+     * @param User $user
+     * @return void
+     */
+    public function registerRecalledPrincipal(User $user): void
+    {
+        $this->principal_service->clear();
+        $this->principal_service->registerRecalled
+        (
+            $user->getId(),
+            time()
+        );
+    }
+
+    /**
      * Records a deliberate sign-in in the remembered-accounts cookie. Deliberately NOT
      * hooked on the global Login event: Auth::login() also runs for the silent session
      * reload (id_token_hint) and for grant_type=passwordless at the token endpoint, where

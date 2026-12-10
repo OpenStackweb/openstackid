@@ -554,6 +554,46 @@ final class OIDCColdSessionReloadTest extends OpenStackIDBaseTestCase
     }
 
     /**
+     * A sign-in restored by the "remember me" cookie registers auth_time = now for the logout
+     * cutoff, but the user did not authenticate: a max_age request must make them sign in,
+     * not get a code whose id_token reports the restoration as a fresh authentication.
+     */
+    public function testMaxAgeMakesASessionRestoredByTheRememberMeCookieSignIn()
+    {
+        Session::save();
+        Session::setId(Str::random(40));
+        Session::start();
+        Session::flush();
+        Auth::forgetGuards();
+        app(IAuthService::class)->loginUser($this->user, true);
+        $recaller_name = Auth::guard()->getRecallerName();
+        $recaller = null;
+        foreach (\Illuminate\Support\Facades\Cookie::getQueuedCookies() as $cookie)
+            if ($cookie->getName() === $recaller_name) $recaller = $cookie->getValue();
+        $this->assertNotEmpty($recaller, 'precondition: the remember me cookie is set');
+
+        // the session expires: a new, empty one, only the remember me cookie is left; the RP
+        // asks for a recent authentication, which the cookie restoration is not
+        Session::save();
+        Session::setId(Str::random(40));
+        Session::start();
+        Session::flush();
+        Auth::forgetGuards();
+        Session::put("openid.authorization.response", IAuthService::AuthorizationResponse_AllowOnce);
+        $params = $this->authorizeParams();
+        $params[OAuth2Protocol::OAuth2Protocol_MaxAge] = 3600;
+        $this->call('GET', action("OAuth2\\OAuth2ProviderController@auth"), $params, [
+            $recaller_name => encrypt(\Illuminate\Cookie\CookieValuePrefix::create($recaller_name, app('encrypter')->getKey()) . $recaller, false),
+        ]);
+
+        $this->assertResponseStatus(302);
+        $target = $this->response->getTargetUrl();
+        $this->assertStringNotContainsString('code=', $target,
+            sprintf('max_age must not be satisfied by the remember me cookie, got %s', $target));
+        $this->assertStringContainsString('/auth/login', $target);
+    }
+
+    /**
      * The session id can rotate WITHOUT destroying the old one (UserService::update
      * does Session::regenerate() on a password change): an id_token minted before
      * the rotation keeps pointing at the old id, whose data is still in the store.

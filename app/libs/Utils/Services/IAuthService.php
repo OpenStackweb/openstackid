@@ -105,6 +105,15 @@ interface IAuthService
     public function registerPrincipal(User $user): void;
 
     /**
+     * Registers this session's principal for a user a "remember me" cookie signed in, with
+     * auth_time = now, so the logout cutoff (see reloadSession()) does not treat the session
+     * as authenticated at epoch 0. The principal is marked as recalled: the user did not
+     * authenticate, so a max_age request makes them sign in (see
+     * InteractiveGrantType::shouldForceReLogin()) instead of reporting now as auth_time.
+     */
+    public function registerRecalledPrincipal(User $user): void;
+
+    /**
      * @param OAuth2OTP $otpClaim
      * @param Client|null $client
      * @param bool $remember
