@@ -241,7 +241,7 @@ final class AuthServiceReloadSessionTest extends PHPUnitTestCase
     public function testNonReloadSessionExceptionRestoresFormerSessionAndRethrows(): void
     {
         $this->mock_cache_service->method('getSingleValue')->willReturnMap([['jti-1', 'encrypted-session-id']]);
-        $this->mock_cache_service->method('exists')->with('session.revoked.' . hash('sha256', 'decrypted-session-id'))->willReturn(false);
+        $this->mock_cache_service->method('exists')->willReturn(false);
 
         $this->crypt_mock->shouldReceive('decrypt')->with('encrypted-session-id')->andReturn('decrypted-session-id');
         $this->session_mock->shouldReceive('setId')->with('decrypted-session-id')->once();
@@ -299,6 +299,10 @@ final class AuthServiceReloadSessionTest extends PHPUnitTestCase
         $this->session_mock->shouldReceive('getId')->andReturn('decrypted-session-id', 'caller-session-id');
         $this->crypt_mock->shouldReceive('decrypt')->with('encrypted-session-id')->andReturn('decrypted-session-id');
 
+        $principal = new Principal();
+        $principal->setState([42, 1700000000, 'opbs-1']);
+        $this->mock_principal_service->method('get')->willReturn($principal);
+
         $this->service->invalidateSession();
 
         $this->auth_mock->shouldNotReceive('login');
@@ -332,6 +336,86 @@ final class AuthServiceReloadSessionTest extends PHPUnitTestCase
     }
 
     /**
+     * The session id can rotate without destroying the old one (UserService::update
+     * on a password change: Session::regenerate()). An id_token minted before the
+     * rotation keeps pointing at the old id C0, which has no session marker and
+     * still holds its data. Logging out on the new id C1 must still void the hint:
+     * C0 and C1 share the principal's op_browser_state.
+     */
+    public function testHintOfARotatedSessionIdIsRejectedAfterLogout(): void
+    {
+        $store = [];
+        $this->mock_cache_service->method('setSingleValue')->willReturnCallback(
+            function ($key, $value, $ttl = 0) use (&$store) {
+                $store[$key] = $value;
+                return true;
+            }
+        );
+        $this->mock_cache_service->method('exists')->willReturnCallback(
+            function ($key) use (&$store) {
+                return array_key_exists($key, $store);
+            }
+        );
+        $this->mock_cache_service->method('getSingleValue')->willReturnCallback(
+            function ($key) use (&$store) {
+                return $key === 'jti-1' ? 'encrypted-C0' : ($store[$key] ?? null);
+            }
+        );
+        $this->crypt_mock->shouldReceive('decrypt')->with('encrypted-C0')->andReturn('C0');
+
+        // the browser session lineage: its data (and op_browser_state) moved from C0 to C1
+        $principal = new Principal();
+        $principal->setState([42, 1700000000, 'opbs-browser']);
+        $this->mock_principal_service->method('get')->willReturn($principal);
+
+        // logout happens on C1: its own marker does not cover C0
+        $this->session_mock->shouldReceive('getId')->andReturn('C1', 'caller-session-id');
+        $this->service->invalidateSession();
+        $this->assertArrayNotHasKey('session.revoked.' . hash('sha256', 'C0'), $store);
+
+        // a cold caller replays the hint that points at C0 (jti-only: nothing to fall back to)
+        $this->session_mock->shouldReceive('setId')->with('C0')->once();
+        $this->session_mock->shouldReceive('setId')->with('caller-session-id')->once();
+        $this->auth_mock->shouldReceive('check')->andReturn(true);
+        $this->auth_mock->shouldNotReceive('login');
+
+        $this->expectException(ReloadSessionException::class);
+        $this->service->reloadSession(SessionReloadHint::jtiOnly('jti-1'));
+    }
+
+    /**
+     * The same replay through an IDP-signed hint must not log the user back in
+     * through the sub fallback either: the user logged out after the hint.
+     */
+    public function testHintOfARotatedSessionIdDoesNotFallBackToSubAfterLogout(): void
+    {
+        $store = [
+            'session.browser.revoked.' . hash('sha256', 'opbs-browser') => '1',
+            'user.logged_out_at.42' => '1700000100',
+        ];
+        $this->mock_cache_service->method('exists')->willReturnCallback(fn($key) => array_key_exists($key, $store));
+        $this->mock_cache_service->method('getSingleValue')->willReturnCallback(
+            fn($key) => $key === 'jti-1' ? 'encrypted-C0' : ($store[$key] ?? null)
+        );
+        $this->crypt_mock->shouldReceive('decrypt')->with('encrypted-C0')->andReturn('C0');
+
+        $principal = new Principal();
+        $principal->setState([42, 1700000000, 'opbs-browser']);
+        $this->mock_principal_service->method('get')->willReturn($principal);
+        $this->mock_user_repository->method('getByIdWithGroups')->with(42)->willReturn($this->mockUser(42, can_login: true));
+
+        $this->session_mock->shouldReceive('getId')->andReturn('caller-session-id');
+        $this->session_mock->shouldReceive('setId')->with('C0')->once();
+        $this->session_mock->shouldReceive('setId')->with('caller-session-id')->once();
+        $this->auth_mock->shouldReceive('check')->andReturn(true);
+        $this->auth_mock->shouldNotReceive('login');
+        $this->mock_principal_service->expects($this->never())->method('register');
+
+        $this->expectException(ReloadSessionException::class);
+        $this->service->reloadSession(SessionReloadHint::withSubFallback('jti-1', 42, 1700000000));
+    }
+
+    /**
      * The user-level "logged out at" cutoff only guards the sub fallback. A hint
      * whose session is still alive (another device) resumes it even if the user
      * logged out elsewhere after the hint was issued: logout is per session.
@@ -345,9 +429,10 @@ final class AuthServiceReloadSessionTest extends PHPUnitTestCase
                 return $key === 'jti-1' ? 'encrypted-session-id' : '1700000100';
             }
         );
-        $this->mock_cache_service->method('exists')
-            ->with('session.revoked.' . hash('sha256', 'decrypted-session-id'))
-            ->willReturn(false);
+        $this->mock_cache_service->method('exists')->willReturn(false);
+        $principal = new Principal();
+        $principal->setState([42, 1700000000, 'opbs-device-b']);
+        $this->mock_principal_service->method('get')->willReturn($principal);
         $this->crypt_mock->shouldReceive('decrypt')->with('encrypted-session-id')->andReturn('decrypted-session-id');
         $this->session_mock->shouldReceive('getId')->andReturn('former-session-id');
         $this->session_mock->shouldReceive('setId')->with('decrypted-session-id')->once();

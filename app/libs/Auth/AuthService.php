@@ -586,6 +586,14 @@ final class AuthService extends AbstractService implements IAuthService
      * Marks the current session as void. The marker is keyed by a hash of the
      * session id (Crypt::encrypt() uses a random IV, two encryptions of the same
      * id never match) so reloadSession() can find it.
+     *
+     * The session id can rotate without destroying the old one (Session::regenerate(),
+     * e.g. on a password change): an id_token minted before the rotation keeps
+     * pointing at the old id, which has no marker and still holds its data. The
+     * principal's op_browser_state travels with the session data across rotations
+     * and is unique per login, so a second marker keyed by it voids every id this
+     * browser session ever had, and none of the user's other devices.
+     * Must run before the principal is cleared.
      */
     public function invalidateSession(): void
     {
@@ -595,6 +603,16 @@ final class AuthService extends AbstractService implements IAuthService
             '1',
             self::REVOCATION_MARKER_TTL
         );
+
+        $op_browser_state = $this->principal_service->get()->getOPBrowserState();
+        if (!empty($op_browser_state)) {
+            $this->cache_service->setSingleValue
+            (
+                self::browserRevocationKey($op_browser_state),
+                '1',
+                self::REVOCATION_MARKER_TTL
+            );
+        }
     }
 
     /**
@@ -617,6 +635,11 @@ final class AuthService extends AbstractService implements IAuthService
     private static function sessionRevocationKey(string $session_id): string
     {
         return 'session.revoked.' . hash('sha256', $session_id);
+    }
+
+    private static function browserRevocationKey(string $op_browser_state): string
+    {
+        return 'session.browser.revoked.' . hash('sha256', $op_browser_state);
     }
 
     private static function userLogoutKey(int $user_id): string
@@ -864,8 +887,16 @@ final class AuthService extends AbstractService implements IAuthService
         try {
             Session::setId($cached_session_id);
             Session::start();
+            $principal = $this->principal_service->get();
+            // the hint's session id may be a former id of a browser session that logged
+            // out after rotating it (see invalidateSession()): its data is still there
+            $op_browser_state = $principal->getOPBrowserState();
+            if (!empty($op_browser_state) && $this->cache_service->exists(self::browserRevocationKey($op_browser_state))) {
+                Log::warning("AuthService::reloadSession the browser session was marked as void");
+                throw new ReloadSessionException('session was marked as void!');
+            }
             if (!Auth::check()) {
-                $session_user_id = $this->principal_service->get()->getUserId();
+                $session_user_id = $principal->getUserId();
                 Log::debug(sprintf("AuthService::reloadSession user_id %s", $session_user_id));
                 $user = $this->getUserById($session_user_id);
                 if (is_null($user))

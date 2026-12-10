@@ -31,6 +31,7 @@ use jws\JWSFactory;
 use jwt\impl\JWTClaimSet;
 use LaravelDoctrine\ORM\Facades\EntityManager;
 use OAuth2\OAuth2Protocol;
+use OAuth2\Services\IPrincipalService;
 use utils\factories\BasicJWTFactory;
 use utils\json_types\JsonValue;
 use utils\json_types\NumericDate;
@@ -309,6 +310,9 @@ final class OIDCColdSessionReloadTest extends OpenStackIDBaseTestCase
     private function mintIdTokenHint(): string
     {
         $this->be($this->user);
+        // what a real login registers (AuthService::loginUser): the session's principal
+        // carries the op_browser_state that identifies this browser session across id rotations
+        app(IPrincipalService::class)->register($this->user->getId(), time());
         Session::put("openid.authorization.response", IAuthService::AuthorizationResponse_AllowOnce);
 
         $this->action("POST", "OAuth2\OAuth2ProviderController@auth", $this->authorizeParams());
@@ -365,6 +369,53 @@ final class OIDCColdSessionReloadTest extends OpenStackIDBaseTestCase
         // the jti mapping the cold-session reload resolves expires with the token, never later
         $ttl = app(ICacheService::class)->ttl($claims->getJWTID()->getValue());
         $this->assertLessThanOrEqual(OAuth2Protocol::MaxIdTokenLifetime, $ttl);
+    }
+
+    /**
+     * The session id can rotate WITHOUT destroying the old one (UserService::update
+     * does Session::regenerate() on a password change): an id_token minted before
+     * the rotation keeps pointing at the old id, whose data is still in the store.
+     * Logging out on the new id must still revoke that hint.
+     */
+    public function testLogoutRevokesIdTokenHintMintedBeforeSessionIdRotation()
+    {
+        $id_token_hint = $this->mintIdTokenHint();
+
+        $jti = BasicJWTFactory::build($id_token_hint)->getClaimSet()->getJWTID()->getValue();
+        $minted_session_id = Crypt::decrypt(app(ICacheService::class)->getSingleValue($jti));
+
+        // back on the browser session the hint was minted on, which then rotates its id
+        Session::save();
+        Session::setId($minted_session_id);
+        Session::start();
+        $this->be($this->user);
+        Session::regenerate(); // destroy = false: the old id keeps its data
+        Session::save();
+        $rotated_session_id = Session::getId();
+        $this->assertNotEquals($minted_session_id, $rotated_session_id);
+        $this->assertNotEmpty(
+            Session::getHandler()->read($minted_session_id),
+            'precondition: the id the hint points at still holds the session data'
+        );
+
+        // the user logs out on the rotated id
+        app(IAuthService::class)->logout();
+        $this->assertNotEmpty(
+            Session::getHandler()->read($minted_session_id),
+            'precondition: logout only destroys the id it ran on, not the former one'
+        );
+
+        $this->startColdSession();
+
+        $params = $this->authorizeParams();
+        $params[OAuth2Protocol::OAuth2Protocol_IDTokenHint] = $id_token_hint;
+
+        $response = $this->action("POST", "OAuth2\OAuth2ProviderController@auth", $params);
+
+        $this->assertResponseStatus(302);
+        $this->assertTrue(str_contains($response->getTargetUrl(), '/auth/login'),
+            sprintf('an id_token_hint minted before the id rotation must require login after logout, got %s', $response->getTargetUrl()));
+        $this->assertFalse(Auth::check(), 'an id_token_hint minted before the id rotation must not authenticate anyone');
     }
 
     /**

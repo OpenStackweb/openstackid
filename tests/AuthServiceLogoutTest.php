@@ -17,6 +17,7 @@ use Auth\AuthService;
 use Auth\Repositories\IUserRepository;
 use Mockery;
 use Mockery\Adapter\Phpunit\MockeryPHPUnitIntegration;
+use OAuth2\Models\Principal;
 use OAuth2\Services\IPrincipalService;
 use OAuth2\Services\ISecurityContextService;
 use OpenId\Services\IUserService;
@@ -79,6 +80,11 @@ final class AuthServiceLogoutTest extends PHPUnitTestCase
         // Log calls are always allowed
         $this->log_mock->shouldReceive('debug')->zeroOrMoreTimes();
         $this->log_mock->shouldReceive('debug_msg')->zeroOrMoreTimes();
+
+        // the principal of the session being logged out (invalidateSession() reads its op_browser_state)
+        $principal = new Principal();
+        $principal->setState([42, 1700000000, 'opbs-1']);
+        $this->mock_principal_service->method('get')->willReturn($principal);
 
         $this->service = new AuthService(
             $mock_user_repository,
@@ -233,16 +239,22 @@ final class AuthServiceLogoutTest extends PHPUnitTestCase
             return 'original-session-id';
         });
 
+        $marker_keys = [];
         $this->mock_cache_service
-            ->expects($this->once())
+            ->expects($this->atLeastOnce())
             ->method('setSingleValue')
-            ->with('session.revoked.' . hash('sha256', 'original-session-id'), '1', $this->anything());
+            ->willReturnCallback(function ($key) use (&$marker_keys) {
+                $marker_keys[] = $key;
+                return true;
+            });
 
         $this->session_mock->shouldReceive('invalidate')->once()->andReturnUsing(function () use (&$session_id_captured) {
             $this->assertTrue($session_id_captured, 'Session::invalidate() was called before Session::getId()');
         });
 
         $this->service->logout();
+
+        $this->assertContains('session.revoked.' . hash('sha256', 'original-session-id'), $marker_keys);
     }
 
     /**
@@ -335,6 +347,12 @@ final class AuthServiceLogoutTest extends PHPUnitTestCase
         $this->assertSame('1', $this->cache_writes[$session_key][0]);
         // the TTL is the cap of OAuth2.IdToken.Lifetime: no accepted id_token outlives the marker
         $this->assertSame(\OAuth2\OAuth2Protocol::MaxIdTokenLifetime, $this->cache_writes[$session_key][1]);
+
+        // the browser marker voids every id this browser session had (see invalidateSession())
+        $browser_key = 'session.browser.revoked.' . hash('sha256', 'opbs-1');
+        $this->assertArrayHasKey($browser_key, $this->cache_writes);
+        $this->assertSame('1', $this->cache_writes[$browser_key][0]);
+        $this->assertSame(\OAuth2\OAuth2Protocol::MaxIdTokenLifetime, $this->cache_writes[$browser_key][1]);
 
         $this->assertArrayHasKey('user.logged_out_at.42', $this->cache_writes);
         $this->assertEqualsWithDelta(time(), (int)$this->cache_writes['user.logged_out_at.42'][0], 5);
