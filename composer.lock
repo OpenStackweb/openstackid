@@ -4,7 +4,7 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "7bf38c020d472c855e6ba60578966f0a",
+    "content-hash": "1149bc55448fbd9707b1cd40507a7e10",
     "packages": [
         {
             "name": "aws/aws-crt-php",
@@ -7652,16 +7652,16 @@
         },
         {
             "name": "socialiteproviders/apple",
-            "version": "5.12.0",
+            "version": "6.1.0",
             "source": {
                 "type": "git",
                 "url": "https://github.com/SocialiteProviders/Apple.git",
-                "reference": "bd89d1202d429770c537a01306b11a20139a7be0"
+                "reference": "af08a49f3290f866caae08f08287c37a939eb110"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/SocialiteProviders/Apple/zipball/bd89d1202d429770c537a01306b11a20139a7be0",
-                "reference": "bd89d1202d429770c537a01306b11a20139a7be0",
+                "url": "https://api.github.com/repos/SocialiteProviders/Apple/zipball/af08a49f3290f866caae08f08287c37a939eb110",
+                "reference": "af08a49f3290f866caae08f08287c37a939eb110",
                 "shasum": ""
             },
             "require": {
@@ -7719,7 +7719,7 @@
                 "issues": "https://github.com/socialiteproviders/providers/issues",
                 "source": "https://github.com/socialiteproviders/providers"
             },
-            "time": "2026-09-05T01:53:56+00:00"
+            "time": "2026-09-19T11:35:12+00:00"
         },
         {
             "name": "socialiteproviders/auth0",
@@ -14548,7 +14548,7 @@
     ],
     "aliases": [],
     "minimum-stability": "dev",
-    "stability-flags": {},
+    "stability-flags": [],
     "prefer-stable": true,
     "prefer-lowest": false,
     "platform": {
@@ -14557,6 +14557,6 @@
         "ext-openssl": "*",
         "ext-pdo": "*"
     },
-    "platform-dev": {},
-    "plugin-api-version": "2.9.0"
+    "platform-dev": [],
+    "plugin-api-version": "2.6.0"
 }
