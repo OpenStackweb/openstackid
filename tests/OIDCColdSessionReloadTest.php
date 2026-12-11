@@ -922,4 +922,79 @@ final class OIDCColdSessionReloadTest extends OpenStackIDBaseTestCase
             sprintf('a session without principal must not be restored from a hint, got %s', $url));
         $this->assertFalse(Auth::check());
     }
+
+    /**
+     * A session restored by the remember me cookie gets a code without max_age; the id_token
+     * minted on the back channel is later presented as hint from a cold session with max_age.
+     * The restoration time the code carries is not an authentication: the hint's session keeps
+     * that provenance through the code exchange, and the request must sign in.
+     */
+    public function testMaxAgeOnTheHintOfARememberMeSessionMakesTheUserSignIn()
+    {
+        app(ICacheService::class)->delete('user.logged_out_at.' . $this->user->getId());
+        Session::save();
+        Session::setId(Str::random(40));
+        Session::start();
+        Session::flush();
+        Auth::forgetGuards();
+        app(IAuthService::class)->loginUser($this->user, true);
+        $recaller_name = Auth::guard()->getRecallerName();
+        $recaller = null;
+        foreach (\Illuminate\Support\Facades\Cookie::getQueuedCookies() as $cookie)
+            if ($cookie->getName() === $recaller_name) $recaller = $cookie->getValue();
+        $this->assertNotEmpty($recaller, 'precondition: the remember me cookie is set');
+
+        // the session expires; only the cookie is left; authorize WITHOUT max_age
+        Session::save();
+        Session::setId(Str::random(40));
+        Session::start();
+        Session::flush();
+        Auth::forgetGuards();
+        Session::put("openid.authorization.response", IAuthService::AuthorizationResponse_AllowOnce);
+        $this->call('GET', action("OAuth2\\OAuth2ProviderController@auth"), $this->authorizeParams(), [
+            $recaller_name => encrypt(\Illuminate\Cookie\CookieValuePrefix::create($recaller_name, app('encrypter')->getKey()) . $recaller, false),
+        ]);
+        $this->assertTrue(Auth::viaRemember(), 'precondition: signed in through the remember me cookie');
+        parse_str(parse_url($this->response->getTargetUrl(), PHP_URL_QUERY), $query);
+        $this->assertNotEmpty($query['code'] ?? null, 'must return an auth code');
+
+        // the RP exchanges the code on the back channel
+        $this->startColdSession();
+        $response = $this->action("POST", "OAuth2\\OAuth2ProviderController@token",
+            [
+                'code'         => $query['code'],
+                'redirect_uri' => self::RedirectUri,
+                'grant_type'   => OAuth2Protocol::OAuth2Protocol_GrantType_AuthCode,
+            ],
+            [], [], [],
+            ["HTTP_Authorization" => " Basic " . base64_encode(self::ClientId . ':' . self::ClientSecret)]);
+        $this->assertResponseStatus(200);
+        $id_token_hint = json_decode($response->getContent())->id_token;
+        $jwt = BasicJWTFactory::build($id_token_hint);
+        if ($jwt instanceof IJWE) {
+            $recipient_key = RSAJWKFactory::build
+            (
+                new RSAJWKPEMPrivateKeySpecification
+                (
+                    TestSeeder::$client_private_key_1,
+                    RSAJWKPEMPrivateKeySpecification::WithoutPassword,
+                    $jwt->getJOSEHeader()->getAlgorithm()->getString()
+                )
+            );
+            $recipient_key->setKeyUse(JSONWebKeyPublicKeyUseValues::Encryption)->setId('recipient_public_key');
+            $jwt->setRecipientKey($recipient_key);
+            $id_token_hint = $jwt->getPlainText();
+        }
+
+        // the hint comes back from a cold session, now with max_age
+        $this->startColdSession();
+        Auth::forgetGuards();
+        $params = $this->authorizeParams();
+        $params[OAuth2Protocol::OAuth2Protocol_IDTokenHint] = $id_token_hint;
+        $params[OAuth2Protocol::OAuth2Protocol_MaxAge] = 3600;
+        $url = $this->action("POST", "OAuth2\\OAuth2ProviderController@auth", $params)->getTargetUrl();
+        $this->assertStringNotContainsString('code=', $url,
+            sprintf('max_age must not be satisfied by a remember me restoration, got %s', $url));
+        $this->assertStringContainsString('/auth/login', $url);
+    }
 }

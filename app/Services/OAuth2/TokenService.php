@@ -343,7 +343,8 @@ final class TokenService extends AbstractService implements ITokenService
                 $this->principal_service->get()->getAuthTime(),
                 $prompt,
                 $request->getCodeChallenge(),
-                $request->getCodeChallengeMethod()
+                $request->getCodeChallengeMethod(),
+                $this->principal_service->get()->isRecalled()
             )
         );
 
