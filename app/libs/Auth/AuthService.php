@@ -922,6 +922,7 @@ final class AuthService extends AbstractService implements IAuthService
     public function reloadSession(SessionReloadHint $hint): void
     {
         $former_session_id = Session::getId();
+        $former_session = Session::all();
         $jti = $hint->getJti();
         Log::debug(sprintf("AuthService::reloadSession jti %s", $jti));
         $session_id = $this->cache_service->getSingleValue($jti);
@@ -975,8 +976,7 @@ final class AuthService extends AbstractService implements IAuthService
         }
         catch (ReloadSessionException $ex) {
             Log::warning(sprintf("AuthService::reloadSession ex %s", $ex->getMessage()));
-            Session::setId($former_session_id);
-            Session::start();
+            self::restoreCallerSession($former_session_id, $former_session);
             if($hint->allowsSubFallback()) {
                 $this->loginFromReloadHint($hint);
                 return;
@@ -986,10 +986,25 @@ final class AuthService extends AbstractService implements IAuthService
         catch (\Throwable $ex) {
             // Any non-ReloadSessionException failure (e.g. a DB error inside
             // getUserById()) must still leave the caller's real session intact.
-            Session::setId($former_session_id);
-            Session::start();
+            self::restoreCallerSession($former_session_id, $former_session);
             throw $ex;
         }
+    }
+
+    /**
+     * Puts the caller's session back after a cached session was started on it. Not
+     * Session::setId() + Session::start(): start() merges what it reads from the store into
+     * the attributes already loaded (array_replace), so the caller's session would keep the
+     * cached session's guard login key, principal and security context, and be signed in
+     * through a session that was just rejected.
+     * @param string $session_id
+     * @param array $attributes the caller's session attributes, taken before the switch
+     */
+    private static function restoreCallerSession(string $session_id, array $attributes): void
+    {
+        Session::setId($session_id);
+        Session::flush();
+        Session::put($attributes);
     }
 
     /**
