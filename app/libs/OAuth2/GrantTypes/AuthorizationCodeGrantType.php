@@ -283,11 +283,21 @@ class AuthorizationCodeGrantType extends InteractiveGrantType
                 }
             }
 
-            $this->principal_service->register
-            (
-                $auth_code->getUserId(),
-                $auth_code->getAuthTime()
-            );
+            // the session this exchange runs on is the one an id_token_hint of the token maps to:
+            // it keeps whether auth_time is an authentication or a remember me restoration, or a
+            // max_age request replaying the hint would take the restoration for a sign-in
+            if ($auth_code->isAuthTimeRecalled())
+                $this->principal_service->registerRecalled
+                (
+                    $auth_code->getUserId(),
+                    $auth_code->getAuthTime()
+                );
+            else
+                $this->principal_service->register
+                (
+                    $auth_code->getUserId(),
+                    $auth_code->getAuthTime()
+                );
 
             $response = OAuth2AccessTokenResponseFactory::build
             (

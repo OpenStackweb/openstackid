@@ -107,6 +107,13 @@ class AuthorizationCode extends Token
      */
     private $auth_time;
 
+    /**
+     * Whether auth_time is the time a "remember me" cookie restored the session rather than an
+     * authentication: the principal of the session the code is exchanged on keeps that provenance.
+     * @var bool
+     */
+    private $auth_time_recalled = false;
+
     const Length = 128;
 
     public function __construct()
@@ -151,7 +158,8 @@ class AuthorizationCode extends Token
         $auth_time = -1,
         $prompt = null,
         $code_challenge = null,
-        $code_challenge_method = null
+        $code_challenge_method = null,
+        $auth_time_recalled = false
     )
     {
         $instance = new self();
@@ -174,6 +182,7 @@ class AuthorizationCode extends Token
         $instance->prompt = $prompt;
         $instance->code_challenge = $code_challenge;
         $instance->code_challenge_method = $code_challenge_method;
+        $instance->auth_time_recalled = (bool)$auth_time_recalled;
 
         return $instance;
     }
@@ -206,6 +215,8 @@ class AuthorizationCode extends Token
         $instance->response_type = $payload['response_type'] ?? null;
         $instance->requested_auth_time = $payload['requested_auth_time'] ?? null;;
         $instance->auth_time = $payload['auth_time'] ?? null;
+        // absent on codes issued before the field existed, or reloaded from a token payload
+        $instance->auth_time_recalled = boolval($payload['auth_time_recalled'] ?? false);
         $instance->prompt = $payload['prompt'] ?? null;
         $instance->code_challenge = $payload['code_challenge'] ?? null;
         $instance->code_challenge_method = $payload['code_challenge_method'] ?? null;
@@ -302,6 +313,14 @@ class AuthorizationCode extends Token
         return $this->auth_time;
     }
 
+    /**
+     * @return bool
+     */
+    public function isAuthTimeRecalled(): bool
+    {
+        return $this->auth_time_recalled;
+    }
+
     public function toJSON()
     {
         return '{}';
@@ -338,6 +357,7 @@ class AuthorizationCode extends Token
             'response_type' => $this->getResponseType(),
             'requested_auth_time' => $this->isAuthTimeRequested(),
             'auth_time' => $this->getAuthTime(),
+            'auth_time_recalled' => (int)$this->isAuthTimeRecalled(),
             'prompt' => $this->getPrompt(),
             'code_challenge' => $this->getCodeChallenge(),
             'code_challenge_method' => $this->getCodeChallengeMethod(),
@@ -363,6 +383,7 @@ class AuthorizationCode extends Token
             'response_type',
             'requested_auth_time',
             'auth_time',
+            'auth_time_recalled',
             'prompt',
             'code_challenge',
             'code_challenge_method',
