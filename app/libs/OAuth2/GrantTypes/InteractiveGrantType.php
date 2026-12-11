@@ -883,7 +883,14 @@ abstract class InteractiveGrantType extends AbstractGrantType
         if($this->shouldForceReLogin($request, $client))
         {
             Log::warning("InteractiveGrant::mustAuthenticateUser: shouldForceReLogin");
-            $this->auth_service->logout(false);
+            // A session the remember me cookie restored must authenticate here (max_age), but
+            // it is not a sign-out: logout() would cycle the remember me token, voiding the
+            // cookie on the user's other devices.
+            // Before restored sessions registered a principal they never reached this point.
+            if ($this->principal_service->get()->isRecalled())
+                $this->auth_service->logoutCurrentDevice(false);
+            else
+                $this->auth_service->logout(false);
             return true;
         }
 

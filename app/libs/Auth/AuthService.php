@@ -595,6 +595,26 @@ final class AuthService extends AbstractService implements IAuthService
     public function logout(bool $clear_security_ctx = true): void
     {
         Log::debug("AuthService::logout");
+        $this->endSession($clear_security_ctx, fn() => Auth::logout());
+    }
+
+    /**
+     * @param bool $clear_security_ctx
+     * @return void
+     */
+    public function logoutCurrentDevice(bool $clear_security_ctx = true): void
+    {
+        Log::debug("AuthService::logoutCurrentDevice");
+        $this->endSession($clear_security_ctx, fn() => Auth::logoutCurrentDevice());
+    }
+
+    /**
+     * @param bool $clear_security_ctx
+     * @param callable $guard_logout signs the guard out (Auth::logout() or Auth::logoutCurrentDevice())
+     * @return void
+     */
+    private function endSession(bool $clear_security_ctx, callable $guard_logout): void
+    {
         $current_user = $this->getCurrentUser();
         // check if we have user on session
         if (!is_null($current_user)) {
@@ -613,7 +633,7 @@ final class AuthService extends AbstractService implements IAuthService
         $this->principal_service->clear();
         if ($clear_security_ctx)
             $this->security_context_service->clear();
-        Auth::logout();
+        $guard_logout();
         // put in past
         Cookie::queue
         (

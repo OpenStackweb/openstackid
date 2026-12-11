@@ -571,6 +571,9 @@ final class OIDCColdSessionReloadTest extends OpenStackIDBaseTestCase
         foreach (\Illuminate\Support\Facades\Cookie::getQueuedCookies() as $cookie)
             if ($cookie->getName() === $recaller_name) $recaller = $cookie->getValue();
         $this->assertNotEmpty($recaller, 'precondition: the remember me cookie is set');
+        EntityManager::clear();
+        $remember_token = EntityManager::getRepository(User::class)->find($this->user->getId())->getRememberToken();
+        $this->assertNotEmpty($remember_token, 'precondition: the user has a remember me token');
 
         // the session expires: a new, empty one, only the remember me cookie is left; the RP
         // asks for a recent authentication, which the cookie restoration is not
@@ -591,6 +594,15 @@ final class OIDCColdSessionReloadTest extends OpenStackIDBaseTestCase
         $this->assertStringNotContainsString('code=', $target,
             sprintf('max_age must not be satisfied by the remember me cookie, got %s', $target));
         $this->assertStringContainsString('/auth/login', $target);
+
+        // asking to authenticate here is not a sign-out: the remember me token is not
+        // cycled, so the user's other devices keep their remember me cookie
+        EntityManager::clear();
+        $this->assertSame(
+            $remember_token,
+            EntityManager::getRepository(User::class)->find($this->user->getId())->getRememberToken(),
+            'max_age on a remember me session must not void the remember me cookie of the other devices'
+        );
     }
 
     /**

@@ -367,6 +367,29 @@ final class AuthServiceLogoutTest extends PHPUnitTestCase
     }
 
     /**
+     * logoutCurrentDevice() ends the session like logout(), but signs the guard out of
+     * this device only (Auth::logoutCurrentDevice(): no remember token cycle, no Logout event).
+     */
+    public function testLogoutCurrentDeviceSignsOutThisDeviceOnly(): void
+    {
+        $this->mockAuthenticatedUser();
+        $this->expectSessionInvalidation();
+        $this->mock_principal_service->expects($this->once())->method('clear');
+        $this->mock_security_context_service->expects($this->never())->method('clear');
+        $this->auth_mock->shouldReceive('logoutCurrentDevice')->once();
+        $this->auth_mock->shouldNotReceive('logout');
+        $this->config_mock->shouldReceive('get')->with('session.path')->andReturn('/');
+        $this->config_mock->shouldReceive('get')->with('session.domain')->andReturn('.example.com');
+        $this->cookie_mock->shouldReceive('queue')->once();
+        $this->expectSessionInvalidate();
+
+        $this->service->logoutCurrentDevice(false);
+
+        $this->assertArrayHasKey('session.revoked.' . hash('sha256', 'test-session-id'), $this->cache_writes);
+        $this->assertArrayNotHasKey('user.logged_out_at.42', $this->cache_writes);
+    }
+
+    /**
      * signOut() of a guest writes no user marker.
      */
     public function testSignOutOfGuestWritesNoUserMarker(): void
