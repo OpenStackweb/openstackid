@@ -63,6 +63,7 @@ function DrawerComponent() {
                             {menuConfig.settingsText}
                         </Button>
                     </ListItem>
+                    {menuConfig.canAccessOAuth2Console &&
                     <ListItem>
                         <Button aria-controls="oauth-menu"
                                 aria-haspopup="true"
@@ -79,9 +80,13 @@ function DrawerComponent() {
                         >
                             <MenuItem
                                 onClick={() => goTo(`${menuConfig.oauthAppsURL}`)}>{menuConfig.oauthAppsText}</MenuItem>
-                            <MenuItem
-                                onClick={() => goTo(`${menuConfig.oauthGrantsURL}`)}>{menuConfig.oauthGrantsText}</MenuItem>
                         </Menu>
+                    </ListItem>
+                    }
+                    <ListItem>
+                        <Button onClick={() => goTo(`${menuConfig.oauthGrantsURL}`)}>
+                            {menuConfig.oauthGrantsText}
+                        </Button>
                     </ListItem>
                     {(menuConfig.isOAuth2ServerAdmin || menuConfig.isOpenIdServerAdmin || menuConfig.isSuperAdmin) &&
                         <>
