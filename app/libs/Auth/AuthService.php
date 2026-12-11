@@ -53,6 +53,15 @@ use Utils\Services\ICacheService;
  */
 final class AuthService extends AbstractService implements IAuthService
 {
+
+    /**
+     * TTL of the logout revocation markers. It must outlive any id_token an RP can
+     * still hold: OAuth2.IdToken.Lifetime is admin configurable (1h by default) but
+     * the admin form caps it at OAuth2Protocol::MaxIdTokenLifetime, so that cap is the TTL.
+     * An id_token issued before that cap existed with a longer lifetime is not covered.
+     */
+    private const REVOCATION_MARKER_TTL = OAuth2Protocol::MaxIdTokenLifetime;
+
     /**
      * @var IPrincipalService
      */
@@ -285,6 +294,7 @@ final class AuthService extends AbstractService implements IAuthService
             $user = $this->resolveOTPUser($otp);
             $this->finalizeRedemption($otp, $user, $client);
             Auth::login($user, $remember);
+            $this->registerPrincipal($user);
             Log::debug(sprintf("AuthService::loginWithOTP user %s logged in.", $user->getId()));
             return $otp;
         });
@@ -327,6 +337,7 @@ final class AuthService extends AbstractService implements IAuthService
 
             $this->finalizeRedemption($otp, $user, $client);
             Auth::login($user, $remember);
+            $this->registerPrincipal($user);
             $this->rememberAccount($user);
             Log::debug(sprintf("AuthService::loginWithOTPEnforcing2FA user %s logged in.", $user->getId()));
             return $otp;
@@ -519,9 +530,31 @@ final class AuthService extends AbstractService implements IAuthService
         // Auth::login() is about to invalidate.
         Auth::login($user, $remember);
         $this->rememberAccount($user);
+        $this->registerPrincipal($user);
+    }
 
+    /**
+     * @param User $user
+     * @return void
+     */
+    public function registerPrincipal(User $user): void
+    {
         $this->principal_service->clear();
         $this->principal_service->register
+        (
+            $user->getId(),
+            time()
+        );
+    }
+
+    /**
+     * @param User $user
+     * @return void
+     */
+    public function registerRecalledPrincipal(User $user): void
+    {
+        $this->principal_service->clear();
+        $this->principal_service->registerRecalled
         (
             $user->getId(),
             time()
@@ -544,12 +577,44 @@ final class AuthService extends AbstractService implements IAuthService
     }
 
     /**
+     * @return void
+     */
+    public function signOut(): void
+    {
+        Log::debug("AuthService::signOut");
+        $current_user = $this->getCurrentUser();
+        if (!is_null($current_user))
+            $this->markUserLoggedOut($current_user->getId());
+        $this->logout();
+    }
+
+    /**
      * @param bool $clear_security_ctx
      * @return void
      */
     public function logout(bool $clear_security_ctx = true): void
     {
         Log::debug("AuthService::logout");
+        $this->endSession($clear_security_ctx, fn() => Auth::logout());
+    }
+
+    /**
+     * @param bool $clear_security_ctx
+     * @return void
+     */
+    public function logoutCurrentDevice(bool $clear_security_ctx = true): void
+    {
+        Log::debug("AuthService::logoutCurrentDevice");
+        $this->endSession($clear_security_ctx, fn() => Auth::logoutCurrentDevice());
+    }
+
+    /**
+     * @param bool $clear_security_ctx
+     * @param callable $guard_logout signs the guard out (Auth::logout() or Auth::logoutCurrentDevice())
+     * @return void
+     */
+    private function endSession(bool $clear_security_ctx, callable $guard_logout): void
+    {
         $current_user = $this->getCurrentUser();
         // check if we have user on session
         if (!is_null($current_user)) {
@@ -568,7 +633,7 @@ final class AuthService extends AbstractService implements IAuthService
         $this->principal_service->clear();
         if ($clear_security_ctx)
             $this->security_context_service->clear();
-        Auth::logout();
+        $guard_logout();
         // put in past
         Cookie::queue
         (
@@ -584,23 +649,73 @@ final class AuthService extends AbstractService implements IAuthService
         );
 
         // Flush all session data and regenerate the session ID to ensure no stale
-        // data survives (OAuth2 memento, OpenID auth context, authorization responses, etc.)
+        // data survives (OAuth2 memento, OpenID auth context, authorization responses, etc.).
+        // invalidate() regenerates with destroy=true: the old session id's data is
+        // removed from the store, so it can't be resumed through an id_token_hint.
         // The flush also wipes the session-backed security context, so when the
         // caller asked to keep it (clear_security_ctx = false - the prompt=login
         // re-authentication path, which needs the requested-user id to show the
         // login hint on the login screen) it is captured first and re-saved
         // after the session ID is regenerated.
         $preserved_security_ctx = $clear_security_ctx ? null : $this->security_context_service->get();
-        Session::flush();
-        Session::regenerate();
+        Session::invalidate();
         if (!is_null($preserved_security_ctx))
             $this->security_context_service->save($preserved_security_ctx);
     }
 
+    /**
+     * Marks the current session as void. The marker is keyed by a hash of the
+     * session id (Crypt::encrypt() uses a random IV, two encryptions of the same
+     * id never match) so reloadSession() can find it.
+     */
     public function invalidateSession(): void
     {
-        $session_id = Crypt::encrypt(Session::getId());
-        $this->cache_service->addSingleValue($session_id . "invalid", $session_id);
+        $this->cache_service->setSingleValue
+        (
+            self::sessionRevocationKey(Session::getId()),
+            '1',
+            self::REVOCATION_MARKER_TTL
+        );
+    }
+
+    /**
+     * Records "now" as the moment the user signed out: no session or id_token_hint
+     * whose authentication happened at or before it can be restored or log the user
+     * back in (see reloadSession() and loginFromReloadHint()). It is per user, so a
+     * sign-out also revokes the hints of the user's other sessions and devices.
+     * Only signOut() writes it: the internal logout() calls (prompt=login, max_age,
+     * account switch, a failed id_token_hint) end this session only. Written by them,
+     * a re-authentication on one device, or a stale hint presented on another, would
+     * move the cutoff past sessions the user signed in to after the real sign-out.
+     * @param int $user_id
+     */
+    private function markUserLoggedOut(int $user_id): void
+    {
+        $this->cache_service->setSingleValue
+        (
+            self::userLogoutKey($user_id),
+            (string)time(),
+            self::REVOCATION_MARKER_TTL
+        );
+    }
+
+    /**
+     * Whether the user logged out at or after $auth_time (see markUserLoggedOut()).
+     */
+    private function userLoggedOutSince(int $user_id, int $auth_time): bool
+    {
+        $logged_out_at = $this->cache_service->getSingleValue(self::userLogoutKey($user_id));
+        return !empty($logged_out_at) && $auth_time <= intval($logged_out_at);
+    }
+
+    private static function sessionRevocationKey(string $session_id): string
+    {
+        return 'session.revoked.' . hash('sha256', $session_id);
+    }
+
+    private static function userLogoutKey(int $user_id): string
+    {
+        return 'user.logged_out_at.' . $user_id;
     }
 
     /**
@@ -807,6 +922,7 @@ final class AuthService extends AbstractService implements IAuthService
     public function reloadSession(SessionReloadHint $hint): void
     {
         $former_session_id = Session::getId();
+        $former_session = Session::all();
         $jti = $hint->getJti();
         Log::debug(sprintf("AuthService::reloadSession jti %s", $jti));
         $session_id = $this->cache_service->getSingleValue($jti);
@@ -821,20 +937,52 @@ final class AuthService extends AbstractService implements IAuthService
             throw new ReloadSessionException('session not found!');
         }
 
-        if ($this->cache_service->exists($session_id . "invalid")) {
-            // session was marked as void, check if we are authenticated
-            if (!Auth::check()) {
-                Session::setId($former_session_id);
-                Session::start();
-                throw new ReloadSessionException('user not found!');
-            }
+        try {
+            $cached_session_id = Crypt::decrypt($session_id);
+        } catch (\Throwable $ex) {
+            Log::warning(sprintf("AuthService::reloadSession ex %s", $ex->getMessage()));
+            throw new ReloadSessionException('session not found!');
         }
 
+        if ($this->cache_service->exists(self::sessionRevocationKey($cached_session_id))) {
+            // session was marked as void (logout): never resume it, and never
+            // fall back to the sub either, the user logged out.
+            Log::warning("AuthService::reloadSession session was marked as void");
+            throw new ReloadSessionException('session was marked as void!');
+        }
+
+        // set when the cached session's own authentication predates the user's sign-out
+        $revoked = false;
+
         try {
-            Session::setId(Crypt::decrypt($session_id));
+            Session::setId($cached_session_id);
             Session::start();
+            $principal = $this->principal_service->get();
+            // The user logged out after this session's authentication: never restore it.
+            // The session marker above only covers the id that was current at logout. This
+            // also covers a former id of the same browser session (Session::regenerate()
+            // without destroy, e.g. on a password change, leaves the old id's data in the
+            // store), the token endpoint's back-channel session an authorization code flow
+            // id_token maps to, and the user's other sessions.
+            $session_user_id = $principal->getUserId();
+            // A session without a principal (a social / OTP / registration sign-in from before
+            // they registered it) has no user id nor auth_time to compare with the cutoff, but its
+            // guard login key can still authenticate it below: never restore it from a hint. The
+            // sub fallback, if the hint allows it, applies the cutoff with the hint's auth_time.
+            if ($session_user_id <= 0) {
+                Log::warning("AuthService::reloadSession the session has no principal");
+                throw new ReloadSessionException('session has no principal!');
+            }
+            if ($this->userLoggedOutSince($session_user_id, $principal->getAuthTime())) {
+                Log::warning(sprintf("AuthService::reloadSession user %s logged out after the session's authentication", $session_user_id));
+                // terminal, like the session marker: the session records when the user really
+                // authenticated, so the sub fallback must not override it with the hint's iat
+                // (an id_token redeemed or refreshed after the sign-out is issued later than it,
+                // however old the authentication it stems from)
+                $revoked = true;
+                throw new ReloadSessionException('session was marked as void!');
+            }
             if (!Auth::check()) {
-                $session_user_id = $this->principal_service->get()->getUserId();
                 Log::debug(sprintf("AuthService::reloadSession user_id %s", $session_user_id));
                 $user = $this->getUserById($session_user_id);
                 if (is_null($user))
@@ -844,9 +992,8 @@ final class AuthService extends AbstractService implements IAuthService
         }
         catch (ReloadSessionException $ex) {
             Log::warning(sprintf("AuthService::reloadSession ex %s", $ex->getMessage()));
-            Session::setId($former_session_id);
-            Session::start();
-            if($hint->allowsSubFallback()) {
+            self::restoreCallerSession($former_session_id, $former_session);
+            if(!$revoked && $hint->allowsSubFallback()) {
                 $this->loginFromReloadHint($hint);
                 return;
             }
@@ -855,10 +1002,25 @@ final class AuthService extends AbstractService implements IAuthService
         catch (\Throwable $ex) {
             // Any non-ReloadSessionException failure (e.g. a DB error inside
             // getUserById()) must still leave the caller's real session intact.
-            Session::setId($former_session_id);
-            Session::start();
+            self::restoreCallerSession($former_session_id, $former_session);
             throw $ex;
         }
+    }
+
+    /**
+     * Puts the caller's session back after a cached session was started on it. Not
+     * Session::setId() + Session::start(): start() merges what it reads from the store into
+     * the attributes already loaded (array_replace), so the caller's session would keep the
+     * cached session's guard login key, principal and security context, and be signed in
+     * through a session that was just rejected.
+     * @param string $session_id
+     * @param array $attributes the caller's session attributes, taken before the switch
+     */
+    private static function restoreCallerSession(string $session_id, array $attributes): void
+    {
+        Session::setId($session_id);
+        Session::flush();
+        Session::put($attributes);
     }
 
     /**
@@ -874,6 +1036,13 @@ final class AuthService extends AbstractService implements IAuthService
         $user = $this->getUserById($user_id);
         if (is_null($user) || !$user->canLogin())
             throw new ReloadSessionException('user not found!');
+
+        // the user logged out after the hint's authentication: the hint is revoked
+        if ($this->userLoggedOutSince($user_id, $hint->getAuthTime())) {
+            Log::warning(sprintf("AuthService::loginFromReloadHint user %s logged out after the hint was issued", $user_id));
+            throw new ReloadSessionException('session was marked as void!');
+        }
+
         Auth::login($user);
         // Auth::login() alone leaves this session's IDP-specific principal
         // state (user_id/auth_time/op_browser_state) unset - every other

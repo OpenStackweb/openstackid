@@ -33,6 +33,7 @@ use OAuth2\Exceptions\InvalidOAuth2Request;
 use OAuth2\Exceptions\LockedClientException;
 use OAuth2\Exceptions\LoginRequiredException;
 use OAuth2\Exceptions\OAuth2GenericException;
+use App\libs\OAuth2\Exceptions\ReloadSessionException;
 use OAuth2\Exceptions\RecipientKeyNotFoundException;
 use OAuth2\Exceptions\ScopeNotAllowedException;
 use OAuth2\Exceptions\ServerKeyNotFoundException;
@@ -636,7 +637,19 @@ abstract class InteractiveGrantType extends AbstractGrantType
                 ? SessionReloadHint::withSubFallback($jti->getValue(), intval($user_id), $hint_auth_time)
                 : SessionReloadHint::jtiOnly($jti->getValue());
 
-            $this->auth_service->reloadSession($reload_hint);
+            try {
+                $this->auth_service->reloadSession($reload_hint);
+            } catch (ReloadSessionException $ex) {
+                // reloadSession() leaves the caller's own session in place. When that session is
+                // already signed in as the hint's user, the request needs nothing from the hint:
+                // ignore it rather than letting mustAuthenticateUser() log that session out. A
+                // revoked hint (the user signed out, then in again while the RP kept its old
+                // id_token) would otherwise sign the user out of the session they just opened.
+                $logged_user = $this->auth_service->getCurrentUser();
+                if (is_null($user) || is_null($logged_user) || $logged_user->getId() !== $user->getId())
+                    throw $ex;
+                $this->log_service->debug_msg(sprintf("InteractiveGrantType::processUserHint: hint not restored (%s), user %s is signed in on this session", $ex->getMessage(), $logged_user->getId()));
+            }
 
             $request->markParamAsProcessed(OAuth2Protocol::OAuth2Protocol_IDTokenHint);
         }
@@ -765,6 +778,10 @@ abstract class InteractiveGrantType extends AbstractGrantType
     protected function shouldForceReLogin(OAuth2AuthorizationRequest $request, IClient $client)
     {
         $now       = time();
+        // resolve the guard first: a "remember me" cookie signs the user in on the first
+        // Auth::check() of the request, and only then is its principal registered (see
+        // OnUserLogin); read before that, a restored session has no principal at all
+        $this->auth_service->isUserLogged();
         $principal = $this->principal_service->get();
 
         if($request instanceof OAuth2AuthenticationRequest)
@@ -784,11 +801,18 @@ abstract class InteractiveGrantType extends AbstractGrantType
                     $this->security_context_service->get()->setAuthTimeRequired(true)
                 );
 
+                // A session a "remember me" cookie signed in carries the restoration time
+                // as auth_time, not an authentication: it must sign in for max_age too.
                 if
                 (
                     !is_null($principal) &&
-                    $principal->getAuthTime() > 0 &&
-                    ($now - $principal->getAuthTime()) > $max_age
+                    (
+                        $principal->isRecalled() ||
+                        (
+                            $principal->getAuthTime() > 0 &&
+                            ($now - $principal->getAuthTime()) > $max_age
+                        )
+                    )
                 )
                 {
                     if (!$this->canInteractWithEndUser($request))
@@ -872,7 +896,14 @@ abstract class InteractiveGrantType extends AbstractGrantType
         if($this->shouldForceReLogin($request, $client))
         {
             Log::warning("InteractiveGrant::mustAuthenticateUser: shouldForceReLogin");
-            $this->auth_service->logout(false);
+            // A session the remember me cookie restored must authenticate here (max_age), but
+            // it is not a sign-out: logout() would cycle the remember me token, voiding the
+            // cookie on the user's other devices.
+            // Before restored sessions registered a principal they never reached this point.
+            if ($this->principal_service->get()->isRecalled())
+                $this->auth_service->logoutCurrentDevice(false);
+            else
+                $this->auth_service->logout(false);
             return true;
         }
 

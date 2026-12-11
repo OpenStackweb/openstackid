@@ -93,6 +93,27 @@ interface IAuthService
     public function rememberAccount(User $user): void;
 
     /**
+     * Registers this session's principal for a user who just signed in deliberately:
+     * user id, auth_time = now and op_browser_state. Call it right after Auth::login(),
+     * which regenerates the session id. loginUser() and the OTP logins already do it.
+     * The auth_time it records is what the logout cutoff (see reloadSession()), max_age
+     * and the auth_time claim read: a sign-in that skips it looks authenticated at epoch 0.
+     * Not for the silent id_token_hint reload, which keeps the hint's authentication time.
+     * @param User $user
+     * @return void
+     */
+    public function registerPrincipal(User $user): void;
+
+    /**
+     * Registers this session's principal for a user a "remember me" cookie signed in, with
+     * auth_time = now, so the logout cutoff (see reloadSession()) does not treat the session
+     * as authenticated at epoch 0. The principal is marked as recalled: the user did not
+     * authenticate, so a max_age request makes them sign in (see
+     * InteractiveGrantType::shouldForceReLogin()) instead of reporting now as auth_time.
+     */
+    public function registerRecalledPrincipal(User $user): void;
+
+    /**
      * @param OAuth2OTP $otpClaim
      * @param Client|null $client
      * @param bool $remember
@@ -142,10 +163,32 @@ interface IAuthService
     public function clearUserAuthenticationResponse();
 
     /**
+     * Ends this session: the session's id_token_hints can no longer restore it.
+     * For the internal logouts (prompt=login, max_age, account switch, ...): it does
+     * not revoke the hints of the user's other sessions, see signOut().
      * @param bool $clear_security_ctx
      * @return void
      */
     public function logout(bool $clear_security_ctx = true):void;
+
+    /**
+     * Like logout(), but signs out this device only: the user's remember me token is
+     * not cycled (the other devices keep their remember me cookie; this device's is
+     * forgotten); it fires CurrentDeviceLogout instead of Logout.
+     * For a session that must authenticate again here, not a sign-out.
+     * @param bool $clear_security_ctx
+     * @return void
+     */
+    public function logoutCurrentDevice(bool $clear_security_ctx = true):void;
+
+    /**
+     * The user asked to sign out (the logout route, OIDC end-session): logout(), and
+     * every id_token_hint issued to the user before now is revoked, including those of
+     * the user's other sessions and devices. A user who signs in again gets sessions
+     * and hints with a later auth_time, which stay valid.
+     * @return void
+     */
+    public function signOut(): void;
 
     /**
      * @param string $openid

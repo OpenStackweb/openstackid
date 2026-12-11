@@ -30,6 +30,7 @@ final class PrincipalService implements IPrincipalService
     const UserIdParam = 'openstackid.oauth2.principal.user_id';
     const AuthTimeParam = 'openstackid.oauth2.principal.auth_time';
     const OPBrowserState = 'openstackid.oauth2.principal.opbs';
+    const RecalledParam = 'openstackid.oauth2.principal.recalled';
 
     /**
      * @return IPrincipal
@@ -40,6 +41,7 @@ final class PrincipalService implements IPrincipalService
         $user_id = Session::get(self::UserIdParam);
         $auth_time = Session::get(self::AuthTimeParam);
         $op_browser_state = Session::get(self::OPBrowserState);
+        $recalled = (bool)Session::get(self::RecalledParam, false);
 
         Log::debug(sprintf("PrincipalService::get - user_id %s auth_time %s op_browser_state %s", $user_id, $auth_time, $op_browser_state));
 
@@ -62,7 +64,8 @@ final class PrincipalService implements IPrincipalService
             [
                 $user_id,
                 $auth_time,
-                $op_browser_state
+                $op_browser_state,
+                $recalled
             ]
         );
 
@@ -102,6 +105,7 @@ final class PrincipalService implements IPrincipalService
         Log::debug(sprintf("PrincipalService::register user_id %s auth_time %s", $user_id, $auth_time));
         Session::put(self::UserIdParam, $user_id);
         Session::put(self::AuthTimeParam, $auth_time);
+        Session::remove(self::RecalledParam);
         // Maintain a `op_browser_state` cookie along with the `sessionid` cookie that
         // represents the End-User's login state at the OP. If the user is not logged
         $op_browser_state = $this->calculateBrowserState();
@@ -123,6 +127,19 @@ final class PrincipalService implements IPrincipalService
     }
 
     /**
+     * @param int $user_id
+     * @param int $auth_time
+     * @return void
+     */
+    public function registerRecalled($user_id, $auth_time): void
+    {
+        Log::debug(sprintf("PrincipalService::registerRecalled user_id %s auth_time %s", $user_id, $auth_time));
+        $this->register($user_id, $auth_time);
+        Session::put(self::RecalledParam, true);
+        Session::save();
+    }
+
+    /**
      * @return $this
      */
     public function clear()
@@ -131,6 +148,7 @@ final class PrincipalService implements IPrincipalService
         Session::remove(self::UserIdParam);
         Session::remove(self::AuthTimeParam);
         Session::remove(self::OPBrowserState);
+        Session::remove(self::RecalledParam);
         Session::save();
         Cookie::queue
         (
