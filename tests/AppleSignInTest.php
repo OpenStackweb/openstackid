@@ -86,7 +86,10 @@ final class AppleSignInTest extends OpenStackIDBaseTestCase
             'APPLE_REDIRECT_URI' => '/auth/login/apple/callback',
         ];
         foreach (self::EnvKeys as $key) {
-            $this->originalEnv[$key] ??= getenv($key) === false ? null : getenv($key);
+            // a saved null means "was unset": it must survive a second call
+            if (!array_key_exists($key, $this->originalEnv)) {
+                $this->originalEnv[$key] = getenv($key) === false ? null : getenv($key);
+            }
             $this->setEnv($key, $env[$key] ?? null);
         }
         config(['services.apple' => (require base_path('config/services.php'))['apple']]);
