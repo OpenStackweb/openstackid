@@ -997,4 +997,86 @@ final class OIDCColdSessionReloadTest extends OpenStackIDBaseTestCase
             sprintf('max_age must not be satisfied by a remember me restoration, got %s', $url));
         $this->assertStringContainsString('/auth/login', $url);
     }
+
+    /**
+     * The client signs its id_tokens with the IDP's own key (RS512) and has no registered
+     * signature key, so a hint is verified with the server key: this IDP is proven to have
+     * issued it and it gets the sub fallback (the seeded HS512 client never does).
+     */
+    private function makeTheIdpSignTheClientIdTokens(): void
+    {
+        $client = EntityManager::getRepository(\Models\OAuth2\Client::class)->findOneBy(['client_id' => self::ClientId]);
+        $client->setIdTokenSignedResponseAlg(JSONWebSignatureAndEncryptionAlgorithms::RS512);
+        foreach ($client->getPublicKeysByUse(JSONWebKeyPublicKeyUseValues::Signature) as $key)
+            $client->getPublicKeys()->removeElement($key);
+        EntityManager::flush();
+        EntityManager::clear();
+    }
+
+    /**
+     * A code issued before the user signed out and redeemed after it yields an id_token issued
+     * after the sign-out (no auth_time claim, so the sub fallback would take its iat for the
+     * authentication time). Its jti maps to the back-channel session, which records the real
+     * authentication, before the sign-out: the hint is revoked, whatever its iat.
+     */
+    public function testHintOfACodeRedeemedAfterTheSignOutIsRevoked()
+    {
+        $this->makeTheIdpSignTheClientIdTokens();
+        app(ICacheService::class)->delete('user.logged_out_at.' . $this->user->getId());
+
+        // the user authenticates and the RP gets a code
+        $this->startColdSession();
+        Auth::forgetGuards();
+        $this->be($this->user);
+        app(IPrincipalService::class)->register($this->user->getId(), time());
+        Session::put("openid.authorization.response", IAuthService::AuthorizationResponse_AllowOnce);
+        $this->action("POST", "OAuth2\\OAuth2ProviderController@auth", $this->authorizeParams());
+        parse_str(parse_url($this->response->getTargetUrl(), PHP_URL_QUERY), $query);
+        $this->assertNotEmpty($query['code'] ?? null, 'precondition: the authorization returns a code');
+        sleep(1);
+
+        // the user signs out; the code is still redeemable
+        $this->startColdSession();
+        Auth::forgetGuards();
+        $this->be($this->user);
+        app(IAuthService::class)->signOut();
+        $signed_out_at = intval($this->userLoggedOutAt());
+        sleep(1);
+
+        // the RP redeems it after the sign-out
+        $this->startColdSession();
+        $response = $this->action("POST", "OAuth2\\OAuth2ProviderController@token",
+            [
+                'code'         => $query['code'],
+                'redirect_uri' => self::RedirectUri,
+                'grant_type'   => OAuth2Protocol::OAuth2Protocol_GrantType_AuthCode,
+            ],
+            [], [], [],
+            ["HTTP_Authorization" => " Basic " . base64_encode(self::ClientId . ':' . self::ClientSecret)]);
+        $this->assertResponseStatus(200);
+        $id_token_hint = json_decode($response->getContent())->id_token;
+        $jwt = BasicJWTFactory::build($id_token_hint);
+        if ($jwt instanceof IJWE) {
+            $recipient_key = RSAJWKFactory::build
+            (
+                new RSAJWKPEMPrivateKeySpecification
+                (
+                    TestSeeder::$client_private_key_1,
+                    RSAJWKPEMPrivateKeySpecification::WithoutPassword,
+                    $jwt->getJOSEHeader()->getAlgorithm()->getString()
+                )
+            );
+            $recipient_key->setKeyUse(JSONWebKeyPublicKeyUseValues::Encryption)->setId('recipient_public_key');
+            $jwt->setRecipientKey($recipient_key);
+            $id_token_hint = $jwt->getPlainText();
+        }
+        $claim_set = BasicJWTFactory::build($id_token_hint)->getClaimSet();
+        $this->assertNull($claim_set->getClaimByName(OAuth2Protocol::OAuth2Protocol_AuthTime), 'precondition: no auth_time claim');
+        $this->assertGreaterThan($signed_out_at, intval($claim_set->getIssuedAt()->getValue()), 'precondition: issued after the sign-out');
+
+        $url = $this->authorizeWithHintFromColdSession($id_token_hint);
+        $this->assertStringContainsString('/auth/login', $url,
+            sprintf('a hint of an authentication before the sign-out must not log the user back in, got %s', $url));
+        $this->assertFalse(Auth::check());
+    }
 }
