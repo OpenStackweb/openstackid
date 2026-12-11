@@ -75,15 +75,29 @@ final class OAuth2ConsoleRoutesTest extends OpenStackIDBaseTestCase
     private function webUrls(): array
     {
         $client = EntityManager::getRepository(Client::class)->findOneBy(['app_name' => 'oauth2_test_app']);
-        return ['/admin/clients', '/admin/grants', '/admin/clients/edit/' . $client->id];
+        return ['/admin/clients', '/admin/clients/edit/' . $client->id];
+    }
+
+    /**
+     * self-service routes: any authenticated user, outside the console gate
+     */
+    private function selfServiceWebUrls(): array
+    {
+        return ['/admin/grants'];
+    }
+
+    private function selfServiceApiUrls(): array
+    {
+        return [
+            '/admin/api/v1/clients/me/access-tokens',
+            '/admin/api/v1/clients/me/refresh-tokens',
+        ];
     }
 
     private function apiUrls(): array
     {
         return [
             '/admin/api/v1/clients',
-            '/admin/api/v1/clients/me/access-tokens',
-            '/admin/api/v1/clients/me/refresh-tokens',
         ];
     }
 
@@ -136,10 +150,9 @@ final class OAuth2ConsoleRoutesTest extends OpenStackIDBaseTestCase
 
         foreach ($this->apiUrls() as $url) {
             $this->call('GET', $url);
-            $this->assertNotEquals(403, $this->response->getStatusCode(), "api $url");
-            $this->assertNotEquals(404, $this->response->getStatusCode(), "api $url");
+            $this->assertResponseStatus(200, "api $url");
         }
-        foreach (['/admin/clients', '/admin/grants'] as $url) {
+        foreach (['/admin/clients'] as $url) {
             $this->call('GET', $url);
             $this->assertResponseStatus(200, "web $url");
         }
@@ -159,6 +172,33 @@ final class OAuth2ConsoleRoutesTest extends OpenStackIDBaseTestCase
                 $this->call('GET', $url);
                 $this->assertResponseStatus(403, "api $url");
             }
+        }
+    }
+
+    public function testSelfServiceGrantsAvailableToNonMembers()
+    {
+        // grants / token listing are not part of the console: no group needed, with or without config
+        foreach ([[], [self::AllowedSlug]] as $groups) {
+            Config::set('oauth2.console_allowed_groups', $groups);
+            foreach ([$this->superAdmin(), $this->plainUser()] as $user) {
+                $this->be($user);
+                foreach ($this->selfServiceWebUrls() as $url) {
+                    $this->call('GET', $url);
+                    $this->assertResponseStatus(200, "web $url");
+                }
+                foreach ($this->selfServiceApiUrls() as $url) {
+                    $this->call('GET', $url);
+                    $this->assertResponseStatus(200, "api $url");
+                }
+            }
+        }
+    }
+
+    public function testSelfServiceRequiresAuthentication()
+    {
+        foreach ($this->selfServiceWebUrls() as $url) {
+            $this->call('GET', $url);
+            $this->assertNotEquals(200, $this->response->getStatusCode(), "web $url");
         }
     }
 

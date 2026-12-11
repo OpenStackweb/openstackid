@@ -150,8 +150,10 @@ Route::group(['prefix' => 'admin', 'middleware' => ['ssl', 'auth']], function ()
     Route::group(['middleware' => ['oauth2.console.access']], function () {
         Route::get('clients/edit/{id}', ['middleware' => ['oauth2.currentuser.allow.client.edition'], 'uses' => 'AdminController@editRegisteredClient']);
         Route::get('clients', 'AdminController@listOAuth2Clients');
-        Route::get('/grants', 'AdminController@editIssuedGrants');
     });
+
+    // self-service: any authenticated user reviews / revokes the tokens third-party apps hold on their behalf
+    Route::get('/grants', 'AdminController@editIssuedGrants');
 
     //oauth2 server admin UI
     Route::group(['middleware' => ['oauth2.currentuser.serveradmin']], function () {
@@ -262,7 +264,13 @@ Route::group([
         });
     });
 
-    //client api
+    // client api: self-service token listing, not part of the OAUTH2 Console (no group gate)
+    Route::group(['prefix' => 'clients/me'], function () {
+        Route::get('access-tokens', 'ClientApiController@getAccessTokensByCurrentUser');
+        Route::get('refresh-tokens', 'ClientApiController@getRefreshTokensByCurrentUser');
+    });
+
+    //client api (OAUTH2 Console)
     Route::group(array('prefix' => 'clients', 'middleware' => ['oauth2.console.access.json']), function () {
 
         Route::get('', 'ClientApiController@getAll');
@@ -313,11 +321,6 @@ Route::group([
 
             Route::put('active', array('middleware' => ['oauth2.currentuser.owns.client'], 'uses' => 'ClientApiController@activate'));
             Route::delete('active', array('middleware' => ['oauth2.currentuser.owns.client'], 'uses' => 'ClientApiController@deactivate'));
-        });
-
-        Route::group(['prefix' => 'me'], function () {
-            Route::get('access-tokens', array('middleware' => [], 'uses' => 'ClientApiController@getAccessTokensByCurrentUser'));
-            Route::get('refresh-tokens', array('middleware' => [], 'uses' => 'ClientApiController@getRefreshTokensByCurrentUser'));
         });
     });
 

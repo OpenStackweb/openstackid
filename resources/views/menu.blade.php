@@ -21,10 +21,10 @@
                         </a>
                         <ul class="dropdown-menu">
                             <li><a target="_self" href='{!!URL::action("AdminController@listOAuth2Clients")!!}'>{{ __('OAUTH2 Applications') }}</a></li>
-                            <li><a target="_self" href='{!!URL::action("AdminController@editIssuedGrants")!!}'>{{ __('Issued OAUTH2 Grants') }}</a></li>
                         </ul>
                </li>
                 @endif
+                <li id="oauth2-grants"><a target="_self" href='{!!URL::action("AdminController@editIssuedGrants")!!}'>{{ __('Issued OAUTH2 Grants') }}</a></li>
                 @if(Auth::user()->isOpenIdServerAdmin() || Auth::user()->isOAuth2ServerAdmin() || Auth::user()->isSuperAdmin())
                     <li id='server-admin' class="dropdown">
                         <a target="_self" href="#" class="dropdown-toggle" data-toggle="dropdown">
