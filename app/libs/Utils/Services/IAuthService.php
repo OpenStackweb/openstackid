@@ -172,6 +172,16 @@ interface IAuthService
     public function logout(bool $clear_security_ctx = true):void;
 
     /**
+     * Like logout(), but signs out this device only: the user's remember me token is
+     * not cycled (the other devices keep their remember me cookie; this device's is
+     * forgotten); it fires CurrentDeviceLogout instead of Logout.
+     * For a session that must authenticate again here, not a sign-out.
+     * @param bool $clear_security_ctx
+     * @return void
+     */
+    public function logoutCurrentDevice(bool $clear_security_ctx = true):void;
+
+    /**
      * The user asked to sign out (the logout route, OIDC end-session): logout(), and
      * every id_token_hint issued to the user before now is revoked, including those of
      * the user's other sessions and devices. A user who signs in again gets sessions
