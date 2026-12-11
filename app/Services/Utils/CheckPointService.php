@@ -12,6 +12,7 @@
  * limitations under the License.
  **/
 use App\libs\Auth\Repositories\IUserExceptionTrailRepository;
+use Auth\Repositories\IUserRepository;
 use Auth\User;
 use Exception;
 use Illuminate\Support\Facades\Log;
@@ -43,19 +44,27 @@ class CheckPointService implements ICheckPointService
     private $user_exception_trail_repository;
 
     /**
+     * @var IUserRepository
+     */
+    private $user_repository;
+
+    /**
      * CheckPointService constructor.
      * @param IUserExceptionTrailRepository $user_exception_trail_repository
+     * @param IUserRepository $user_repository
      * @param ITransactionService $tx_service
      */
     public function __construct
     (
         IUserExceptionTrailRepository $user_exception_trail_repository,
+        IUserRepository $user_repository,
         ITransactionService $tx_service
     )
     {
         $this->policies = [];
         $this->tx_service = $tx_service;
         $this->user_exception_trail_repository = $user_exception_trail_repository;
+        $this->user_repository = $user_repository;
     }
 
     public function check()
@@ -73,13 +82,14 @@ class CheckPointService implements ICheckPointService
     }
 
     /**
+     * Never throws: tracking runs while a request is already failing and must
+     * not replace its response.
      * @param Exception $ex
-     * @throws Exception
      */
     public function trackException(Exception $ex):void
     {
-        $this->tx_service->transaction(function() use($ex){
-            try {
+        try {
+            $this->tx_service->transaction(function() use($ex){
                 $remote_ip                  = IPHelper::getUserIp();
                 $class_name                 = get_class($ex);
                 $user_trail                 = new UserExceptionTrail();
@@ -87,8 +97,10 @@ class CheckPointService implements ICheckPointService
                 $user_trail->setExceptionType($class_name);
                 $user_trail->setStackTrace($ex->getTraceAsString());
                 if(Auth::check()){
-                    $currentUser = Auth::user();
-                    if($currentUser instanceof User && !$currentUser->isNew())
+                    // looked up again: a rolled back transaction replaces the entity
+                    // manager, and the user held by the guard belongs to the old one
+                    $currentUser = $this->user_repository->getById(Auth::id());
+                    if($currentUser instanceof User)
                         $user_trail->setUser($currentUser);
                 }
                 $this->user_exception_trail_repository->add($user_trail, true);
@@ -98,10 +110,10 @@ class CheckPointService implements ICheckPointService
                 foreach ($this->policies as $policy) {
                     $policy->apply($ex);
                 }
-            } catch (Exception $ex) {
-                Log::error($ex);
-            }
-        });
+            });
+        } catch (Exception $tracking_error) {
+            Log::error($tracking_error);
+        }
     }
 
     /**
