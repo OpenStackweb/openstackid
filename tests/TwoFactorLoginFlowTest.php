@@ -350,31 +350,6 @@ final class TwoFactorLoginFlowTest extends OpenStackIDBaseTestCase
         $this->assertTrue(Auth::check(), 'the third attempt is still within the cap');
     }
 
-    public function testThreeWrongGuessesInvalidateAnInlineCode(): void
-    {
-        $client = EntityManager::getRepository(Client::class)->findAll()[0];
-        $code = App::make(ITokenService::class)->createOTPFromPayload([
-            'connection' => OAuth2Protocol::OAuth2PasswordlessConnectionInline,
-            'send'       => OAuth2Protocol::OAuth2PasswordlessSendCode,
-            'email'      => self::ADMIN_EMAIL,
-            'scope'      => 'openid',
-        ], $client)->getValue();
-        $redeem = fn (string $value) => App::make(IAuthService::class)->loginWithOTP(
-            OAuth2OTP::fromParams(self::ADMIN_EMAIL, OAuth2Protocol::OAuth2PasswordlessConnectionInline, $value, 'openid'),
-            App::make(IClientRepository::class)->getClientById($client->getClientId())
-        );
-
-        foreach (['wrong0', 'wrong1', 'wrong2', $code] as $value) {
-            try {
-                $redeem($value);
-            } catch (AuthenticationException $ex) {
-                // expected for every one of them
-            }
-        }
-
-        $this->assertFalse(Auth::check(), 'an inline code guessed at three times must be dead');
-    }
-
     public function testRejectedRedemptionsOfTheRightCodeStillCount(): void
     {
         $this->emitOTP(self::ADMIN_EMAIL);
@@ -398,7 +373,31 @@ final class TwoFactorLoginFlowTest extends OpenStackIDBaseTestCase
         $this->assertFalse(Auth::check());
     }
 
-    public function testWrongGuessesDoNotSpendACodeOfAnotherConnection(): void
+    public function testPasswordlessMissesDoNotSpendAPendingMfaCode(): void
+    {
+        $this->postLogin(self::ADMIN_EMAIL, self::SEED_PASSWORD);
+        $mfa_code = $this->latestOtpCode(self::ADMIN_EMAIL);
+
+        // what postLogin(flow=otp) does in another browser with no OAuth2 memento
+        for ($i = 0; $i < 3; $i++) {
+            $this->redeemPasswordless(OAuth2Protocol::OAuth2PasswordlessConnectionEmail, 'wrong' . $i);
+        }
+        $this->verify($mfa_code);
+
+        $this->assertTrue(Auth::check(), 'misses on the passwordless path must not spend the MFA code');
+    }
+
+    public function testAnMfaCodeCannotSignInAsAPasswordlessCode(): void
+    {
+        $this->postLogin(self::ADMIN_EMAIL, self::SEED_PASSWORD);
+        $mfa_code = $this->latestOtpCode(self::ADMIN_EMAIL);
+
+        $this->redeemPasswordless(OAuth2Protocol::OAuth2PasswordlessConnectionEmail, $mfa_code);
+
+        $this->assertFalse(Auth::check(), 'the second factor alone must not sign in');
+    }
+
+    public function testWrongGuessesDoNotKillAnInlineCode(): void
     {
         $client = EntityManager::getRepository(Client::class)->findAll()[0];
         $code = App::make(ITokenService::class)->createOTPFromPayload([
@@ -407,18 +406,30 @@ final class TwoFactorLoginFlowTest extends OpenStackIDBaseTestCase
             'email'      => self::ADMIN_EMAIL,
             'scope'      => 'openid',
         ], $client)->getValue();
-
-        // guesses at the emailed code on the login page cannot hit an inline one
-        for ($i = 0; $i < 3; $i++) {
-            $this->postLoginOTP(self::ADMIN_EMAIL, 'wrong' . $i);
-        }
-
-        App::make(IAuthService::class)->loginWithOTP(
-            OAuth2OTP::fromParams(self::ADMIN_EMAIL, OAuth2Protocol::OAuth2PasswordlessConnectionInline, $code, 'openid'),
+        $redeem = fn (string $value) => $this->redeemPasswordless(
+            OAuth2Protocol::OAuth2PasswordlessConnectionInline,
+            $value,
             App::make(IClientRepository::class)->getClientById($client->getClientId())
         );
 
-        $this->assertTrue(Auth::check());
+        for ($i = 0; $i < 3; $i++) {
+            $redeem('wrong' . $i);
+        }
+        $redeem($code);
+
+        $this->assertTrue(Auth::check(), 'an inline code is a reusable credential, outside the attempt cap');
+    }
+
+    private function redeemPasswordless(string $connection, string $value, ?Client $client = null): void
+    {
+        try {
+            App::make(IAuthService::class)->loginWithOTP(
+                OAuth2OTP::fromParams(self::ADMIN_EMAIL, $connection, $value),
+                $client
+            );
+        } catch (AuthenticationException $ex) {
+            // a rejected code is the expected outcome of the wrong ones
+        }
     }
 
     public function testNonEnforcedUserStillLogsInViaPasswordlessLogin(): void

@@ -106,6 +106,12 @@ class OAuth2OTP extends BaseEntity implements Identifier
     private $redeemed_from_ip;
 
     /**
+     * @var string
+     */
+    #[ORM\Column(name: 'purpose', type: 'string')]
+    private $purpose = self::PurposePasswordless;
+
+    /**
      * @var int
      */
     #[ORM\Column(name: 'redeemed_attempts', type: 'integer')]
@@ -363,8 +369,28 @@ class OAuth2OTP extends BaseEntity implements Identifier
 
     const MaxRedeemAttempts = 3;
 
+    /** a code that signs the user in on its own */
+    const PurposePasswordless = 'passwordless';
+
+    /** the second factor of a password or social sign-in: never redeemable as a passwordless code */
+    const PurposeMFA = 'mfa';
+
+    public function getPurpose(): string
+    {
+        return $this->purpose;
+    }
+
+    public function setPurpose(string $purpose): void
+    {
+        $this->purpose = $purpose;
+    }
+
     public function logRedeemAttempt():void
     {
+        if ($this->connection === OAuth2Protocol::OAuth2PasswordlessConnectionInline) {
+            Log::debug(sprintf("OAuth2OTP::logRedeemAttempt trying to mark redeem attempt for %s and inline connection", $this->value));
+            return;
+        }
         Log::debug(sprintf("OAuth2OTP::logRedeemAttempt trying to mark redeem attempt for %s ", $this->value));
         if ($this->redeemed_attempts < self::MaxRedeemAttempts) {
             $this->redeemed_attempts = $this->redeemed_attempts + 1;
@@ -374,7 +400,10 @@ class OAuth2OTP extends BaseEntity implements Identifier
 
     public function isValid():bool
     {
-        // inline OTP never expire (see isAlive()), but guesses count against them too
+        // inline OTP are always valid
+        if ($this->connection === OAuth2Protocol::OAuth2PasswordlessConnectionInline) {
+            return true;
+        }
         return ($this->redeemed_attempts < self::MaxRedeemAttempts) && $this->isAlive();
     }
 

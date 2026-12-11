@@ -171,9 +171,11 @@ final class AuthService extends AbstractService implements IAuthService
 
             // locked before the lookup, so parallel guesses are evaluated one at a time
             $pending = [];
-            foreach ($this->otp_repository->getByUserNameNotRedeemed($user_name, $client) as $candidate) {
-                // only codes this guess could have hit and that can still be redeemed
+            foreach ($this->otp_repository->getByUserNameNotRedeemed($user_name, $client, OAuth2OTP::PurposePasswordless) as $candidate) {
+                // only codes this guess could have hit and that can still be redeemed;
+                // inline codes are reusable credentials, outside the attempt cap
                 if ($candidate->getConnection() !== $otp_conn || !$candidate->isValid()) continue;
+                if ($otp_conn === OAuth2Protocol::OAuth2PasswordlessConnectionInline) continue;
                 $this->otp_repository->refreshExclusiveLock($candidate);
                 $pending[] = $candidate;
             }

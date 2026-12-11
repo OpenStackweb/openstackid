@@ -1806,12 +1806,13 @@ final class TokenService extends AbstractService implements ITokenService
      * @return OAuth2OTP
      * @throws Exception
      */
-    public function createOTPFromPayload(array $payload, ?Client $client, ?int $lifetime_override = null): OAuth2OTP
+    public function createOTPFromPayload(array $payload, ?Client $client, ?int $lifetime_override = null, string $purpose = OAuth2OTP::PurposePasswordless): OAuth2OTP
     {
 
-        $otp = $this->tx_service->transaction(function () use ($payload, $client, $lifetime_override) {
+        $otp = $this->tx_service->transaction(function () use ($payload, $client, $lifetime_override, $purpose) {
 
             $otp = OTPFactory::buildFromPayload($payload, $this->identifier_generator, $client, $lifetime_override);
+            $otp->setPurpose($purpose);
 
             $user = $this->auth_service->getUserByUsername($otp->getUserName());
             if (!is_null($user)) {

@@ -78,7 +78,8 @@ class DoctrineOAuth2OTPRepository
     public function getByUserNameNotRedeemed
     (
         string $user_name,
-        ?Client $client = null
+        ?Client $client = null,
+        ?string $purpose = null
     )
     {
         $user_name = PunnyCodeHelper::encodeEmail($user_name);
@@ -90,6 +91,9 @@ class DoctrineOAuth2OTPRepository
             ->andWhere("(e.email = (:user_name) or e.phone_number = (:user_name))")
             ->andWhere("e.redeemed_at is null")
             ->setParameter("user_name", $user_name);
+        if(!is_null($purpose)){
+            $query->andWhere("e.purpose = (:purpose)")->setParameter("purpose", $purpose);
+        }
         // add client id condition
         if(!is_null($client)){
             $query->join("e.client", "c")->andWhere("c.id = :client_id")
@@ -112,7 +116,8 @@ class DoctrineOAuth2OTPRepository
         string $value,
         string $connection,
         string $user_name,
-        ?Client $client = null
+        ?Client $client = null,
+        string $purpose = OAuth2OTP::PurposePasswordless
     ): ?OAuth2OTP
     {
         $user_name = PunnyCodeHelper::encodeEmail($user_name);
@@ -124,6 +129,8 @@ class DoctrineOAuth2OTPRepository
             ->where("e.connection = (:connection) and e.value = (:value)")
             ->andWhere("(e.email = (:user_name) or e.phone_number = (:user_name))")
             ->andWhere("e.redeemed_at is null")
+            ->andWhere("e.purpose = (:purpose)")
+            ->setParameter("purpose", $purpose)
             ->setParameter("connection", $connection)
             ->setParameter("user_name", $user_name)
             ->setParameter("value", trim($value));
