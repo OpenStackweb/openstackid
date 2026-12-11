@@ -88,11 +88,12 @@ export default function NavBar({menuConfig}) {
                             >
                                 <MenuItem
                                     onClick={() => goTo(`${menuConfig.oauthAppsURL}`)}>{menuConfig.oauthAppsText}</MenuItem>
-                                <MenuItem
-                                    onClick={() => goTo(`${menuConfig.oauthGrantsURL}`)}>{menuConfig.oauthGrantsText}</MenuItem>
                             </Menu>
                                 </>
                             }
+                            <Button onClick={() => goTo(`${menuConfig.oauthGrantsURL}`)}>
+                                {menuConfig.oauthGrantsText}
+                            </Button>
                             {(menuConfig.isOAuth2ServerAdmin || menuConfig.isOpenIdServerAdmin || menuConfig.isSuperAdmin) &&
                                 <>
                                     <Button aria-controls="server-admin-menu"

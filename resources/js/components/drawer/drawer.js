@@ -80,11 +80,14 @@ function DrawerComponent() {
                         >
                             <MenuItem
                                 onClick={() => goTo(`${menuConfig.oauthAppsURL}`)}>{menuConfig.oauthAppsText}</MenuItem>
-                            <MenuItem
-                                onClick={() => goTo(`${menuConfig.oauthGrantsURL}`)}>{menuConfig.oauthGrantsText}</MenuItem>
                         </Menu>
                     </ListItem>
                     }
+                    <ListItem>
+                        <Button onClick={() => goTo(`${menuConfig.oauthGrantsURL}`)}>
+                            {menuConfig.oauthGrantsText}
+                        </Button>
+                    </ListItem>
                     {(menuConfig.isOAuth2ServerAdmin || menuConfig.isOpenIdServerAdmin || menuConfig.isSuperAdmin) &&
                         <>
                             <ListItem>
