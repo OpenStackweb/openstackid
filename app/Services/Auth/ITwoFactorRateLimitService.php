@@ -40,8 +40,6 @@ interface ITwoFactorRateLimitService
     public const ActionResend   = 'resend';
     public const ActionOtp      = 'otp';
     public const ActionEnroll   = 'enroll';
-    // failed single-use code redemptions, keyed by the submitted user name
-    public const ActionOtpVerify = 'otp_verify';
     // password confirmation of the authenticated user's 2FA changes (disable 2FA,
     // regenerate recovery codes): one budget shared by both routes
     public const ActionPasswordConfirm = 'password_confirm';

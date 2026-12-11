@@ -365,10 +365,6 @@ class OAuth2OTP extends BaseEntity implements Identifier
 
     public function logRedeemAttempt():void
     {
-        if ($this->connection === OAuth2Protocol::OAuth2PasswordlessConnectionInline) {
-            Log::debug(sprintf("OAuth2OTP::logRedeemAttempt trying to mark redeem attempt for %s and inline connection", $this->value));
-            return;
-        }
         Log::debug(sprintf("OAuth2OTP::logRedeemAttempt trying to mark redeem attempt for %s ", $this->value));
         if ($this->redeemed_attempts < self::MaxRedeemAttempts) {
             $this->redeemed_attempts = $this->redeemed_attempts + 1;
@@ -378,10 +374,7 @@ class OAuth2OTP extends BaseEntity implements Identifier
 
     public function isValid():bool
     {
-        // inline OTP are always valid
-        if ($this->connection === OAuth2Protocol::OAuth2PasswordlessConnectionInline) {
-            return true;
-        }
+        // inline OTP never expire (see isAlive()), but guesses count against them too
         return ($this->redeemed_attempts < self::MaxRedeemAttempts) && $this->isAlive();
     }
 

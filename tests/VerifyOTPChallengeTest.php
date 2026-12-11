@@ -128,8 +128,9 @@ final class VerifyOTPChallengeTest extends PHPUnitTestCase
             ->method('refreshExclusiveLock');
 
         $this->mock_otp_repository
-            ->expects($this->never())
-            ->method('getByUserNameNotRedeemed');
+            ->expects($this->once())
+            ->method('getByUserNameNotRedeemed')
+            ->willReturn([]);
 
         $this->expectException(AuthenticationException::class);
         $this->expectExceptionMessage('Single-use code does not belong to the authenticated user.');
@@ -175,7 +176,7 @@ final class VerifyOTPChallengeTest extends PHPUnitTestCase
             ->with($otp);
 
         $this->mock_otp_repository
-            ->expects($this->once())
+            ->expects($this->exactly(2))
             ->method('getByUserNameNotRedeemed')
             ->with('user-a@example.com', null)
             ->willReturn([]);
@@ -242,8 +243,9 @@ final class VerifyOTPChallengeTest extends PHPUnitTestCase
         $otp->shouldNotReceive('redeem');
 
         $this->mock_otp_repository
-            ->expects($this->never())
-            ->method('getByUserNameNotRedeemed');
+            ->expects($this->once())
+            ->method('getByUserNameNotRedeemed')
+            ->willReturn([]);
 
         $this->expectException(AuthenticationException::class);
         $this->expectExceptionMessage('Single-use code is already redeemed.');

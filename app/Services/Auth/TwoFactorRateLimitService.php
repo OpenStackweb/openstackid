@@ -96,13 +96,6 @@ final class TwoFactorRateLimitService implements ITwoFactorRateLimitService
             ];
         }
 
-        if ($action === self::ActionOtpVerify) {
-            return [
-                (int) Config::get('two_factor.rate_limit.max_otp_verify_attempts', 5),
-                (int) Config::get('two_factor.rate_limit.otp_verify_window_minutes', 15) * 60,
-            ];
-        }
-
         if ($action === self::ActionEnroll) {
             return [
                 (int) Config::get('two_factor.rate_limit.max_enroll_requests', 5),

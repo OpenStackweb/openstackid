@@ -116,11 +116,6 @@ return [
         'max_otp_email_requests'   => env('TWO_FACTOR_MAX_OTP_EMAIL_REQUESTS', 5),
         'otp_email_window_minutes' => env('TWO_FACTOR_OTP_EMAIL_WINDOW_MINUTES', 15),
 
-        // Failed single-use code redemptions (flow=otp, grant_type=passwordless
-        // and otp_login_hint), keyed by the submitted user name.
-        'max_otp_verify_attempts'   => env('TWO_FACTOR_MAX_OTP_VERIFY_ATTEMPTS', 5),
-        'otp_verify_window_minutes' => env('TWO_FACTOR_OTP_VERIFY_WINDOW_MINUTES', 15),
-
         // Recovery-code enrollment (POST recovery-codes/enroll), keyed by the
         // authenticated user; every request counts (SDS idp-mfa.md §4.12).
         'max_enroll_requests'   => env('TWO_FACTOR_MAX_ENROLL_REQUESTS', 5),
