@@ -92,6 +92,10 @@ final class AuthServiceReloadSessionTest extends PHPUnitTestCase
         $this->log_mock->shouldReceive('warning')->zeroOrMoreTimes();
 
         $this->session_mock->shouldReceive('start')->zeroOrMoreTimes();
+        // the caller's session attributes, snapshotted before the switch and put back on restore
+        $this->session_mock->shouldReceive('all')->andReturn(['_token' => 'caller-token'])->byDefault();
+        $this->session_mock->shouldReceive('flush')->zeroOrMoreTimes()->byDefault();
+        $this->session_mock->shouldReceive('put')->zeroOrMoreTimes()->byDefault();
 
         $this->service = new AuthService(
             $this->mock_user_repository,
@@ -383,6 +387,25 @@ final class AuthServiceReloadSessionTest extends PHPUnitTestCase
      * still holds its data. The user logged out after C0's authentication: rejected, and
      * the caller's session is restored.
      */
+    /**
+     * A rejected cached session must not leak into the caller's session: Session::start()
+     * on the caller's id would merge the cached session's attributes (its guard login key,
+     * principal) into it. The restore drops them and puts back the caller's own attributes.
+     */
+    public function testRejectedSessionRestoresExactlyTheCallersAttributes(): void
+    {
+        $this->mockAuthenticatedCachedSession(['user.logged_out_at.42' => '1700000100']);
+        $caller_attributes = ['_token' => 'caller-token', 'memento' => 'caller-memento'];
+        $this->session_mock->shouldReceive('all')->once()->andReturn($caller_attributes);
+        $this->session_mock->shouldReceive('setId')->with('caller-session-id')->once()->globally()->ordered();
+        $this->session_mock->shouldReceive('flush')->once()->globally()->ordered();
+        $this->session_mock->shouldReceive('put')->with($caller_attributes)->once()->globally()->ordered();
+        $this->auth_mock->shouldNotReceive('login');
+
+        $this->expectException(ReloadSessionException::class);
+        $this->service->reloadSession(SessionReloadHint::jtiOnly('jti-1'));
+    }
+
     public function testHintOfARotatedSessionIdIsRejectedAfterLogout(): void
     {
         $this->mockAuthenticatedCachedSession([
