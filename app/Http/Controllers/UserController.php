@@ -1317,7 +1317,7 @@ final class UserController extends OpenIdController
     {
         $user = $this->auth_service->getCurrentUser();
         // RevokeUserGrantsOnExplicitLogout::dispatch($user)->afterResponse();
-        $this->auth_service->logout();
+        $this->auth_service->signOut();
         return Redirect::action("UserController@getLogin");
     }
 
