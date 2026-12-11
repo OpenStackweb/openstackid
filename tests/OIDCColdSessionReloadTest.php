@@ -444,7 +444,7 @@ final class OIDCColdSessionReloadTest extends OpenStackIDBaseTestCase
         Session::setId($this->browser_session_id);
         Session::start();
         $this->be($social);
-        app(IAuthService::class)->logout();
+        app(IAuthService::class)->signOut();
 
         // the cutoff compares whole seconds (auth_time <= logged out at)
         sleep(1);
@@ -478,7 +478,7 @@ final class OIDCColdSessionReloadTest extends OpenStackIDBaseTestCase
         // the user logs out
         $this->startColdSession();
         $this->be($this->user);
-        app(IAuthService::class)->logout();
+        app(IAuthService::class)->signOut();
 
         // the cutoff compares whole seconds (auth_time <= logged out at)
         sleep(1);
@@ -630,7 +630,7 @@ final class OIDCColdSessionReloadTest extends OpenStackIDBaseTestCase
         );
 
         // the user logs out on the rotated id
-        app(IAuthService::class)->logout();
+        app(IAuthService::class)->signOut();
         $this->assertNotEmpty(
             Session::getHandler()->read($minted_session_id),
             'precondition: logout only destroys the id it ran on, not the former one'
@@ -678,7 +678,7 @@ final class OIDCColdSessionReloadTest extends OpenStackIDBaseTestCase
 
         // (through the service: an action() request carries no session cookie, so
         // StartSession would run the controller on a brand-new session instead)
-        app(IAuthService::class)->logout();
+        app(IAuthService::class)->signOut();
 
         $this->assertNotEquals($browser_session_id, Session::getId(), 'logout must rotate the session id');
         $this->assertEmpty(
@@ -697,5 +697,95 @@ final class OIDCColdSessionReloadTest extends OpenStackIDBaseTestCase
         $this->assertTrue(str_contains($response->getTargetUrl(), '/auth/login'),
             sprintf('an id_token_hint minted before logout must require login, got %s', $response->getTargetUrl()));
         $this->assertFalse(Auth::check(), 'an id_token_hint minted before logout must not authenticate anyone');
+    }
+
+    private function userLoggedOutAt(): ?string
+    {
+        return app(ICacheService::class)->getSingleValue('user.logged_out_at.' . $this->user->getId()) ?: null;
+    }
+
+    /**
+     * Presents an id_token_hint on /oauth2/auth from a brand-new cold session.
+     */
+    private function authorizeWithHintFromColdSession(string $id_token_hint): string
+    {
+        $this->startColdSession();
+        Auth::forgetGuards();
+        $params = $this->authorizeParams();
+        $params[OAuth2Protocol::OAuth2Protocol_IDTokenHint] = $id_token_hint;
+        return $this->action("POST", "OAuth2\\OAuth2ProviderController@auth", $params)->getTargetUrl();
+    }
+
+    /**
+     * Device B holds a hint from before the sign-out; the user signs out on A and signs in
+     * again on A. B's RP then presents its stale hint on B's still authenticated session:
+     * it is rejected, but that must not move the cutoff past A's new sign-in, whose hint
+     * stays valid.
+     */
+    public function testStaleHintOnAnotherDeviceDoesNotRevokeASignInAfterTheSignOut()
+    {
+        app(ICacheService::class)->delete('user.logged_out_at.' . $this->user->getId());
+        $stale_hint = $this->mintIdTokenHint();
+        // the cutoff compares whole seconds (auth_time <= logged out at)
+        sleep(1);
+
+        // device A: the user signs out
+        $this->startColdSession();
+        Auth::forgetGuards();
+        $this->be($this->user);
+        app(IAuthService::class)->signOut();
+        $signed_out_at = $this->userLoggedOutAt();
+        $this->assertNotEmpty($signed_out_at, 'precondition: the sign-out records the cutoff');
+        sleep(1);
+
+        // device A: signs in again
+        $this->startColdSession();
+        Auth::forgetGuards();
+        $fresh_hint = $this->mintIdTokenHint();
+        sleep(1);
+
+        // device B: still authenticated, its RP presents the stale hint
+        $this->startColdSession();
+        Auth::forgetGuards();
+        $this->be($this->user);
+        $params = $this->authorizeParams();
+        $params[OAuth2Protocol::OAuth2Protocol_IDTokenHint] = $stale_hint;
+        $response = $this->action("POST", "OAuth2\\OAuth2ProviderController@auth", $params);
+        $this->assertTrue(str_contains($response->getTargetUrl(), '/auth/login'),
+            sprintf('precondition: the stale hint is rejected, got %s', $response->getTargetUrl()));
+        $this->assertSame($signed_out_at, $this->userLoggedOutAt(), 'only a sign-out moves the cutoff');
+
+        $url = $this->authorizeWithHintFromColdSession($fresh_hint);
+        $this->assertFalse(str_contains($url, '/auth/login'),
+            sprintf('a hint of a sign-in after the sign-out must stay valid, got %s', $url));
+        $this->assertTrue(Auth::check());
+    }
+
+    /**
+     * prompt=login asks the user to authenticate again on this device: it is not a sign-out,
+     * so the hints of the user's other sessions stay valid.
+     */
+    public function testPromptLoginOnAnotherDeviceDoesNotRevokeHints()
+    {
+        app(ICacheService::class)->delete('user.logged_out_at.' . $this->user->getId());
+        $this->startColdSession();
+        Auth::forgetGuards();
+        $id_token_hint = $this->mintIdTokenHint();
+        sleep(1);
+
+        $this->startColdSession();
+        Auth::forgetGuards();
+        $this->be($this->user);
+        $params = $this->authorizeParams();
+        $params[OAuth2Protocol::OAuth2Protocol_Prompt] = OAuth2Protocol::OAuth2Protocol_Prompt_Login;
+        $response = $this->action("POST", "OAuth2\\OAuth2ProviderController@auth", $params);
+        $this->assertTrue(str_contains($response->getTargetUrl(), '/auth/login'),
+            sprintf('precondition: prompt=login asks to sign in, got %s', $response->getTargetUrl()));
+        $this->assertNull($this->userLoggedOutAt(), 'prompt=login is not a sign-out');
+
+        $url = $this->authorizeWithHintFromColdSession($id_token_hint);
+        $this->assertFalse(str_contains($url, '/auth/login'),
+            sprintf('prompt=login on another device must not revoke this hint, got %s', $url));
+        $this->assertTrue(Auth::check());
     }
 }

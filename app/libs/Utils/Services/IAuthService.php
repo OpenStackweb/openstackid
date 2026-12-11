@@ -163,10 +163,22 @@ interface IAuthService
     public function clearUserAuthenticationResponse();
 
     /**
+     * Ends this session: the session's id_token_hints can no longer restore it.
+     * For the internal logouts (prompt=login, max_age, account switch, ...): it does
+     * not revoke the hints of the user's other sessions, see signOut().
      * @param bool $clear_security_ctx
      * @return void
      */
     public function logout(bool $clear_security_ctx = true):void;
+
+    /**
+     * The user asked to sign out (the logout route, OIDC end-session): logout(), and
+     * every id_token_hint issued to the user before now is revoked, including those of
+     * the user's other sessions and devices. A user who signs in again gets sessions
+     * and hints with a later auth_time, which stay valid.
+     * @return void
+     */
+    public function signOut(): void;
 
     /**
      * @param string $openid

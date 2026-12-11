@@ -577,6 +577,18 @@ final class AuthService extends AbstractService implements IAuthService
     }
 
     /**
+     * @return void
+     */
+    public function signOut(): void
+    {
+        Log::debug("AuthService::signOut");
+        $current_user = $this->getCurrentUser();
+        if (!is_null($current_user))
+            $this->markUserLoggedOut($current_user->getId());
+        $this->logout();
+    }
+
+    /**
      * @param bool $clear_security_ctx
      * @return void
      */
@@ -586,7 +598,6 @@ final class AuthService extends AbstractService implements IAuthService
         $current_user = $this->getCurrentUser();
         // check if we have user on session
         if (!is_null($current_user)) {
-            $this->markUserLoggedOut($current_user->getId());
             $ip = IPHelper::getUserIp();
             Log::debug(sprintf("AuthService::logout we have user %s from ip %s", $current_user->getId(), $ip));
             $this->user_action_service->addUserAction
@@ -648,10 +659,14 @@ final class AuthService extends AbstractService implements IAuthService
     }
 
     /**
-     * Records "now" as the moment the user logged out: no session or id_token_hint
+     * Records "now" as the moment the user signed out: no session or id_token_hint
      * whose authentication happened at or before it can be restored or log the user
      * back in (see reloadSession() and loginFromReloadHint()). It is per user, so a
-     * logout also revokes the hints of the user's other sessions and devices.
+     * sign-out also revokes the hints of the user's other sessions and devices.
+     * Only signOut() writes it: the internal logout() calls (prompt=login, max_age,
+     * account switch, a failed id_token_hint) end this session only. Written by them,
+     * a re-authentication on one device, or a stale hint presented on another, would
+     * move the cutoff past sessions the user signed in to after the real sign-out.
      * @param int $user_id
      */
     private function markUserLoggedOut(int $user_id): void

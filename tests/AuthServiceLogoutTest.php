@@ -31,7 +31,8 @@ use Utils\Services\IAuthService;
  * Class AuthServiceLogoutTest
  * Tests that AuthService::logout() destroys the current session (Session::invalidate():
  * flush + regenerate with destroy=true, so the old session id's data leaves the store)
- * and writes the revocation markers reloadSession() consults.
+ * and writes the revocation markers reloadSession() consults (the user-level one only
+ * through signOut()).
  */
 #[\PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses]
 #[\PHPUnit\Framework\Attributes\PreserveGlobalState(false)]
@@ -323,11 +324,11 @@ final class AuthServiceLogoutTest extends PHPUnitTestCase
     }
 
     /**
-     * The session marker is keyed by a hash of the session id, and the
-     * user-level "logged out at" marker is written for the authenticated user,
-     * both with a TTL (no leaked keys).
+     * The session marker is keyed by a hash of the session id, with a TTL (no leaked
+     * keys). logout() alone (prompt=login, max_age, account switch...) ends this session
+     * only: it does not write the user-level "logged out at" marker.
      */
-    public function testLogoutWritesSessionAndUserRevocationMarkers(): void
+    public function testLogoutWritesSessionRevocationMarkerOnly(): void
     {
         $this->mockAuthenticatedUser();
         $this->expectSessionInvalidation();
@@ -342,9 +343,42 @@ final class AuthServiceLogoutTest extends PHPUnitTestCase
         // the TTL is the cap of OAuth2.IdToken.Lifetime: no accepted id_token outlives the marker
         $this->assertSame(\OAuth2\OAuth2Protocol::MaxIdTokenLifetime, $this->cache_writes[$session_key][1]);
 
+        $this->assertArrayNotHasKey('user.logged_out_at.42', $this->cache_writes);
+    }
+
+    /**
+     * signOut() (the user asked to sign out) writes both markers, with a TTL.
+     */
+    public function testSignOutWritesSessionAndUserRevocationMarkers(): void
+    {
+        $this->mockAuthenticatedUser();
+        $this->expectSessionInvalidation();
+        $this->expectCoreLogoutCalls();
+        $this->expectSessionInvalidate();
+
+        $this->service->signOut();
+
+        $session_key = 'session.revoked.' . hash('sha256', 'test-session-id');
+        $this->assertArrayHasKey($session_key, $this->cache_writes);
+
         $this->assertArrayHasKey('user.logged_out_at.42', $this->cache_writes);
         $this->assertEqualsWithDelta(time(), (int)$this->cache_writes['user.logged_out_at.42'][0], 5);
         $this->assertSame(\OAuth2\OAuth2Protocol::MaxIdTokenLifetime, $this->cache_writes['user.logged_out_at.42'][1]);
+    }
+
+    /**
+     * signOut() of a guest writes no user marker.
+     */
+    public function testSignOutOfGuestWritesNoUserMarker(): void
+    {
+        $this->mockGuestUser();
+        $this->expectSessionInvalidation();
+        $this->expectCoreLogoutCalls();
+        $this->expectSessionInvalidate();
+
+        $this->service->signOut();
+
+        $this->assertArrayNotHasKey('user.logged_out_at.42', $this->cache_writes);
     }
 
     /**

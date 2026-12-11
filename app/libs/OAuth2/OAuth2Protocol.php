@@ -1577,7 +1577,7 @@ final class OAuth2Protocol implements IOAuth2Protocol
             */
 
             if (!is_null($logged_user)) {
-                $this->auth_service->logout();
+                $this->auth_service->signOut();
             }
 
             if (!empty($redirect_logout_uri)) {
