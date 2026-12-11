@@ -5,6 +5,7 @@ use Auth\Exceptions\AuthenticationException;
 use Auth\Repositories\IUserRecoveryCodeRepository;
 use Auth\User;
 use Models\OAuth2\Client;
+use Models\OAuth2\OAuth2OTP;
 use OAuth2\OAuth2Protocol;
 use OAuth2\Services\ITokenService;
 
@@ -31,7 +32,7 @@ final class EmailOTPMFAChallengeStrategy extends AbstractMFAChallengeStrategy
             OAuth2Protocol::OAuth2PasswordlessConnection => OAuth2Protocol::OAuth2PasswordlessConnectionEmail,
             OAuth2Protocol::OAuth2PasswordlessSend       => OAuth2Protocol::OAuth2PasswordlessSendCode,
             OAuth2Protocol::OAuth2PasswordlessEmail      => $user->getEmail(),
-        ], $client, self::resolveOtpLifetime());
+        ], $client, self::resolveOtpLifetime(), OAuth2OTP::PurposeMFA);
 
         // Same source isAlive()/getRemainingLifetime() use server-side, so a UI
         // countdown seeded from it can never drift from the actual expiry check.
@@ -60,7 +61,8 @@ final class EmailOTPMFAChallengeStrategy extends AbstractMFAChallengeStrategy
             $code,
             OAuth2Protocol::OAuth2PasswordlessConnectionEmail,
             $user->getEmail(),
-            $client
+            $client,
+            OAuth2OTP::PurposeMFA
         );
 
         if (is_null($otp)) {

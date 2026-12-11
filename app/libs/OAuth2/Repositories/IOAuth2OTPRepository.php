@@ -43,12 +43,14 @@ interface IOAuth2OTPRepository extends IBaseRepository
     /**
      * @param string $user_name
      * @param Client|null $client
+     * @param string|null $purpose null matches every purpose
      * @return OAuth2OTP[]
      */
     public function getByUserNameNotRedeemed
     (
         string $user_name,
-        ?Client $client = null
+        ?Client $client = null,
+        ?string $purpose = null
     );
 
     /**
@@ -64,7 +66,8 @@ interface IOAuth2OTPRepository extends IBaseRepository
         string $value,
         string $connection,
         string $user_name,
-        ?Client $client = null
+        ?Client $client = null,
+        string $purpose = OAuth2OTP::PurposePasswordless
     ): ?OAuth2OTP;
 
     /**
