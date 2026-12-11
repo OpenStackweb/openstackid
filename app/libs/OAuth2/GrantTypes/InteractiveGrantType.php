@@ -33,6 +33,7 @@ use OAuth2\Exceptions\InvalidOAuth2Request;
 use OAuth2\Exceptions\LockedClientException;
 use OAuth2\Exceptions\LoginRequiredException;
 use OAuth2\Exceptions\OAuth2GenericException;
+use App\libs\OAuth2\Exceptions\ReloadSessionException;
 use OAuth2\Exceptions\RecipientKeyNotFoundException;
 use OAuth2\Exceptions\ScopeNotAllowedException;
 use OAuth2\Exceptions\ServerKeyNotFoundException;
@@ -636,7 +637,19 @@ abstract class InteractiveGrantType extends AbstractGrantType
                 ? SessionReloadHint::withSubFallback($jti->getValue(), intval($user_id), $hint_auth_time)
                 : SessionReloadHint::jtiOnly($jti->getValue());
 
-            $this->auth_service->reloadSession($reload_hint);
+            try {
+                $this->auth_service->reloadSession($reload_hint);
+            } catch (ReloadSessionException $ex) {
+                // reloadSession() leaves the caller's own session in place. When that session is
+                // already signed in as the hint's user, the request needs nothing from the hint:
+                // ignore it rather than letting mustAuthenticateUser() log that session out. A
+                // revoked hint (the user signed out, then in again while the RP kept its old
+                // id_token) would otherwise sign the user out of the session they just opened.
+                $logged_user = $this->auth_service->getCurrentUser();
+                if (is_null($user) || is_null($logged_user) || $logged_user->getId() !== $user->getId())
+                    throw $ex;
+                $this->log_service->debug_msg(sprintf("InteractiveGrantType::processUserHint: hint not restored (%s), user %s is signed in on this session", $ex->getMessage(), $logged_user->getId()));
+            }
 
             $request->markParamAsProcessed(OAuth2Protocol::OAuth2Protocol_IDTokenHint);
         }

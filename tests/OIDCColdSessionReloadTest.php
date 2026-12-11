@@ -731,8 +731,8 @@ final class OIDCColdSessionReloadTest extends OpenStackIDBaseTestCase
     /**
      * Device B holds a hint from before the sign-out; the user signs out on A and signs in
      * again on A. B's RP then presents its stale hint on B's still authenticated session:
-     * it is rejected, but that must not move the cutoff past A's new sign-in, whose hint
-     * stays valid.
+     * the hint restores nothing, B's own session serves the request, and neither the
+     * cutoff nor the remember me token moves, so A's new hint stays valid.
      */
     public function testStaleHintOnAnotherDeviceDoesNotRevokeASignInAfterTheSignOut()
     {
@@ -763,8 +763,9 @@ final class OIDCColdSessionReloadTest extends OpenStackIDBaseTestCase
         $params = $this->authorizeParams();
         $params[OAuth2Protocol::OAuth2Protocol_IDTokenHint] = $stale_hint;
         $response = $this->action("POST", "OAuth2\\OAuth2ProviderController@auth", $params);
-        $this->assertTrue(str_contains($response->getTargetUrl(), '/auth/login'),
-            sprintf('precondition: the stale hint is rejected, got %s', $response->getTargetUrl()));
+        $this->assertStringStartsWith(self::RedirectUri, $response->getTargetUrl(),
+            'B is signed in as the hint\'s user: its own session serves the request');
+        $this->assertTrue(Auth::check(), 'a revoked hint must not sign B out');
         $this->assertSame($signed_out_at, $this->userLoggedOutAt(), 'only a sign-out moves the cutoff');
 
         $url = $this->authorizeWithHintFromColdSession($fresh_hint);
@@ -799,5 +800,63 @@ final class OIDCColdSessionReloadTest extends OpenStackIDBaseTestCase
         $this->assertFalse(str_contains($url, '/auth/login'),
             sprintf('prompt=login on another device must not revoke this hint, got %s', $url));
         $this->assertTrue(Auth::check());
+    }
+
+    /**
+     * The user signs out at the IDP (the RP is not told), signs in again with remember me on
+     * the same browser, and the RP sends its old id_token as hint. The hint is revoked and
+     * restores nothing, but it must not sign the user out of the session they just opened,
+     * nor cycle the remember me token they just got.
+     */
+    public function testRevokedHintDoesNotSignOutTheSessionOfItsUser()
+    {
+        app(ICacheService::class)->delete('user.logged_out_at.' . $this->user->getId());
+        $this->startColdSession();
+        Auth::forgetGuards();
+        $old_hint = $this->mintIdTokenHint();
+        $browser_session_id = $this->browser_session_id;
+        sleep(1);
+
+        // the user signs out on that browser
+        Session::save();
+        Session::setId($browser_session_id);
+        Session::start();
+        Auth::forgetGuards();
+        $this->be($this->user);
+        app(IAuthService::class)->signOut();
+        sleep(1);
+
+        // and signs in again on it, with remember me (not through startColdSession(): its
+        // Auth::logout() would cycle the remember token)
+        Session::save();
+        Session::setId(Str::random(40));
+        Session::start();
+        Session::flush();
+        Auth::forgetGuards();
+        app(IAuthService::class)->loginUser($this->user, true);
+        Session::put("openid.authorization.response", IAuthService::AuthorizationResponse_AllowOnce);
+        EntityManager::flush();
+        EntityManager::clear();
+        $this->user = EntityManager::getRepository(User::class)->find($this->user->getId());
+        $remember_token = $this->user->getRememberToken();
+        $this->assertNotEmpty($remember_token, 'precondition: the user has a remember me token');
+        sleep(1);
+
+        // the RP sends its old id_token as hint
+        $this->be($this->user);
+        $params = $this->authorizeParams();
+        $params[OAuth2Protocol::OAuth2Protocol_IDTokenHint] = $old_hint;
+        $response = $this->action("POST", "OAuth2\\OAuth2ProviderController@auth", $params);
+
+        $this->assertStringStartsWith(self::RedirectUri, $response->getTargetUrl(),
+            sprintf('the session of the hint\'s user must serve the request, got %s', $response->getTargetUrl()));
+        $this->assertTrue(Auth::check(), 'a revoked hint must not sign its user out');
+        $this->assertSame($this->user->getId(), Auth::user()->getId());
+        EntityManager::clear();
+        $this->assertSame(
+            $remember_token,
+            EntityManager::getRepository(User::class)->find($this->user->getId())->getRememberToken(),
+            'a revoked hint must not cycle the remember me token'
+        );
     }
 }
