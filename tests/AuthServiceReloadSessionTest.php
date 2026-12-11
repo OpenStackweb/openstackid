@@ -406,6 +406,31 @@ final class AuthServiceReloadSessionTest extends PHPUnitTestCase
         $this->service->reloadSession(SessionReloadHint::jtiOnly('jti-1'));
     }
 
+    /**
+     * A session authenticated through its guard login key but with no principal (a sign-in
+     * from before every path registered it) has no user id to compare with the logout cutoff:
+     * it is never restored from a hint, however authenticated its guard looks.
+     */
+    public function testAuthenticatedSessionWithoutPrincipalIsNotRestored(): void
+    {
+        $this->mock_cache_service->method('exists')->willReturn(false);
+        $this->mock_cache_service->method('getSingleValue')->willReturnCallback(
+            fn($key) => $key === 'jti-1' ? 'encrypted-C0' : null
+        );
+        $this->crypt_mock->shouldReceive('decrypt')->with('encrypted-C0')->andReturn('C0');
+        $principal = new Principal();
+        $principal->setState([null, null, null]);
+        $this->mock_principal_service->method('get')->willReturn($principal);
+        $this->session_mock->shouldReceive('getId')->andReturn('caller-session-id');
+        $this->session_mock->shouldReceive('setId')->with('C0')->once();
+        $this->session_mock->shouldReceive('setId')->with('caller-session-id')->once();
+        $this->auth_mock->shouldReceive('check')->andReturn(true);
+        $this->auth_mock->shouldNotReceive('login');
+
+        $this->expectException(ReloadSessionException::class);
+        $this->service->reloadSession(SessionReloadHint::jtiOnly('jti-1'));
+    }
+
     public function testHintOfARotatedSessionIdIsRejectedAfterLogout(): void
     {
         $this->mockAuthenticatedCachedSession([

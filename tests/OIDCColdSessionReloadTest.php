@@ -859,4 +859,67 @@ final class OIDCColdSessionReloadTest extends OpenStackIDBaseTestCase
             'a revoked hint must not cycle the remember me token'
         );
     }
+
+    /**
+     * A session authenticated by its guard login key but with no principal (a social / OTP /
+     * registration sign-in from before they registered it) minted a hybrid flow id_token: its
+     * jti maps to that browser session. After the user signs out elsewhere the hint must not
+     * restore it: it has no user id to compare with the cutoff.
+     */
+    public function testHybridHintOfASessionWithoutPrincipalIsNotRestoredAfterSignOut()
+    {
+        app(ICacheService::class)->delete('user.logged_out_at.' . $this->user->getId());
+
+        $this->startColdSession();
+        Auth::forgetGuards();
+        $this->be($this->user);
+        Session::put("openid.authorization.response", IAuthService::AuthorizationResponse_AllowOnce);
+        // the guard's login key, as Auth::login() stores it: authenticated, with no principal
+        Session::put(Auth::guard()->getName(), $this->user->getAuthIdentifier());
+        $this->assertSame(0, app(IPrincipalService::class)->get()->getUserId(), 'precondition: no principal');
+
+        // hybrid flow: the id_token comes back in the browser redirect
+        $params = $this->authorizeParams();
+        $params['response_type'] = 'code id_token';
+        $params['nonce'] = 'n-0S6_WzA2Mj';
+        $this->action("POST", "OAuth2\\OAuth2ProviderController@auth", $params);
+        $url = $this->response->getTargetUrl();
+        parse_str(parse_url($url, PHP_URL_FRAGMENT) ?: (parse_url($url, PHP_URL_QUERY) ?? ''), $out);
+        $this->assertNotEmpty($out['id_token'] ?? null, 'precondition: the hybrid flow returns an id_token, got ' . $url);
+        $id_token_hint = $out['id_token'];
+        $jwt = BasicJWTFactory::build($id_token_hint);
+        if ($jwt instanceof IJWE) {
+            $recipient_key = RSAJWKFactory::build
+            (
+                new RSAJWKPEMPrivateKeySpecification
+                (
+                    TestSeeder::$client_private_key_1,
+                    RSAJWKPEMPrivateKeySpecification::WithoutPassword,
+                    $jwt->getJOSEHeader()->getAlgorithm()->getString()
+                )
+            );
+            $recipient_key->setKeyUse(JSONWebKeyPublicKeyUseValues::Encryption)->setId('recipient_public_key');
+            $jwt->setRecipientKey($recipient_key);
+            $id_token_hint = $jwt->getPlainText();
+        }
+        $jti = BasicJWTFactory::build($id_token_hint)->getClaimSet()->getJWTID()->getValue();
+        $this->assertSame(
+            Session::getId(),
+            Crypt::decrypt(app(ICacheService::class)->getSingleValue($jti)),
+            'precondition: the jti maps to the browser session'
+        );
+        Session::save();
+        sleep(1);
+
+        // the user signs out on another device
+        $this->startColdSession();
+        Auth::forgetGuards();
+        $this->be($this->user);
+        app(IAuthService::class)->signOut();
+
+        $url = $this->authorizeWithHintFromColdSession($id_token_hint);
+        $this->assertStringContainsString('/auth/login', $url,
+            sprintf('a session without principal must not be restored from a hint, got %s', $url));
+        $this->assertFalse(Auth::check());
+    }
 }

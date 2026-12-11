@@ -962,7 +962,15 @@ final class AuthService extends AbstractService implements IAuthService
             // store), the token endpoint's back-channel session an authorization code flow
             // id_token maps to, and the user's other sessions.
             $session_user_id = $principal->getUserId();
-            if ($session_user_id > 0 && $this->userLoggedOutSince($session_user_id, $principal->getAuthTime())) {
+            // A session without a principal (a social / OTP / registration sign-in from before
+            // they registered it) has no user id nor auth_time to compare with the cutoff, but its
+            // guard login key can still authenticate it below: never restore it from a hint. The
+            // sub fallback, if the hint allows it, applies the cutoff with the hint's auth_time.
+            if ($session_user_id <= 0) {
+                Log::warning("AuthService::reloadSession the session has no principal");
+                throw new ReloadSessionException('session has no principal!');
+            }
+            if ($this->userLoggedOutSince($session_user_id, $principal->getAuthTime())) {
                 Log::warning(sprintf("AuthService::reloadSession user %s logged out after the session's authentication", $session_user_id));
                 throw new ReloadSessionException('session was marked as void!');
             }
