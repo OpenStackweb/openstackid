@@ -17,7 +17,6 @@ use App\libs\OAuth2\Exceptions\ReloadSessionException;
 use App\libs\OAuth2\Repositories\IOAuth2OTPRepository;
 use App\Services\AbstractService;
 use App\Services\Auth\IRememberedAccountsService;
-use App\Services\Auth\ITwoFactorRateLimitService;
 use App\Services\Auth\IUserService as IAuthUserService;
 use Auth\Exceptions\AuthenticationException;
 use Auth\Exceptions\AuthenticationLockedUserLoginAttempt;
@@ -97,11 +96,6 @@ final class AuthService extends AbstractService implements IAuthService
     private $remembered_accounts_service;
 
     /**
-     * @var ITwoFactorRateLimitService|null
-     */
-    private $rate_limit_service;
-
-    /**
      * AuthService constructor.
      * @param IUserRepository $user_repository
      * @param IOAuth2OTPRepository $otp_repository
@@ -113,7 +107,6 @@ final class AuthService extends AbstractService implements IAuthService
      * @param ISecurityContextService $security_context_service
      * @param ITransactionService $tx_service
      * @param IRememberedAccountsService|null $remembered_accounts_service
-     * @param ITwoFactorRateLimitService|null $rate_limit_service
      */
     public function __construct
     (
@@ -126,11 +119,9 @@ final class AuthService extends AbstractService implements IAuthService
         IAuthUserService $auth_user_service,
         ISecurityContextService $security_context_service,
         ITransactionService $tx_service,
-        ?IRememberedAccountsService $remembered_accounts_service = null,
-        ?ITwoFactorRateLimitService $rate_limit_service = null
+        ?IRememberedAccountsService $remembered_accounts_service = null
     ) {
         $this->remembered_accounts_service = $remembered_accounts_service;
-        $this->rate_limit_service = $rate_limit_service;
         parent::__construct($tx_service);
         $this->user_repository = $user_repository;
         $this->principal_service = $principal_service;
@@ -159,9 +150,11 @@ final class AuthService extends AbstractService implements IAuthService
     }
 
     /**
-     * Finds the OTP by value/connection/username, logs the redeem attempt (TX-A),
-     * then validates lifecycle / value / scope / audience (TX-B).
-     * TX-A is committed independently so the brute-force counter increments even when TX-B throws.
+     * Finds the OTP by value/connection/username and, when the value matches
+     * nothing, counts the failed attempt against the user name's pending codes
+     * (TX-A), then validates lifecycle / value / scope / audience (TX-B).
+     * TX-A is committed on its own so the brute-force counter survives the
+     * rejection.
      *
      * @throws AuthenticationException
      * @throws InvalidOTPException
@@ -173,8 +166,17 @@ final class AuthService extends AbstractService implements IAuthService
         ?string $otp_required_scopes,
         ?Client $client
     ): OAuth2OTP {
-        // TX-A: find + log attempt (committed before any validation can throw)
+        // TX-A: find, or count the miss. It must not throw: that would roll the count back.
         $otp = $this->tx_service->transaction(function () use ($otp_value, $otp_conn, $user_name, $client) {
+
+            // locked before the lookup, so parallel guesses are evaluated one at a time
+            $pending = [];
+            foreach ($this->otp_repository->getByUserNameNotRedeemed($user_name, $client) as $candidate) {
+                // only codes this guess could have hit and that can still be redeemed
+                if ($candidate->getConnection() !== $otp_conn || !$candidate->isValid()) continue;
+                $this->otp_repository->refreshExclusiveLock($candidate);
+                $pending[] = $candidate;
+            }
 
             $otp = $this->otp_repository->getByValueConnectionAndUserName(
                 $otp_value,
@@ -184,46 +186,63 @@ final class AuthService extends AbstractService implements IAuthService
             );
 
             if (is_null($otp)) {
-                Log::warning(sprintf(
-                    "AuthService::findAndValidateOTP otp %s user %s grant not found",
-                    $otp_value,
-                    $user_name
-                ));
-                throw new AuthenticationException("Non existent single-use code.");
+                // a wrong value could be a guess at any of them
+                foreach ($pending as $candidate) {
+                    $candidate->logRedeemAttempt();
+                }
             }
 
-            $otp->logRedeemAttempt();
             return $otp;
         });
+
+        if (is_null($otp)) {
+            Log::warning(sprintf(
+                "AuthService::findAndValidateOTP otp %s user %s grant not found",
+                $otp_value,
+                $user_name
+            ));
+            throw new AuthenticationException("Non existent single-use code.");
+        }
 
         // TX-B: lifecycle / value / scope / audience checks
-        return $this->tx_service->transaction(function () use ($otp, $otp_value, $otp_required_scopes, $client) {
+        try {
+            return $this->tx_service->transaction(function () use ($otp, $otp_value, $otp_required_scopes, $client) {
 
-            if (!$otp->isAlive()) {
-                throw new AuthenticationException("Single-use code is expired.");
-            }
+                if (!$otp->isAlive()) {
+                    throw new AuthenticationException("Single-use code is expired.");
+                }
 
-            if (!$otp->isValid()) {
-                throw new AuthenticationException("Single-use code is not valid.");
-            }
+                if (!$otp->isValid()) {
+                    throw new AuthenticationException("Single-use code is not valid.");
+                }
 
-            if ($otp->getValue() != $otp_value) {
-                throw new AuthenticationException("Single-use code mismatch.");
-            }
+                if ($otp->getValue() != $otp_value) {
+                    throw new AuthenticationException("Single-use code mismatch.");
+                }
 
-            if (!empty($otp_required_scopes) && !$otp->allowScope($otp_required_scopes)) {
-                throw new InvalidOTPException("Single-use code requested scopes escalates former scopes.");
-            }
+                if (!empty($otp_required_scopes) && !$otp->allowScope($otp_required_scopes)) {
+                    throw new InvalidOTPException("Single-use code requested scopes escalates former scopes.");
+                }
 
-            if (
-                ($otp->hasClient() && is_null($client)) ||
-                ($otp->hasClient() && !is_null($client) && $client->getClientId() != $otp->getClient()->getClientId())
-            ) {
-                throw new AuthenticationException("Single-use code audience mismatch.");
-            }
+                if (
+                    ($otp->hasClient() && is_null($client)) ||
+                    ($otp->hasClient() && !is_null($client) && $client->getClientId() != $otp->getClient()->getClientId())
+                ) {
+                    throw new AuthenticationException("Single-use code audience mismatch.");
+                }
 
-            return $otp;
-        });
+                return $otp;
+            });
+        } catch (Exception $ex) {
+            // a rejected redemption of the right value counts as an attempt too
+            $this->tx_service->transaction(function () use ($otp_value, $otp_conn, $user_name, $client) {
+                $rejected = $this->otp_repository->getByValueConnectionAndUserName($otp_value, $otp_conn, $user_name, $client);
+                if (is_null($rejected)) return;
+                $this->otp_repository->refreshExclusiveLock($rejected);
+                $rejected->logRedeemAttempt();
+            });
+            throw $ex;
+        }
     }
 
     /**
@@ -281,11 +300,6 @@ final class AuthService extends AbstractService implements IAuthService
     {
         Log::debug(sprintf("AuthService::loginWithOTP otp %s user %s", $otpClaim->getValue(), $otpClaim->getUserName()));
 
-        // A guessed value matches no row, so the per-code attempt cap never
-        // sees it: the budget has to be per submitted user name.
-        $subject = strtolower(trim($otpClaim->getUserName()));
-        $this->consumeOTPAttempt($subject);
-
         $otp = $this->findAndValidateOTP(
             $otpClaim->getValue(),
             $otpClaim->getUserName(),
@@ -295,38 +309,13 @@ final class AuthService extends AbstractService implements IAuthService
         );
 
         // TX-C: resolve or create user, finalize, login
-        $otp = $this->tx_service->transaction(function () use ($otp, $client, $remember) {
+        return $this->tx_service->transaction(function () use ($otp, $client, $remember) {
             $user = $this->resolveOTPUser($otp);
             $this->finalizeRedemption($otp, $user, $client);
             Auth::login($user, $remember);
             Log::debug(sprintf("AuthService::loginWithOTP user %s logged in.", $user->getId()));
             return $otp;
         });
-
-        // only failures count
-        $this->rate_limit_service?->refund(ITwoFactorRateLimitService::ActionOtpVerify, $subject);
-
-        return $otp;
-    }
-
-    /**
-     * Counts the attempt before it is evaluated, so concurrent submissions
-     * cannot all pass a check made on the same counter value.
-     *
-     * @param string $subject lowercased user name
-     * @throws AuthenticationException
-     */
-    private function consumeOTPAttempt(string $subject): void
-    {
-        // null only when AuthService is built by hand (unit tests); the container autowires it
-        if (is_null($this->rate_limit_service)) return;
-
-        $action = ITwoFactorRateLimitService::ActionOtpVerify;
-
-        if ($this->rate_limit_service->consume($action, $subject) > $this->rate_limit_service->getLimit($action)) {
-            Log::warning(sprintf("AuthService::consumeOTPAttempt too many single-use code attempts for %s", $subject));
-            throw new AuthenticationException("Too many attempts. Please try again later.");
-        }
     }
 
     /**

@@ -22,6 +22,11 @@ use App\Services\Auth\IRecoveryCodeService;
 use App\Services\Auth\ITwoFactorAuditService;
 use App\Services\Auth\ITwoFactorRateLimitService;
 use Auth\AuthHelper;
+use Exception;
+use Auth\Exceptions\AuthenticationException;
+use Models\OAuth2\OAuth2OTP;
+use OAuth2\Repositories\IClientRepository;
+use OAuth2\Services\ITokenService;
 use Auth\MFAConstants;
 use Auth\User;
 use Illuminate\Support\Facades\App;
@@ -93,14 +98,12 @@ final class TwoFactorLoginFlowTest extends OpenStackIDBaseTestCase
             }
         }
 
-        // otp and otp_verify are keyed by the (lowercased) submitted email, not
-        // a user id - clear every literal email this test class submits to them.
-        foreach ([ITwoFactorRateLimitService::ActionOtp, ITwoFactorRateLimitService::ActionOtpVerify] as $action) {
-            foreach ([self::ADMIN_EMAIL, 'someone-else@example.com'] as $email) {
-                $key = ITwoFactorRateLimitService::RATE_LIMIT_CACHE_KEY_PREFIX . $action . ':' . strtolower($email);
-                Cache::forget($key);
-                Cache::forget($key . ':timer');
-            }
+        // otp is keyed by the (lowercased) submitted email, not a user id -
+        // clear every literal email this test class submits to that action.
+        $otpPrefix = ITwoFactorRateLimitService::RATE_LIMIT_CACHE_KEY_PREFIX . ITwoFactorRateLimitService::ActionOtp . ':';
+        foreach ([self::ADMIN_EMAIL, 'someone-else@example.com'] as $email) {
+            Cache::forget($otpPrefix . strtolower($email));
+            Cache::forget($otpPrefix . strtolower($email) . ':timer');
         }
     }
 
@@ -320,34 +323,102 @@ final class TwoFactorLoginFlowTest extends OpenStackIDBaseTestCase
         );
     }
 
-    public function testPasswordlessLoginStopsAcceptingCodesAfterTooManyWrongOnes(): void
+    public function testThreeWrongGuessesInvalidateTheSingleUseCode(): void
     {
         $this->emitOTP(self::ADMIN_EMAIL);
         $code = $this->latestOtpCode(self::ADMIN_EMAIL);
 
-        for ($i = 0; $i < 5; $i++) {
-            // casing and padding must not open a fresh budget
-            $this->postLoginOTP($i % 2 ? strtoupper(self::ADMIN_EMAIL) : self::ADMIN_EMAIL, 'wrong' . $i);
+        for ($i = 0; $i < 3; $i++) {
+            $this->postLoginOTP(self::ADMIN_EMAIL, 'wrong' . $i);
         }
         Session::forget('flash_notice');
-
         $this->postLoginOTP(self::ADMIN_EMAIL, $code);
 
-        $this->assertFalse(Auth::check(), 'once the budget is spent not even the right code may sign in');
-        $this->assertStringContainsString('Too many attempts', (string) Session::get('flash_notice'));
+        $this->assertFalse(Auth::check(), 'a code guessed at three times must be dead');
+        $this->assertStringContainsString('not valid', (string) Session::get('flash_notice'));
     }
 
-    public function testSuccessfulPasswordlessLoginDoesNotSpendTheAttemptBudget(): void
+    public function testTheRightCodeStillSignsInAfterTwoWrongGuesses(): void
     {
         $this->emitOTP(self::ADMIN_EMAIL);
-        $this->postLoginOTP(self::ADMIN_EMAIL, 'wrong-code');
-        $this->postLoginOTP(self::ADMIN_EMAIL, $this->latestOtpCode(self::ADMIN_EMAIL));
+        $code = $this->latestOtpCode(self::ADMIN_EMAIL);
+
+        $this->postLoginOTP(self::ADMIN_EMAIL, 'wrong0');
+        $this->postLoginOTP(self::ADMIN_EMAIL, 'wrong1');
+        $this->postLoginOTP(self::ADMIN_EMAIL, $code);
+
+        $this->assertTrue(Auth::check(), 'the third attempt is still within the cap');
+    }
+
+    public function testThreeWrongGuessesInvalidateAnInlineCode(): void
+    {
+        $client = EntityManager::getRepository(Client::class)->findAll()[0];
+        $code = App::make(ITokenService::class)->createOTPFromPayload([
+            'connection' => OAuth2Protocol::OAuth2PasswordlessConnectionInline,
+            'send'       => OAuth2Protocol::OAuth2PasswordlessSendCode,
+            'email'      => self::ADMIN_EMAIL,
+            'scope'      => 'openid',
+        ], $client)->getValue();
+        $redeem = fn (string $value) => App::make(IAuthService::class)->loginWithOTP(
+            OAuth2OTP::fromParams(self::ADMIN_EMAIL, OAuth2Protocol::OAuth2PasswordlessConnectionInline, $value, 'openid'),
+            App::make(IClientRepository::class)->getClientById($client->getClientId())
+        );
+
+        foreach (['wrong0', 'wrong1', 'wrong2', $code] as $value) {
+            try {
+                $redeem($value);
+            } catch (AuthenticationException $ex) {
+                // expected for every one of them
+            }
+        }
+
+        $this->assertFalse(Auth::check(), 'an inline code guessed at three times must be dead');
+    }
+
+    public function testRejectedRedemptionsOfTheRightCodeStillCount(): void
+    {
+        $this->emitOTP(self::ADMIN_EMAIL);
+        $code = $this->latestOtpCode(self::ADMIN_EMAIL);
+        $redeem = function (?string $scope) use ($code): string {
+            try {
+                App::make(IAuthService::class)->loginWithOTP(
+                    OAuth2OTP::fromParams(self::ADMIN_EMAIL, OAuth2Protocol::OAuth2PasswordlessConnectionEmail, $code, $scope)
+                );
+                return '';
+            } catch (Exception $ex) {
+                return $ex->getMessage();
+            }
+        };
+
+        for ($i = 0; $i < 3; $i++) {
+            $this->assertStringContainsString('escalates', $redeem('openid not-granted'));
+        }
+
+        $this->assertStringContainsString('not valid', $redeem(null));
+        $this->assertFalse(Auth::check());
+    }
+
+    public function testWrongGuessesDoNotSpendACodeOfAnotherConnection(): void
+    {
+        $client = EntityManager::getRepository(Client::class)->findAll()[0];
+        $code = App::make(ITokenService::class)->createOTPFromPayload([
+            'connection' => OAuth2Protocol::OAuth2PasswordlessConnectionInline,
+            'send'       => OAuth2Protocol::OAuth2PasswordlessSendCode,
+            'email'      => self::ADMIN_EMAIL,
+            'scope'      => 'openid',
+        ], $client)->getValue();
+
+        // guesses at the emailed code on the login page cannot hit an inline one
+        for ($i = 0; $i < 3; $i++) {
+            $this->postLoginOTP(self::ADMIN_EMAIL, 'wrong' . $i);
+        }
+
+        App::make(IAuthService::class)->loginWithOTP(
+            OAuth2OTP::fromParams(self::ADMIN_EMAIL, OAuth2Protocol::OAuth2PasswordlessConnectionInline, $code, 'openid'),
+            App::make(IClientRepository::class)->getClientById($client->getClientId())
+        );
 
         $this->assertTrue(Auth::check());
-        $this->assertSame(1, (int) Cache::get(
-            ITwoFactorRateLimitService::RATE_LIMIT_CACHE_KEY_PREFIX
-            . ITwoFactorRateLimitService::ActionOtpVerify . ':' . self::ADMIN_EMAIL
-        ), 'only the wrong code counts');
     }
 
     public function testNonEnforcedUserStillLogsInViaPasswordlessLogin(): void
