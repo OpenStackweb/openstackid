@@ -431,6 +431,23 @@ final class AuthServiceReloadSessionTest extends PHPUnitTestCase
         $this->service->reloadSession(SessionReloadHint::jtiOnly('jti-1'));
     }
 
+    /**
+     * A cached session whose authentication predates the sign-out is revoked for good: the
+     * sub fallback must not log the user in with the hint's later time (an id_token redeemed
+     * after the sign-out carries an iat after it, whatever the age of the authentication).
+     */
+    public function testSessionRevokedByTheCutoffDoesNotFallBackToTheSub(): void
+    {
+        // the session authenticated at 1700000000, the user signed out at 1700000100
+        $this->mockAuthenticatedCachedSession(['user.logged_out_at.42' => '1700000100']);
+        $this->session_mock->shouldReceive('setId')->with('caller-session-id')->once();
+        $this->auth_mock->shouldNotReceive('login');
+
+        $this->expectException(ReloadSessionException::class);
+        // the hint was issued after the sign-out
+        $this->service->reloadSession(SessionReloadHint::withSubFallback('jti-1', 42, 1700000200));
+    }
+
     public function testHintOfARotatedSessionIdIsRejectedAfterLogout(): void
     {
         $this->mockAuthenticatedCachedSession([

@@ -951,6 +951,9 @@ final class AuthService extends AbstractService implements IAuthService
             throw new ReloadSessionException('session was marked as void!');
         }
 
+        // set when the cached session's own authentication predates the user's sign-out
+        $revoked = false;
+
         try {
             Session::setId($cached_session_id);
             Session::start();
@@ -972,6 +975,11 @@ final class AuthService extends AbstractService implements IAuthService
             }
             if ($this->userLoggedOutSince($session_user_id, $principal->getAuthTime())) {
                 Log::warning(sprintf("AuthService::reloadSession user %s logged out after the session's authentication", $session_user_id));
+                // terminal, like the session marker: the session records when the user really
+                // authenticated, so the sub fallback must not override it with the hint's iat
+                // (an id_token redeemed or refreshed after the sign-out is issued later than it,
+                // however old the authentication it stems from)
+                $revoked = true;
                 throw new ReloadSessionException('session was marked as void!');
             }
             if (!Auth::check()) {
@@ -985,7 +993,7 @@ final class AuthService extends AbstractService implements IAuthService
         catch (ReloadSessionException $ex) {
             Log::warning(sprintf("AuthService::reloadSession ex %s", $ex->getMessage()));
             self::restoreCallerSession($former_session_id, $former_session);
-            if($hint->allowsSubFallback()) {
+            if(!$revoked && $hint->allowsSubFallback()) {
                 $this->loginFromReloadHint($hint);
                 return;
             }
