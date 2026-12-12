@@ -169,15 +169,16 @@ final class AuthService extends AbstractService implements IAuthService
         // TX-A: find, or count the miss. It must not throw: that would roll the count back.
         $otp = $this->tx_service->transaction(function () use ($otp_value, $otp_conn, $user_name, $client) {
 
-            // locked before the lookup, so parallel guesses are evaluated one at a time
+            // locked before the lookup, so parallel guesses are evaluated one at a time.
+            // Only codes this guess could have hit and that can still be redeemed;
+            // inline codes are reusable credentials, outside the attempt cap.
             $pending = [];
-            foreach ($this->otp_repository->getByUserNameNotRedeemed($user_name, $client, OAuth2OTP::PurposePasswordless) as $candidate) {
-                // only codes this guess could have hit and that can still be redeemed;
-                // inline codes are reusable credentials, outside the attempt cap
-                if ($candidate->getConnection() !== $otp_conn || !$candidate->isValid()) continue;
-                if ($otp_conn === OAuth2Protocol::OAuth2PasswordlessConnectionInline) continue;
-                $this->otp_repository->refreshExclusiveLock($candidate);
-                $pending[] = $candidate;
+            if ($otp_conn !== OAuth2Protocol::OAuth2PasswordlessConnectionInline) {
+                $candidates = array_filter(
+                    $this->otp_repository->getByUserNameNotRedeemed($user_name, $client, OAuth2OTP::PurposePasswordless),
+                    fn(OAuth2OTP $candidate) => $candidate->getConnection() === $otp_conn && $candidate->isValid()
+                );
+                $pending = $this->lockInOrder($candidates);
             }
 
             $otp = $this->otp_repository->getByValueConnectionAndUserName(
@@ -263,7 +264,13 @@ final class AuthService extends AbstractService implements IAuthService
      */
     private function finalizeRedemption(OAuth2OTP $otp, User $user, ?Client $client): void
     {
+        $siblings = $this->otp_repository->getByUserNameNotRedeemed($otp->getUserName(), $client);
+
         if ($otp->getConnection() !== OAuth2Protocol::OAuth2PasswordlessConnectionInline) {
+            // the siblings are written below, so they are locked first and in the same
+            // order as the attempt counting: two transactions that need the same codes
+            // cannot each hold one while waiting for the other
+            $this->lockInOrder($siblings);
             $this->otp_repository->refreshExclusiveLock($otp);
 
             if ($otp->isRedeemed()) {
@@ -279,8 +286,7 @@ final class AuthService extends AbstractService implements IAuthService
         $otp->setUserId($user->getId());
         $otp->redeem();
 
-        $grants2Revoke = $this->otp_repository->getByUserNameNotRedeemed($otp->getUserName(), $client);
-        foreach ($grants2Revoke as $otp2Revoke) {
+        foreach ($siblings as $otp2Revoke) {
             try {
                 Log::debug(sprintf("AuthService::finalizeRedemption revoking otp %s", $otp2Revoke->getValue()));
                 if ($otp2Revoke->getId() !== $otp->getId())
@@ -289,6 +295,26 @@ final class AuthService extends AbstractService implements IAuthService
                 Log::warning($ex);
             }
         }
+    }
+
+    /**
+     * Takes the row lock of every redeemable code, oldest first, so every path
+     * that needs several codes of one user acquires them in the same order.
+     *
+     * @param OAuth2OTP[] $otps
+     * @return OAuth2OTP[] the same codes, oldest first
+     */
+    private function lockInOrder(array $otps): array
+    {
+        $otps = array_values(array_filter(
+            $otps,
+            fn(OAuth2OTP $otp) => $otp->getConnection() !== OAuth2Protocol::OAuth2PasswordlessConnectionInline
+        ));
+        usort($otps, fn(OAuth2OTP $a, OAuth2OTP $b) => $a->getId() <=> $b->getId());
+        foreach ($otps as $otp) {
+            $this->otp_repository->refreshExclusiveLock($otp);
+        }
+        return $otps;
     }
 
     /**
