@@ -155,8 +155,7 @@ final class MFAGateServiceTest extends TestCase
 
     // -------------------------------------------------------------------------
     // Global kill-switch (SDS idp-mfa.md §10.1) is now enforced inside
-    // User::shouldRequire2FA() (single source of truth shared with the
-    // passwordless-login guard); its coverage lives in
+    // User::shouldRequire2FA() (single source of truth); its coverage lives in
     // Tests\unit\UserTwoFactorTest::testShouldRequire2FA_returnsFalse_whenGloballyDisabled.
     // The gate short-circuiting when shouldRequire2FA() is false is covered by
     // testRequiresChallengeReturnsFalseWhenUserDoesNotRequire2FA above.

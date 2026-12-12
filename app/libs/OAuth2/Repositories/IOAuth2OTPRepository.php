@@ -43,13 +43,34 @@ interface IOAuth2OTPRepository extends IBaseRepository
     /**
      * @param string $user_name
      * @param Client|null $client
+     * @param string|null $purpose null matches every purpose
      * @return OAuth2OTP[]
      */
     public function getByUserNameNotRedeemed
     (
         string $user_name,
-        ?Client $client = null
+        ?Client $client = null,
+        ?string $purpose = null
     );
+
+    /**
+     * The codes a failed submission may have been aimed at: not redeemed, of that
+     * connection and purpose, still under the attempt cap, and issued to that
+     * client. No client means the codes issued to no client, not every client's.
+     *
+     * @param string $user_name
+     * @param string $connection
+     * @param string $purpose
+     * @param Client|null $client
+     * @return OAuth2OTP[]
+     */
+    public function getPendingByUserNameConnectionAndPurpose
+    (
+        string $user_name,
+        string $connection,
+        string $purpose,
+        ?Client $client
+    ): array;
 
     /**
      * @param string $value
@@ -64,7 +85,8 @@ interface IOAuth2OTPRepository extends IBaseRepository
         string $value,
         string $connection,
         string $user_name,
-        ?Client $client = null
+        ?Client $client = null,
+        string $purpose = OAuth2OTP::PurposePasswordless
     ): ?OAuth2OTP;
 
     /**

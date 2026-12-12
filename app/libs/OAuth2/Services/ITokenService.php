@@ -206,10 +206,11 @@ interface ITokenService {
      * @param array $payload
      * @param Client|null $client
      * @param int|null $lifetime_override seconds; overrides the client/global OTP lifetime when given
+     * @param string $purpose OAuth2OTP::Purpose*, deliberately not read from the payload
      * @return OAuth2OTP
      * @throws \Exception
      */
-    public function createOTPFromPayload(array $payload, ?Client $client, ?int $lifetime_override = null):OAuth2OTP;
+    public function createOTPFromPayload(array $payload, ?Client $client, ?int $lifetime_override = null, string $purpose = OAuth2OTP::PurposePasswordless):OAuth2OTP;
 
     /**
      * @param OAuth2OTP $otp

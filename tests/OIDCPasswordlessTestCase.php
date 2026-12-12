@@ -801,7 +801,7 @@ class OIDCPasswordlessTestCase extends OpenStackIDBaseTestCase
 
         $otp = $repository->getByValue($otp);
         $this->assertTrue(!is_null($otp));
-        $this->assertTrue($otp->isValid());
+        $this->assertFalse($otp->isValid(), 'three wrong guesses spend the code');
     }
 
 }

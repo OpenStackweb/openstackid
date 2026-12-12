@@ -106,6 +106,12 @@ class OAuth2OTP extends BaseEntity implements Identifier
     private $redeemed_from_ip;
 
     /**
+     * @var string
+     */
+    #[ORM\Column(name: 'purpose', type: 'string')]
+    private $purpose = self::PurposePasswordless;
+
+    /**
      * @var int
      */
     #[ORM\Column(name: 'redeemed_attempts', type: 'integer')]
@@ -362,6 +368,22 @@ class OAuth2OTP extends BaseEntity implements Identifier
     }
 
     const MaxRedeemAttempts = 3;
+
+    /** a code that signs the user in on its own */
+    const PurposePasswordless = 'passwordless';
+
+    /** the second factor of a password or social sign-in: never redeemable as a passwordless code */
+    const PurposeMFA = 'mfa';
+
+    public function getPurpose(): string
+    {
+        return $this->purpose;
+    }
+
+    public function setPurpose(string $purpose): void
+    {
+        $this->purpose = $purpose;
+    }
 
     public function logRedeemAttempt():void
     {

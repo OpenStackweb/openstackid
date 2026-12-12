@@ -22,6 +22,11 @@ use App\Services\Auth\IRecoveryCodeService;
 use App\Services\Auth\ITwoFactorAuditService;
 use App\Services\Auth\ITwoFactorRateLimitService;
 use Auth\AuthHelper;
+use Exception;
+use Auth\Exceptions\AuthenticationException;
+use Models\OAuth2\OAuth2OTP;
+use OAuth2\Repositories\IClientRepository;
+use OAuth2\Services\ITokenService;
 use Auth\MFAConstants;
 use Auth\User;
 use Illuminate\Support\Facades\App;
@@ -233,49 +238,50 @@ final class TwoFactorLoginFlowTest extends OpenStackIDBaseTestCase
     }
 
     // -------------------------------------------------------------------------
-    // passwordless (flow=otp) login must not bypass the MFA gate
+    // passwordless (flow=otp) login: a single-use code is an accepted single
+    // factor for every user, the ones who require 2FA included. The second
+    // factor is required only on password and social sign-in
+    // (SDS idp-mfa.md §7.1 / Open Question #3).
     // -------------------------------------------------------------------------
 
-    public function testEnforcedUserCannotBypassMFAViaPasswordlessLogin(): void
+    public function testEnforcedUserLogsInViaPasswordlessLoginWithoutChallenge(): void
     {
-        // No separate "no login side effect" assertions here on purpose: the
-        // DB-visible ones (OTP redemption, sibling revocation) are unreachable
-        // by construction, because the guard throws inside the AuthService
-        // transaction and DoctrineTransactionService rolls the whole closure
-        // back - moving the guard below finalizeRedemption() leaves the OTP
-        // un-redeemed all the same. The session-visible one (Auth::login() and
-        // the Login event that queues PostLoginUser) is already covered by the
-        // Auth::check() assertion below, which is what fails first if the guard
-        // is moved below Auth::login(). Both were verified by mutation.
+        $admin = $this->user(self::ADMIN_EMAIL);
+        $this->assertTrue($admin->shouldRequire2FA(), 'precondition: the account under test requires 2FA');
+        $challenges_before = $this->countAudit($admin->getId(), TwoFactorAuditLog::EventChallengeIssued);
+
         $this->emitOTP(self::ADMIN_EMAIL);
         $code = $this->latestOtpCode(self::ADMIN_EMAIL);
 
-        $response = $this->postLoginOTP(self::ADMIN_EMAIL, $code);
+        $signed_in_from = time();
+        $this->postLoginOTP(self::ADMIN_EMAIL, $code);
 
-        $this->assertFalse(Auth::check(), 'passwordless login must not authenticate an enforced-2FA user');
-
-        // The OTP flow still submits as a native form POST (PR #142 only
-        // converted the password flow to AJAX), so the rejection must go
-        // through the pre-existing errorLogin() redirect+flash mechanism,
-        // not the JSON contract built for the password flow's MFA gate.
-        $this->assertResponseStatus(302, 'must reuse errorLogin(), not a JSON response');
-        $this->assertStringContainsString(
-            'two-factor authentication',
-            Session::get('flash_notice'),
-            'the flashed message must explain why passwordless login was rejected'
+        $this->assertTrue(Auth::check(), 'a valid single-use code must sign in a user who requires 2FA');
+        $this->assertSame($admin->getId(), (int) Auth::id());
+        $this->assertSame($admin->getId(), (int) Session::get(PrincipalService::UserIdParam), 'the principal must be registered');
+        $this->assertGreaterThanOrEqual($signed_in_from, (int) Session::get(PrincipalService::AuthTimeParam), 'max_age needs a real auth_time');
+        $this->assertSame([$admin->getId()], $this->responseAccountIds(), 'the web sign-in must remember the account');
+        $this->assertNull(Session::get('flash_notice'), 'no rejection may be flashed');
+        $this->assertNull(Session::get('flow'), 'neither the OTP screen nor a 2FA challenge may stay pending');
+        $this->assertSame(
+            $challenges_before,
+            $this->countAudit($admin->getId(), TwoFactorAuditLog::EventChallengeIssued),
+            'a single-use code sign-in must not issue a 2FA challenge'
         );
-        $this->assertSame('otp', Session::get('flow'), 'a reload must land back on the OTP screen, not silently fall back to password');
+
+        EntityManager::clear();
+        $this->assertEmpty(
+            App::make(IOAuth2OTPRepository::class)->getByUserNameNotRedeemed(self::ADMIN_EMAIL),
+            'the single-use code must be consumed by the sign-in'
+        );
     }
 
     public function testInvalidOtpAgainstEnforcedUserDoesNotLeakMFAStatus(): void
     {
-        // Regression guard: the enforcement check used to run BEFORE the OTP was
-        // validated, so an attacker submitting a garbage/guessed code against an
-        // MFA-enforced account's email got the distinguishing "requires password
-        // and two-factor authentication" message without ever proving control of
-        // the inbox - an account-enumeration oracle. The check must now only be
-        // reachable after loginWithOTPEnforcing2FA() has proven the code valid,
-        // so an invalid code gets the same generic rejection for any account.
+        // An invalid single-use code must be rejected the same way for an
+        // account that requires 2FA and for one that does not: any difference
+        // tells who has MFA to someone who never proved control of the inbox -
+        // an account-enumeration oracle.
         //
         // Enumeration is about DISTINGUISHABILITY, not about one phrase: merely
         // asserting the absence of "two-factor authentication" would still pass
@@ -317,6 +323,178 @@ final class TwoFactorLoginFlowTest extends OpenStackIDBaseTestCase
         );
     }
 
+    public function testThreeWrongGuessesInvalidateTheSingleUseCode(): void
+    {
+        $this->emitOTP(self::ADMIN_EMAIL);
+        $code = $this->latestOtpCode(self::ADMIN_EMAIL);
+
+        for ($i = 0; $i < 3; $i++) {
+            $this->postLoginOTP(self::ADMIN_EMAIL, 'wrong' . $i);
+        }
+        Session::forget('flash_notice');
+        $this->postLoginOTP(self::ADMIN_EMAIL, $code);
+
+        $this->assertFalse(Auth::check(), 'a code guessed at three times must be dead');
+        $this->assertStringContainsString('not valid', (string) Session::get('flash_notice'));
+    }
+
+    public function testTheRightCodeStillSignsInAfterTwoWrongGuesses(): void
+    {
+        $this->emitOTP(self::ADMIN_EMAIL);
+        $code = $this->latestOtpCode(self::ADMIN_EMAIL);
+
+        $this->postLoginOTP(self::ADMIN_EMAIL, 'wrong0');
+        $this->postLoginOTP(self::ADMIN_EMAIL, 'wrong1');
+        $this->postLoginOTP(self::ADMIN_EMAIL, $code);
+
+        $this->assertTrue(Auth::check(), 'the third attempt is still within the cap');
+    }
+
+    public function testRejectedRedemptionsOfTheRightCodeStillCount(): void
+    {
+        $this->emitOTP(self::ADMIN_EMAIL);
+        $code = $this->latestOtpCode(self::ADMIN_EMAIL);
+        $redeem = function (?string $scope) use ($code): string {
+            try {
+                App::make(IAuthService::class)->loginWithOTP(
+                    OAuth2OTP::fromParams(self::ADMIN_EMAIL, OAuth2Protocol::OAuth2PasswordlessConnectionEmail, $code, $scope)
+                );
+                return '';
+            } catch (Exception $ex) {
+                return $ex->getMessage();
+            }
+        };
+
+        for ($i = 0; $i < 3; $i++) {
+            $this->assertStringContainsString('escalates', $redeem('openid not-granted'));
+        }
+
+        $this->assertStringContainsString('not valid', $redeem(null));
+        $this->assertFalse(Auth::check());
+    }
+
+    public function testAValueThatMatchesASpentCodeStillCountsAgainstTheFreshOne(): void
+    {
+        $this->emitOTP(self::ADMIN_EMAIL);
+        $spent = $this->latestOtpCode(self::ADMIN_EMAIL);
+        for ($i = 0; $i < 3; $i++) {
+            $this->postLoginOTP(self::ADMIN_EMAIL, 'wrong' . $i);
+        }
+        $this->emitOTP(self::ADMIN_EMAIL);
+        $fresh = $this->newestOtpCode(self::ADMIN_EMAIL);
+        $this->assertNotSame($spent, $fresh);
+
+        // the spent code still matches by value: those guesses must not be free
+        for ($i = 0; $i < 3; $i++) {
+            $this->postLoginOTP(self::ADMIN_EMAIL, $spent);
+        }
+        $this->postLoginOTP(self::ADMIN_EMAIL, $fresh);
+
+        $this->assertFalse(Auth::check(), 'guesses that matched a spent code must count against the fresh one');
+    }
+
+    public function testAMissWithNoClientDoesNotSpendACodeIssuedToAClient(): void
+    {
+        $client = EntityManager::getRepository(Client::class)->findAll()[0];
+        $client_id = $client->getClientId();
+        $code = App::make(ITokenService::class)->createOTPFromPayload([
+            'connection' => OAuth2Protocol::OAuth2PasswordlessConnectionEmail,
+            'send'       => OAuth2Protocol::OAuth2PasswordlessSendCode,
+            'email'      => self::ADMIN_EMAIL,
+            'scope'      => 'openid',
+        ], $client)->getValue();
+
+        // the login page with no OAuth2 request in the session names no client
+        for ($i = 0; $i < 3; $i++) {
+            $this->postLoginOTP(self::ADMIN_EMAIL, 'wrong' . $i);
+        }
+
+        App::make(IAuthService::class)->loginWithOTP(
+            OAuth2OTP::fromParams(self::ADMIN_EMAIL, OAuth2Protocol::OAuth2PasswordlessConnectionEmail, $code, 'openid'),
+            App::make(IClientRepository::class)->getClientById($client_id)
+        );
+
+        $this->assertTrue(Auth::check(), 'misses with no client must not spend a code issued to a client');
+    }
+
+    public function testAMissWithAClientDoesNotSpendACodeIssuedToNoClient(): void
+    {
+        $this->emitOTP(self::ADMIN_EMAIL);
+        $code = $this->latestOtpCode(self::ADMIN_EMAIL);
+        $client = EntityManager::getRepository(Client::class)->findAll()[0];
+        $client_id = $client->getClientId();
+
+        for ($i = 0; $i < 3; $i++) {
+            $this->redeemPasswordless(
+                OAuth2Protocol::OAuth2PasswordlessConnectionEmail,
+                'wrong' . $i,
+                App::make(IClientRepository::class)->getClientById($client_id)
+            );
+        }
+        $this->postLoginOTP(self::ADMIN_EMAIL, $code);
+
+        $this->assertTrue(Auth::check(), 'misses naming a client must not spend a code issued to no client');
+    }
+
+    public function testPasswordlessMissesDoNotSpendAPendingMfaCode(): void
+    {
+        $this->postLogin(self::ADMIN_EMAIL, self::SEED_PASSWORD);
+        $mfa_code = $this->latestOtpCode(self::ADMIN_EMAIL);
+
+        // what postLogin(flow=otp) does in another browser with no OAuth2 memento
+        for ($i = 0; $i < 3; $i++) {
+            $this->redeemPasswordless(OAuth2Protocol::OAuth2PasswordlessConnectionEmail, 'wrong' . $i);
+        }
+        $this->verify($mfa_code);
+
+        $this->assertTrue(Auth::check(), 'misses on the passwordless path must not spend the MFA code');
+    }
+
+    public function testAnMfaCodeCannotSignInAsAPasswordlessCode(): void
+    {
+        $this->postLogin(self::ADMIN_EMAIL, self::SEED_PASSWORD);
+        $mfa_code = $this->latestOtpCode(self::ADMIN_EMAIL);
+
+        $this->redeemPasswordless(OAuth2Protocol::OAuth2PasswordlessConnectionEmail, $mfa_code);
+
+        $this->assertFalse(Auth::check(), 'the second factor alone must not sign in');
+    }
+
+    public function testWrongGuessesDoNotKillAnInlineCode(): void
+    {
+        $client = EntityManager::getRepository(Client::class)->findAll()[0];
+        $code = App::make(ITokenService::class)->createOTPFromPayload([
+            'connection' => OAuth2Protocol::OAuth2PasswordlessConnectionInline,
+            'send'       => OAuth2Protocol::OAuth2PasswordlessSendCode,
+            'email'      => self::ADMIN_EMAIL,
+            'scope'      => 'openid',
+        ], $client)->getValue();
+        $redeem = fn (string $value) => $this->redeemPasswordless(
+            OAuth2Protocol::OAuth2PasswordlessConnectionInline,
+            $value,
+            App::make(IClientRepository::class)->getClientById($client->getClientId())
+        );
+
+        for ($i = 0; $i < 3; $i++) {
+            $redeem('wrong' . $i);
+        }
+        $redeem($code);
+
+        $this->assertTrue(Auth::check(), 'an inline code is a reusable credential, outside the attempt cap');
+    }
+
+    private function redeemPasswordless(string $connection, string $value, ?Client $client = null): void
+    {
+        try {
+            App::make(IAuthService::class)->loginWithOTP(
+                OAuth2OTP::fromParams(self::ADMIN_EMAIL, $connection, $value),
+                $client
+            );
+        } catch (AuthenticationException $ex) {
+            // a rejected code is the expected outcome of the wrong ones
+        }
+    }
+
     public function testNonEnforcedUserStillLogsInViaPasswordlessLogin(): void
     {
         $email = $this->createPlainUser();
@@ -326,26 +504,6 @@ final class TwoFactorLoginFlowTest extends OpenStackIDBaseTestCase
         $this->postLoginOTP($email, $code);
 
         $this->assertTrue(Auth::check(), 'passwordless login must keep working unchanged for non-enforced users');
-    }
-
-    public function testEnforcedUserCanUsePasswordlessWhenTwoFactorGloballyDisabled(): void
-    {
-        // Kill-switch (SDS idp-mfa.md §10.1): with 2FA globally disabled, the
-        // passwordless-login enforcement block must NOT fire - an enforced admin
-        // can log in passwordless again, matching "revert to password-only login".
-        // Regression guard for the gap where the block called shouldRequire2FA()
-        // without honoring config('two_factor.enabled').
-        Config::set('two_factor.enabled', false);
-
-        $this->emitOTP(self::ADMIN_EMAIL);
-        $code = $this->latestOtpCode(self::ADMIN_EMAIL);
-
-        $this->postLoginOTP(self::ADMIN_EMAIL, $code);
-
-        $this->assertTrue(
-            Auth::check(),
-            'with the kill-switch off, passwordless login must not be blocked for an enforced admin'
-        );
     }
 
     // -------------------------------------------------------------------------
@@ -2440,6 +2598,16 @@ final class TwoFactorLoginFlowTest extends OpenStackIDBaseTestCase
         $otps = $repo->getByUserNameNotRedeemed($email);
         $this->assertNotEmpty($otps, "no OTP issued for {$email}");
         return end($otps)->getValue();
+    }
+
+    private function newestOtpCode(string $email): string
+    {
+        EntityManager::clear();
+        /** @var IOAuth2OTPRepository $repo */
+        $repo = App::make(IOAuth2OTPRepository::class);
+        $otps = $repo->getByUserNameNotRedeemed($email);
+        $this->assertNotEmpty($otps, "no OTP issued for {$email}");
+        return reset($otps)->getValue();
     }
 
     private function countAudit(int $userId, string $eventType): int
