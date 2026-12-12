@@ -373,6 +373,69 @@ final class TwoFactorLoginFlowTest extends OpenStackIDBaseTestCase
         $this->assertFalse(Auth::check());
     }
 
+    public function testAValueThatMatchesASpentCodeStillCountsAgainstTheFreshOne(): void
+    {
+        $this->emitOTP(self::ADMIN_EMAIL);
+        $spent = $this->latestOtpCode(self::ADMIN_EMAIL);
+        for ($i = 0; $i < 3; $i++) {
+            $this->postLoginOTP(self::ADMIN_EMAIL, 'wrong' . $i);
+        }
+        $this->emitOTP(self::ADMIN_EMAIL);
+        $fresh = $this->newestOtpCode(self::ADMIN_EMAIL);
+        $this->assertNotSame($spent, $fresh);
+
+        // the spent code still matches by value: those guesses must not be free
+        for ($i = 0; $i < 3; $i++) {
+            $this->postLoginOTP(self::ADMIN_EMAIL, $spent);
+        }
+        $this->postLoginOTP(self::ADMIN_EMAIL, $fresh);
+
+        $this->assertFalse(Auth::check(), 'guesses that matched a spent code must count against the fresh one');
+    }
+
+    public function testAMissWithNoClientDoesNotSpendACodeIssuedToAClient(): void
+    {
+        $client = EntityManager::getRepository(Client::class)->findAll()[0];
+        $client_id = $client->getClientId();
+        $code = App::make(ITokenService::class)->createOTPFromPayload([
+            'connection' => OAuth2Protocol::OAuth2PasswordlessConnectionEmail,
+            'send'       => OAuth2Protocol::OAuth2PasswordlessSendCode,
+            'email'      => self::ADMIN_EMAIL,
+            'scope'      => 'openid',
+        ], $client)->getValue();
+
+        // the login page with no OAuth2 request in the session names no client
+        for ($i = 0; $i < 3; $i++) {
+            $this->postLoginOTP(self::ADMIN_EMAIL, 'wrong' . $i);
+        }
+
+        App::make(IAuthService::class)->loginWithOTP(
+            OAuth2OTP::fromParams(self::ADMIN_EMAIL, OAuth2Protocol::OAuth2PasswordlessConnectionEmail, $code, 'openid'),
+            App::make(IClientRepository::class)->getClientById($client_id)
+        );
+
+        $this->assertTrue(Auth::check(), 'misses with no client must not spend a code issued to a client');
+    }
+
+    public function testAMissWithAClientDoesNotSpendACodeIssuedToNoClient(): void
+    {
+        $this->emitOTP(self::ADMIN_EMAIL);
+        $code = $this->latestOtpCode(self::ADMIN_EMAIL);
+        $client = EntityManager::getRepository(Client::class)->findAll()[0];
+        $client_id = $client->getClientId();
+
+        for ($i = 0; $i < 3; $i++) {
+            $this->redeemPasswordless(
+                OAuth2Protocol::OAuth2PasswordlessConnectionEmail,
+                'wrong' . $i,
+                App::make(IClientRepository::class)->getClientById($client_id)
+            );
+        }
+        $this->postLoginOTP(self::ADMIN_EMAIL, $code);
+
+        $this->assertTrue(Auth::check(), 'misses naming a client must not spend a code issued to no client');
+    }
+
     public function testPasswordlessMissesDoNotSpendAPendingMfaCode(): void
     {
         $this->postLogin(self::ADMIN_EMAIL, self::SEED_PASSWORD);
@@ -2535,6 +2598,16 @@ final class TwoFactorLoginFlowTest extends OpenStackIDBaseTestCase
         $otps = $repo->getByUserNameNotRedeemed($email);
         $this->assertNotEmpty($otps, "no OTP issued for {$email}");
         return end($otps)->getValue();
+    }
+
+    private function newestOtpCode(string $email): string
+    {
+        EntityManager::clear();
+        /** @var IOAuth2OTPRepository $repo */
+        $repo = App::make(IOAuth2OTPRepository::class);
+        $otps = $repo->getByUserNameNotRedeemed($email);
+        $this->assertNotEmpty($otps, "no OTP issued for {$email}");
+        return reset($otps)->getValue();
     }
 
     private function countAudit(int $userId, string $eventType): int
