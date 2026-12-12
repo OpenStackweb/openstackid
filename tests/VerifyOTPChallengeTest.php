@@ -243,7 +243,7 @@ final class VerifyOTPChallengeTest extends PHPUnitTestCase
         $otp->shouldNotReceive('redeem');
 
         $this->mock_otp_repository
-            ->expects($this->once())
+            ->expects($this->exactly(2))
             ->method('getByUserNameNotRedeemed')
             ->willReturn([]);
 
