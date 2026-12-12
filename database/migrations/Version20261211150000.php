@@ -24,8 +24,8 @@ use LaravelDoctrine\Migrations\Schema\Table;
  * Tells a single-use code that signs in on its own (passwordless) apart from the
  * second factor of a password or social sign-in (mfa). Codes pending at deploy
  * time would default to passwordless and a pending 2FA code would sign in on
- * its own, so every pending code except the reusable inline ones is expired
- * here: the user has to ask for a new one.
+ * its own, so every pending code except the reusable inline ones is used up
+ * here (attempts at the cap): the user has to ask for a new one.
  */
 final class Version20261211150000 extends AbstractMigration
 {
@@ -46,9 +46,10 @@ final class Version20261211150000 extends AbstractMigration
             return;
         }
 
-        // lifetime 1 with a creation time that is already in the past makes isAlive() false
+        // attempts at the cap make isValid() false whatever the age of the code,
+        // which a lifetime does not: a code created a moment ago would stay alive
         $this->connection->executeStatement(
-            "UPDATE oauth2_otp SET lifetime = 1
+            "UPDATE oauth2_otp SET redeemed_attempts = 3
              WHERE redeemed_at IS NULL AND connection <> 'inline'"
         );
     }

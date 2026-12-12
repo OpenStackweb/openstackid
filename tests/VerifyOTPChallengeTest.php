@@ -128,7 +128,7 @@ final class VerifyOTPChallengeTest extends PHPUnitTestCase
             ->method('refreshExclusiveLock');
 
         $this->mock_otp_repository
-            ->expects($this->once())
+            ->expects($this->never())
             ->method('getByUserNameNotRedeemed')
             ->willReturn([]);
 
@@ -176,7 +176,7 @@ final class VerifyOTPChallengeTest extends PHPUnitTestCase
             ->with($otp);
 
         $this->mock_otp_repository
-            ->expects($this->exactly(2))
+            ->expects($this->once())
             ->method('getByUserNameNotRedeemed')
             ->with('user-a@example.com', null)
             ->willReturn([]);
@@ -243,12 +243,62 @@ final class VerifyOTPChallengeTest extends PHPUnitTestCase
         $otp->shouldNotReceive('redeem');
 
         $this->mock_otp_repository
-            ->expects($this->exactly(2))
+            ->expects($this->once())
             ->method('getByUserNameNotRedeemed')
             ->willReturn([]);
 
         $this->expectException(AuthenticationException::class);
         $this->expectExceptionMessage('Single-use code is already redeemed.');
+
+        $this->service->verifyOTPChallenge($this->buildClaim('user-a@example.com'), $session_user);
+    }
+
+    /**
+     * The code passed validation, then failed submissions of other requests used
+     * it up: the locked re-read shows it is no longer valid, so it must not sign in.
+     */
+    public function testRejectsAndDoesNotRedeemWhenLockedOTPWasUsedUpByConcurrentMisses(): void
+    {
+        $otp = Mockery::mock(OAuth2OTP::class);
+        $otp->shouldReceive('getValue')->andReturn('123456');
+        $otp->shouldReceive('getUserName')->andReturn('user-a@example.com');
+        $otp->shouldReceive('getId')->andReturn(7);
+        $otp->shouldReceive('getConnection')->andReturn('email');
+        $otp->shouldReceive('logRedeemAttempt')->zeroOrMoreTimes();
+        $otp->shouldReceive('isAlive')->andReturn(true);
+        $otp->shouldReceive('allowScope')->andReturn(true);
+        $otp->shouldReceive('hasClient')->andReturn(false);
+        $otp->shouldReceive('isRedeemed')->andReturn(false);
+
+        $lock_acquired = false;
+        $otp->shouldReceive('isValid')->andReturnUsing(function () use (&$lock_acquired) {
+            return !$lock_acquired;
+        });
+
+        $this->mock_otp_repository
+            ->method('getByValueConnectionAndUserName')
+            ->willReturn($otp);
+        $this->mock_otp_repository
+            ->method('getByUserNameNotRedeemed')
+            ->willReturn([]);
+        $this->mock_otp_repository
+            ->expects($this->once())
+            ->method('refreshExclusiveLock')
+            ->with($otp)
+            ->willReturnCallback(function () use (&$lock_acquired) {
+                $lock_acquired = true;
+            });
+
+        $session_user = Mockery::mock(User::class);
+        $session_user->shouldReceive('getId')->andReturn(100);
+        $session_user->shouldReceive('canLogin')->andReturn(true);
+        $this->mock_user_repository->method('getByEmailOrName')->willReturn($session_user);
+
+        $otp->shouldNotReceive('setAuthTime');
+        $otp->shouldNotReceive('redeem');
+
+        $this->expectException(AuthenticationException::class);
+        $this->expectExceptionMessage('Single-use code is not valid.');
 
         $this->service->verifyOTPChallenge($this->buildClaim('user-a@example.com'), $session_user);
     }
@@ -274,6 +324,7 @@ final class VerifyOTPChallengeTest extends PHPUnitTestCase
         $otp = Mockery::mock(OAuth2OTP::class);
         $otp->shouldReceive('getValue')->andReturn('123456');
         $otp->shouldReceive('getUserName')->andReturn($user_name);
+        $otp->shouldReceive('getId')->andReturn(7);
         $otp->shouldReceive('getConnection')->andReturn('email');
         $otp->shouldReceive('logRedeemAttempt')->zeroOrMoreTimes();
         $otp->shouldReceive('isAlive')->andReturn(true);

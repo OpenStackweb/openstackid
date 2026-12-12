@@ -150,11 +150,15 @@ final class AuthService extends AbstractService implements IAuthService
     }
 
     /**
-     * Finds the OTP by value/connection/username and, when the value matches
-     * nothing, counts the failed attempt against the user name's pending codes
-     * (TX-A), then validates lifecycle / value / scope / audience (TX-B).
-     * TX-A is committed on its own so the brute-force counter survives the
-     * rejection.
+     * Finds the OTP by value/connection/username (TX-A), then validates
+     * lifecycle / value / scope / audience (TX-B).
+     *
+     * The attempt counter holds failed submissions, and each one is counted
+     * once, where it is decided: a value that matches no code, or a code that
+     * can no longer be redeemed, counts against the user name's pending codes
+     * (TX-A); a redeemable code that TX-B rejects counts against itself. A
+     * submission that succeeds is not counted. The counts are committed on
+     * their own, so they survive the rejection.
      *
      * @throws AuthenticationException
      * @throws InvalidOTPException
@@ -166,20 +170,10 @@ final class AuthService extends AbstractService implements IAuthService
         ?string $otp_required_scopes,
         ?Client $client
     ): OAuth2OTP {
-        // TX-A: find, or count the miss. It must not throw: that would roll the count back.
-        $otp = $this->tx_service->transaction(function () use ($otp_value, $otp_conn, $user_name, $client) {
+        $counted = false;
 
-            // locked before the lookup, so parallel guesses are evaluated one at a time.
-            // Only codes this guess could have hit and that can still be redeemed;
-            // inline codes are reusable credentials, outside the attempt cap.
-            $pending = [];
-            if ($otp_conn !== OAuth2Protocol::OAuth2PasswordlessConnectionInline) {
-                $candidates = array_filter(
-                    $this->otp_repository->getByUserNameNotRedeemed($user_name, $client, OAuth2OTP::PurposePasswordless),
-                    fn(OAuth2OTP $candidate) => $candidate->getConnection() === $otp_conn && $candidate->isValid()
-                );
-                $pending = $this->lockInOrder($candidates);
-            }
+        // TX-A: it must not throw, that would roll the count back.
+        $otp = $this->tx_service->transaction(function () use ($otp_value, $otp_conn, $user_name, $client, &$counted) {
 
             $otp = $this->otp_repository->getByValueConnectionAndUserName(
                 $otp_value,
@@ -188,13 +182,13 @@ final class AuthService extends AbstractService implements IAuthService
                 $client
             );
 
-            if (is_null($otp)) {
-                // a wrong value could be a guess at any of them
-                foreach ($pending as $candidate) {
-                    $candidate->logRedeemAttempt();
-                }
+            // a good code is returned as is: no lock and no count
+            if (!is_null($otp) && $otp->isValid()) {
+                return $otp;
             }
 
+            $this->countFailedAttempt($otp_conn, $user_name, $client);
+            $counted = true;
             return $otp;
         });
 
@@ -206,6 +200,8 @@ final class AuthService extends AbstractService implements IAuthService
             ));
             throw new AuthenticationException("Non existent single-use code.");
         }
+
+        $otp_id = $otp->getId();
 
         // TX-B: lifecycle / value / scope / audience checks
         try {
@@ -236,15 +232,43 @@ final class AuthService extends AbstractService implements IAuthService
 
                 return $otp;
             });
-        } catch (Exception $ex) {
-            // a rejected redemption of the right value counts as an attempt too
-            $this->tx_service->transaction(function () use ($otp_value, $otp_conn, $user_name, $client) {
-                $rejected = $this->otp_repository->getByValueConnectionAndUserName($otp_value, $otp_conn, $user_name, $client);
-                if (is_null($rejected)) return;
-                $this->otp_repository->refreshExclusiveLock($rejected);
-                $rejected->logRedeemAttempt();
-            });
+        } catch (AuthenticationException | InvalidOTPException $ex) {
+            if (!$counted) {
+                // TX-B rolled back and reset the entity manager: the code is read again
+                $this->tx_service->transaction(function () use ($otp_id) {
+                    $rejected = $this->otp_repository->getById($otp_id);
+                    if (is_null($rejected)) return;
+                    $this->otp_repository->refreshExclusiveLock($rejected);
+                    $rejected->logRedeemAttempt();
+                });
+            }
             throw $ex;
+        }
+    }
+
+    /**
+     * Counts a failed submission against every pending code of the user name
+     * that it could have been aimed at: same connection, passwordless, issued to
+     * the same client (or to no client, when the submission names none).
+     * Inline codes are reusable credentials, outside the attempt cap.
+     */
+    private function countFailedAttempt(string $otp_conn, string $user_name, ?Client $client): void
+    {
+        if ($otp_conn === OAuth2Protocol::OAuth2PasswordlessConnectionInline) return;
+
+        // the query already narrows it down; isValid() adds the lifetime, which is not in SQL
+        $candidates = array_filter(
+            $this->otp_repository->getPendingByUserNameConnectionAndPurpose(
+                $user_name,
+                $otp_conn,
+                OAuth2OTP::PurposePasswordless,
+                $client
+            ),
+            fn(OAuth2OTP $candidate) => $candidate->isValid()
+        );
+
+        foreach ($this->lockInOrder($candidates) as $candidate) {
+            $candidate->logRedeemAttempt();
         }
     }
 
@@ -279,6 +303,11 @@ final class AuthService extends AbstractService implements IAuthService
                     $otp->getValue()
                 ));
                 throw new AuthenticationException("Single-use code is already redeemed.");
+            }
+
+            // failed submissions of other requests may have used the code up since it was validated
+            if (!$otp->isValid()) {
+                throw new AuthenticationException("Single-use code is not valid.");
             }
         }
 

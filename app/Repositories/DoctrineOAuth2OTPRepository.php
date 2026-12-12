@@ -104,6 +104,43 @@ class DoctrineOAuth2OTPRepository
     }
 
     /**
+     * @inheritDoc
+     */
+    public function getPendingByUserNameConnectionAndPurpose
+    (
+        string $user_name,
+        string $connection,
+        string $purpose,
+        ?Client $client
+    ): array
+    {
+        $user_name = PunnyCodeHelper::encodeEmail($user_name);
+
+        $query = $this->getEntityManager()
+            ->createQueryBuilder()
+            ->select("e")
+            ->from($this->getBaseEntity(), "e")
+            ->where("e.connection = (:connection)")
+            ->andWhere("e.purpose = (:purpose)")
+            ->andWhere("(e.email = (:user_name) or e.phone_number = (:user_name))")
+            ->andWhere("e.redeemed_at is null")
+            ->andWhere("e.redeemed_attempts < :max_attempts")
+            ->setParameter("connection", $connection)
+            ->setParameter("purpose", $purpose)
+            ->setParameter("user_name", $user_name)
+            ->setParameter("max_attempts", OAuth2OTP::MaxRedeemAttempts);
+
+        if (is_null($client)) {
+            $query->andWhere("e.client is null");
+        } else {
+            $query->join("e.client", "c")->andWhere("c.id = :client_id")
+                ->setParameter("client_id", $client->getId());
+        }
+
+        return $query->addOrderBy("e.id", "ASC")->getQuery()->getResult();
+    }
+
+    /**
      * @param string $value
      * @param string $connection
      * @param string $user_name
