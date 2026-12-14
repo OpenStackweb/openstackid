@@ -175,10 +175,11 @@ final class AuthService extends AbstractService implements IAuthService
         // TX-A: it must not throw, that would roll the count back.
         $otp = $this->tx_service->transaction(function () use ($otp_value, $otp_conn, $user_name, $client, &$counted) {
 
-            $otp = $this->otp_repository->getByValueConnectionAndUserName(
+            $otp = $this->otp_repository->getNotRedeemedByValueUserNameConnectionAndPurpose(
                 $otp_value,
-                $otp_conn,
                 $user_name,
+                $otp_conn,
+                OAuth2OTP::PurposePasswordless,
                 $client
             );
 

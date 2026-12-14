@@ -393,6 +393,46 @@ final class TwoFactorLoginFlowTest extends OpenStackIDBaseTestCase
         $this->assertFalse(Auth::check(), 'guesses that matched a spent code must count against the fresh one');
     }
 
+    public function testAGuessWithNoClientCannotHitACodeIssuedToAClient(): void
+    {
+        $client = EntityManager::getRepository(Client::class)->findAll()[0];
+        $client_id = $client->getClientId();
+        $code = App::make(ITokenService::class)->createOTPFromPayload([
+            'connection' => OAuth2Protocol::OAuth2PasswordlessConnectionEmail,
+            'send'       => OAuth2Protocol::OAuth2PasswordlessSendCode,
+            'email'      => self::ADMIN_EMAIL,
+            'scope'      => 'openid',
+        ], $client)->getValue();
+
+        Session::forget('flash_notice');
+        // the right value, from a login page with no OAuth2 request in the session
+        $this->postLoginOTP(self::ADMIN_EMAIL, $code);
+
+        $this->assertStringContainsString('Non existent', (string) Session::get('flash_notice'), 'a hit must be indistinguishable from a miss');
+        $this->assertSame(0, (int) DB::table('oauth2_otp')->where('value', $code)->value('redeemed_attempts'));
+        $this->assertFalse(Auth::check());
+    }
+
+    public function testA2FACodeIssuedToAClientIsFoundWithNoClient(): void
+    {
+        $client = EntityManager::getRepository(Client::class)->findAll()[0];
+        $code = App::make(ITokenService::class)->createOTPFromPayload([
+            'connection' => OAuth2Protocol::OAuth2PasswordlessConnectionEmail,
+            'send'       => OAuth2Protocol::OAuth2PasswordlessSendCode,
+            'email'      => self::ADMIN_EMAIL,
+        ], $client, null, OAuth2OTP::PurposeMFA)->getValue();
+
+        $found = App::make(IOAuth2OTPRepository::class)->getByValueConnectionAndUserName(
+            $code,
+            OAuth2Protocol::OAuth2PasswordlessConnectionEmail,
+            self::ADMIN_EMAIL,
+            null,
+            OAuth2OTP::PurposeMFA
+        );
+
+        $this->assertNotNull($found, 'the 2FA verification must still find its code when the pending request is gone');
+    }
+
     public function testAMissWithNoClientDoesNotSpendACodeIssuedToAClient(): void
     {
         $client = EntityManager::getRepository(Client::class)->findAll()[0];

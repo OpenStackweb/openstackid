@@ -102,8 +102,8 @@ final class VerifyOTPChallengeTest extends PHPUnitTestCase
 
         $this->mock_otp_repository
             ->expects($this->once())
-            ->method('getByValueConnectionAndUserName')
-            ->with('123456', 'email', 'user-b@example.com', null)
+            ->method('getNotRedeemedByValueUserNameConnectionAndPurpose')
+            ->with('123456', 'user-b@example.com', 'email', OAuth2OTP::PurposePasswordless, null)
             ->willReturn($otp);
 
         // OTP-resolved user (the rightful owner of the code)
@@ -156,7 +156,7 @@ final class VerifyOTPChallengeTest extends PHPUnitTestCase
 
         $this->mock_otp_repository
             ->expects($this->once())
-            ->method('getByValueConnectionAndUserName')
+            ->method('getNotRedeemedByValueUserNameConnectionAndPurpose')
             ->willReturn($otp);
 
         $session_user = Mockery::mock(User::class);
@@ -215,7 +215,7 @@ final class VerifyOTPChallengeTest extends PHPUnitTestCase
 
         $this->mock_otp_repository
             ->expects($this->once())
-            ->method('getByValueConnectionAndUserName')
+            ->method('getNotRedeemedByValueUserNameConnectionAndPurpose')
             ->willReturn($otp);
 
         $session_user = Mockery::mock(User::class);
@@ -276,7 +276,7 @@ final class VerifyOTPChallengeTest extends PHPUnitTestCase
         });
 
         $this->mock_otp_repository
-            ->method('getByValueConnectionAndUserName')
+            ->method('getNotRedeemedByValueUserNameConnectionAndPurpose')
             ->willReturn($otp);
         $this->mock_otp_repository
             ->method('getByUserNameNotRedeemed')
