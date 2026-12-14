@@ -17,11 +17,6 @@ use Illuminate\Support\ViewErrorBag;
 
 class PasswordPolicyRenderingTest extends TestCase
 {
-    /**
-     * The regex the browser receives must classify passwords exactly as the
-     * server-side one does. Probes are all 10-30 chars so length is never the
-     * discriminator — only the special-character class is under test.
-     */
     public function test_rendered_reset_pattern_agrees_with_server_pattern(): void
     {
         $html = view('auth.passwords.reset', [
@@ -30,16 +25,25 @@ class PasswordPolicyRenderingTest extends TestCase
             'errors' => new ViewErrorBag(),
         ])->render();
 
-        $this->assertSame(1, preg_match('/shape_pattern:\s*(.+?),\R/', $html, $m));
+        $this->assertBrowserGetsServerPattern($html);
+    }
 
-        // Resolve the \uXXXX escapes a JS parser would resolve in the literal.
-        // Trim both single quotes ({{ }} format) and double quotes (Js::from format).
-        $client = preg_replace_callback(
-            '/\\\\u([0-9a-fA-F]{4})/',
-            fn ($u) => mb_chr(hexdec($u[1])),
-            trim($m[1], "\"'")
-        );
+    /**
+     * The regex the browser receives must be the configured pattern, character for
+     * character, and so classify passwords exactly as the server-side one does.
+     * Probes are all 10-30 chars so length is never the discriminator; only the
+     * special-character class is under test.
+     */
+    private function assertBrowserGetsServerPattern(string $html): void
+    {
+        // Js::from renders a string as its JSON encoding between single quotes.
+        $this->assertSame(1, preg_match("/shape_pattern:\s*'((?:[^'\\\\]|\\\\.)*)'/", $html, $m));
+
+        // Decode the literal the way the browser's JS parser does (\\ to \, \uXXXX to the character).
+        $client = json_decode('"' . $m[1] . '"', false, 512, JSON_THROW_ON_ERROR);
         $server = Config::get('auth.password_shape_pattern');
+
+        $this->assertSame($server, $client, 'the browser does not receive the configured pattern');
 
         foreach (['Passwordma1', 'Passw0rdabc', ';Passw0rdaa', 'Valid1Pass!'] as $probe) {
             $this->assertSame(
