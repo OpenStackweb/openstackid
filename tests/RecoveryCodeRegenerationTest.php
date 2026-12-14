@@ -36,7 +36,7 @@ use Utils\Services\IAuthService;
 final class RecoveryCodeRegenerationTest extends BrowserKitTestCase
 {
     private const ADMIN_IDENTIFIER = 'sebastian.marcet';
-    private const SEED_PASSWORD = '1Qaz2wsx!';
+    private const SEED_PASSWORD = '1Qaz2wsx!9';
 
     protected function prepareForTests(): void
     {

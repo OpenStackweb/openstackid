@@ -124,7 +124,7 @@ final class OAuth2UserUpdateApiTest extends OAuth2ProtectedApiTestCase
             'active'         => true,
             'email_verified' => true,
             'identifier'     => 'target.' . uniqid(),
-            'password'       => '1Qaz2wsx!',
+            'password'       => '1Qaz2wsx!9',
             'password_enc'   => AuthHelper::AlgSHA1_V2_4,
         ]);
         EntityManager::persist($target);

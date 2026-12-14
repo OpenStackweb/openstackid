@@ -25,7 +25,7 @@ use LaravelDoctrine\ORM\Facades\EntityManager;
  */
 trait CreatesPlainUsers
 {
-    protected static string $plainUserPassword = '1Qaz2wsx!';
+    protected static string $plainUserPassword = '1Qaz2wsx!9';
 
     protected function createPlainUser(string $label): User
     {

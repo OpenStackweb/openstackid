@@ -102,16 +102,16 @@ jobs:
           ./update_doctrine.sh
           php artisan doctrine:migrations:migrate --no-interaction
           php artisan db:seed --force
-          php artisan idp:create-super-admin test@test.com '1Qaz2wsx!'
-          php artisan idp:create-raw-user e2e@test.com '1Qaz2wsx!'
+          php artisan idp:create-super-admin test@test.com '1Qaz2wsx!9'
+          php artisan idp:create-raw-user e2e@test.com '1Qaz2wsx!9'
           for i in 001 002 003 004 005 006 007 008 009 010 011 012; do
-            php artisan idp:create-super-admin "mfa-ts-$i@test.com" '1Qaz2wsx!'
+            php artisan idp:create-super-admin "mfa-ts-$i@test.com" '1Qaz2wsx!9'
           done
-          php artisan idp:create-super-admin mfa-oauth2@test.com '1Qaz2wsx!'
-          php artisan idp:create-super-admin mfa-oauth2-consent@test.com '1Qaz2wsx!'
-          php artisan idp:create-super-admin mfa-oauth2-trust@test.com '1Qaz2wsx!'
-          php artisan idp:create-super-admin mfa-enroll@test.com '1Qaz2wsx!'
-          php artisan idp:create-super-admin mfa-profile@test.com '1Qaz2wsx!'
+          php artisan idp:create-super-admin mfa-oauth2@test.com '1Qaz2wsx!9'
+          php artisan idp:create-super-admin mfa-oauth2-consent@test.com '1Qaz2wsx!9'
+          php artisan idp:create-super-admin mfa-oauth2-trust@test.com '1Qaz2wsx!9'
+          php artisan idp:create-super-admin mfa-enroll@test.com '1Qaz2wsx!9'
+          php artisan idp:create-super-admin mfa-profile@test.com '1Qaz2wsx!9'
           php artisan idp:create-oauth2-test-client
       - name: Install Playwright Chromium
         run: npx playwright install --with-deps chromium

@@ -80,7 +80,7 @@ export const test = base.extend<E2EFixtures>({
     const loginPage = new LoginPage(page);
     await loginPage.login(
       process.env.TEST_USER_EMAIL || 'e2e@test.com',
-      process.env.TEST_USER_PASSWORD || '1Qaz2wsx!'
+      process.env.TEST_USER_PASSWORD || '1Qaz2wsx!9'
     );
     await use(loginPage);
   },

@@ -15,7 +15,7 @@ import { ENROLL_URL, ACKNOWLEDGE_URL, acknowledgeRecoveryCodesModal } from '../.
 // codes, which go from "none" to "acknowledged" (each Playwright test gets a fresh
 // browser context, so separate tests would lose the session).
 const PROFILE_USER_EMAIL = 'mfa-profile@test.com';
-const PASSWORD = '1Qaz2wsx!';
+const PASSWORD = '1Qaz2wsx!9';
 const VERIFY_URL = '**/auth/login/2fa/verify**';
 const REGENERATE_URL = '**/admin/api/v1/users/me/recovery-codes/regenerate**';
 const PROFILE_PATH = '/accounts/user/profile';

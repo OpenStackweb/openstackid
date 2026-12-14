@@ -35,7 +35,7 @@ use LaravelDoctrine\ORM\Facades\EntityManager;
  */
 final class DisableTwoFactorEndpointTest extends BrowserKitTestCase
 {
-    private const SEED_PASSWORD = '1Qaz2wsx!';
+    private const SEED_PASSWORD = '1Qaz2wsx!9';
 
     protected function prepareForTests(): void
     {

@@ -100,9 +100,10 @@ return [
 
     // in seconds
     'password_reset_lifetime' => env('AUTH_PASSWORD_RESET_LIFETIME', 1800),
-    'password_min_length' => env('AUTH_PASSWORD_MIN_LENGTH', 8),
+    'password_min_length' => env('AUTH_PASSWORD_MIN_LENGTH', 10),
     'password_max_length' => env('AUTH_PASSWORD_MAX_LENGTH', 30),
     'password_allowed_special_characters' => env('AUTH_PASSWORD_ALLOWED_SPECIAL_CHARACTERS', '[A-Za-z0-9#?!@$%^&*+-]'),
+    'password_allowed_special_characters_text' => env('AUTH_PASSWORD_ALLOWED_SPECIAL_CHARACTERS_TEXT', '#?!@$%^&*+-'),
     'password_shape_pattern' => env('AUTH_PASSWORD_SHAPE_PATTERN', '^(?=.*?[A-Z])(?=.*?[a-z])(?=.*?[0-9])(?=.*?[#?!@$%^&*+\-])[A-Za-z0-9#?!@$%^&*+\-]+$'),
     'password_shape_warning' => env('AUTH_PASSWORD_SHAPE_WARNING', 'Password must include at least one uppercase letter, one lowercase letter, one number, and one special character (#?!@$%^&*+-).'),
     'verification_email_lifetime' => env("AUTH_VERIFICATION_EMAIL_LIFETIME", 600),
