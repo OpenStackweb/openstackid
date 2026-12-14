@@ -1,35 +1,105 @@
-@import "../../styles/global.scss";
 @import "../../styles/auth.scss";
 
-.main_container {
+// Sign up stacks more fields than reset password, so they sit closer together.
+.field {
+  margin: 0 0 12px;
+}
 
-  .field_label {
-    display: block;
-    font-size: 0.85rem;
-    margin-bottom: 4px;
-    color: $text-color-dark;
+.name_row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  margin: 0 0 12px;
+
+  .field {
+    margin: 0;
   }
 
-  .signup_container {
-    border: solid 1px $border-color;
-    color: $text-color-dark;
-    background-color: white;
-    padding: 16px;
+  @media (max-width: 400px) {
+    grid-template-columns: 1fr;
+  }
+}
 
-    .turnstile {
-      text-align: center;
-    }
+// Names are free text; email keeps the mono face but has no icon on the right.
+.input_text {
+  font-family: inherit;
+  padding-right: 12px;
+}
 
-    .error_label {
-      color: #f44336;
-      font-size: 0.75rem;
-      margin: 4px 0 4px 14px;
-    }
+.input_plain {
+  padding-right: 12px;
+}
+
+.chevron {
+  position: absolute;
+  right: 12px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: inline-flex;
+  font-size: 18px;
+  color: $fn-subtle;
+  pointer-events: none;
+}
+
+.country_input {
+  font-family: inherit;
+}
+
+.consent {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 13px;
+  color: $fn-muted;
+  margin: 0 0 1rem;
+  line-height: 1.5;
+
+  input {
+    margin: 3px 0 0;
+    accent-color: $fn-ink;
   }
 
-  .footer {
-    display: flex;
-    justify-content: center;
-    margin-top: 10px;
+  a {
+    color: $fn-link;
+  }
+}
+
+.consent_error {
+  margin: -0.5rem 0 1rem;
+}
+
+.submit {
+  margin: 0 0 1rem;
+}
+
+.terms {
+  font-size: 12px;
+  color: $fn-subtle;
+  margin: 0;
+  text-align: center;
+  line-height: 1.6;
+
+  a {
+    color: $fn-muted;
+    text-decoration: underline;
+  }
+}
+
+.signin {
+  font-size: 14px;
+  color: $fn-muted;
+  margin: 1.5rem 0 0;
+  text-align: center;
+  line-height: 1.6;
+
+  a {
+    color: $fn-link;
+    text-decoration: none;
+    font-weight: 500;
+
+    &:hover,
+    &:focus-visible {
+      text-decoration: underline;
+    }
   }
 }

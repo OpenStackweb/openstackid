@@ -40,7 +40,7 @@ const PAGES = [
   {
     name: 'SignUpPage',
     Page: SignUpPage,
-    submitLabel: /register now/i,
+    submitLabel: /create fnid/i,
     props: {
       ...COMMON,
       clientId: '',

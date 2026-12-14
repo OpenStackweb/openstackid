@@ -29,8 +29,7 @@
             shape_pattern: {{ Illuminate\Support\Js::from(Config::get("auth.password_shape_pattern")) }},
             allowed_special_characters: {{ Illuminate\Support\Js::from(Config::get("auth.password_allowed_special_characters")) }},
             allowed_special_characters_text: {{ Illuminate\Support\Js::from(Config::get("auth.password_allowed_special_characters_text")) }},
-            shape_warning: {{ Illuminate\Support\Js::from(Config::get("auth.password_shape_warning")) }},
-            shape_list: {{ Illuminate\Support\Js::from(Config::get("auth.password_shape_list")) }}
+            shape_warning: {{ Illuminate\Support\Js::from(Config::get("auth.password_shape_warning")) }}
         }
         @if ($errors->any())
                 @foreach($errors->all() as $error)
@@ -55,6 +54,8 @@
             appLogo: '{{  Config::get("app.logo_url") }}',
             clientId: '{{ $client_id }}',
             codeOfConductUrl: '{!! Config::get("app.code_of_conduct_link") !!}',
+            termsOfServiceUrl: {{ Illuminate\Support\Js::from(Config::get("app.terms_of_service_url")) }},
+            privacyPolicyUrl: {{ Illuminate\Support\Js::from(Config::get("app.privacy_policy_url")) }},
             countries: countries,
             redirectUri: '{{ $redirect_uri }}',
             signInAction:'{{ URL::action("UserController@getLogin") }}',

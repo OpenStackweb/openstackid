@@ -1,34 +1,34 @@
 import React, { useEffect, useRef, useState } from "react";
 import ReactDOM from "react-dom";
-import { Turnstile } from "@marsidev/react-turnstile";
-import Button from "@material-ui/core/Button";
-import Card from "@material-ui/core/Card";
-import CardHeader from "@material-ui/core/CardHeader";
-import CardContent from "@material-ui/core/CardContent";
-import Container from "@material-ui/core/Container";
 import CssBaseline from "@material-ui/core/CssBaseline";
-import Checkbox from "@material-ui/core/Checkbox";
-import FormControlLabel from "@material-ui/core/FormControlLabel";
-import Grid from "@material-ui/core/Grid";
-import IconButton from "@material-ui/core/IconButton";
-import InputAdornment from "@material-ui/core/InputAdornment";
-import Visibility from "@material-ui/icons/Visibility";
-import VisibilityOff from "@material-ui/icons/VisibilityOff";
-import CheckCircle from "@material-ui/icons/CheckCircle";
 import Cancel from "@material-ui/icons/Cancel";
+import CheckCircle from "@material-ui/icons/CheckCircle";
+import KeyboardArrowDown from "@material-ui/icons/KeyboardArrowDown";
 import RadioButtonUnchecked from "@material-ui/icons/RadioButtonUnchecked";
-import PasswordStrengthBar from "react-password-strength-bar";
-import TextField from "@material-ui/core/TextField";
-import Typography from "@material-ui/core/Typography";
+import VisibilityOutlined from "@material-ui/icons/VisibilityOutlined";
+import VisibilityOffOutlined from "@material-ui/icons/VisibilityOffOutlined";
 import Autocomplete from "@material-ui/lab/Autocomplete";
 import Swal from "sweetalert2";
 import {MuiThemeProvider, createTheme} from "@material-ui/core/styles";
 import {useFormik} from "formik";
-import { object, string, ref } from "yup";
+import { object, string } from "yup";
 import Banner from "../components/banner/banner";
 import {buildPasswordValidationSchema} from "../validator";
+import {passwordFieldState} from "../components/password_requirements";
+import { TurnstileCaptcha, useTurnstileCaptcha } from "../components/turnstile_captcha";
 
 import styles from "./signup.module.scss";
+
+const buildValidationSchema = (passwordPolicy) =>
+  object({
+    first_name: string("Enter your first name").required("First name is required"),
+    last_name: string("Enter your last name").required("Last name is required"),
+    email: string("Enter your email")
+      .email("Enter a valid email")
+      .required("Email is required"),
+    country_iso_code: string("Select a country").required("Country is required"),
+    ...buildPasswordValidationSchema(passwordPolicy, true)
+  });
 
 const SignUpPage = ({
   appLogo,
@@ -40,16 +40,17 @@ const SignUpPage = ({
   infoBannerContent,
   initialValues,
   passwordPolicy,
+  privacyPolicyUrl,
   redirectUri,
   showInfoBanner,
   signInAction,
   signUpAction,
   signUpError,
   tenantName,
+  termsOfServiceUrl,
 }) => {
   const formEl = useRef(null);
-  const captcha = useRef(null);
-  const [captchaConfirmation, setCaptchaConfirmation] = useState(null);
+  const captcha = useTurnstileCaptcha(captchaPublicKey);
   const [showPassword, setShowPassword] = useState(false);
 
   useEffect(() => {
@@ -58,26 +59,9 @@ const SignUpPage = ({
     }
   }, [signUpError]);
 
-  const doHtmlFormPost = (values) => {
+  const doHtmlFormPost = () => {
     formEl.current.submit();
   };
-
-  const buildValidationSchema = (passwordPolicy) =>
-    object({
-      first_name: string("Enter your first name").required(
-        "First name is required"
-      ),
-      last_name: string("Enter your last name").required(
-        "Last name is required"
-      ),
-      email: string("Enter your email")
-        .email("Enter a valid email")
-        .required("Email is required"),
-      country_iso_code: string("Select a country").required(
-        "Country is required"
-      ),
-      ...buildPasswordValidationSchema(passwordPolicy, true)
-    });
 
   const formik = useFormik({
     initialValues: initialValues,
@@ -90,339 +74,265 @@ const SignUpPage = ({
       }
       return errors;
     },
-    onSubmit: (values) => {
-      const turnstileResponse = captcha.current?.getResponse();
-      if (!turnstileResponse) {
-        setCaptchaConfirmation("Remember to check the captcha");
+    onSubmit: () => {
+      if (!captcha.ensureToken()) {
         return;
       }
       doHtmlFormPost();
     },
   });
 
-  const onChangeCaptchaProvider = () => {
-    if (captcha.current?.getResponse()) {
-      setCaptchaConfirmation(null);
-    }
+  const {
+    password, confirmation, requirements, matchState, passwordError, passwordInvalid, passwordReady,
+  } = passwordFieldState(passwordPolicy, formik);
+
+  const fieldError = (name) => (formik.touched[name] && formik.errors[name]) || null;
+  const selectedCountry = countries.find((c) => c.value === formik.values.country_iso_code) || null;
+
+  const textField = ({ name, label, type = "text", autoComplete, className, placeholder, maxLength, autoFocus }) => {
+    const error = fieldError(name);
+    return (
+      <div className={styles.field}>
+        <label htmlFor={name} className={styles.label}>{label}</label>
+        <input
+            id={name}
+            name={name}
+            type={type}
+            className={`${styles.input} ${className}`}
+            placeholder={placeholder}
+            autoComplete={autoComplete}
+            autoFocus={autoFocus}
+            maxLength={maxLength}
+            value={formik.values[name]}
+            onChange={formik.handleChange}
+            onBlur={formik.handleBlur}
+            aria-invalid={Boolean(error)}
+            aria-describedby={error ? `${name}_error` : undefined}
+        />
+        {error && <p id={`${name}_error`} className={styles.field_error} data-field-error>{error}</p>}
+      </div>
+    );
   };
 
-  const passwordRequirementItems = passwordPolicy.shape_list.split(",").map(s => s.trim());
+  const legalLinks = [
+    termsOfServiceUrl && <a key="terms" href={termsOfServiceUrl} target="_blank" rel="noopener noreferrer">terms</a>,
+    privacyPolicyUrl && <a key="privacy" href={privacyPolicyUrl} target="_blank" rel="noopener noreferrer">privacy policy</a>,
+  ].filter(Boolean);
+
+  const countryError = fieldError("country_iso_code");
+  const consentError = formik.touched.agree_code_of_conduct && formik.errors.agree_code_of_conduct;
 
   return (
-    <Container component="main" maxWidth="xs" className={styles.main_container}>
+    <main className={styles.page}>
       <CssBaseline />
       {showInfoBanner && <Banner infoBannerContent={infoBannerContent} />}
-      <div className={styles.title_container}>
+      <div className={styles.logo}>
         <a href='/auth/login' target='_self'>
-          <img className={styles.app_logo} alt="appLogo" src={appLogo} />
+          <img className={styles.app_logo} alt="FNid" src={appLogo} />
         </a>
       </div>
       <form
-        onSubmit={formik.handleSubmit}
-        ref={formEl}
-        method="post"
-        action={signUpAction}
-        target="_self"
+          onSubmit={formik.handleSubmit}
+          ref={formEl}
+          method="post"
+          action={signUpAction}
+          target="_self"
+          noValidate
       >
-        <Card className={styles.signup_container} variant="outlined">
-          <CardHeader
-            title="Create your FNid."
-            subheader="One identity for every FNTECH event you attend."
-          />
-          <CardContent>
-            <Grid
-              container
-              direction="column"
-              spacing={1}
-              justifyContent="center"
-            >
-              <Grid item spacing={2} container direction="row">
-                <Grid item xs={6}>
-                  <label htmlFor="first_name" className={styles.field_label}>First Name</label>
-                  <TextField
-                    id="first_name"
-                    name="first_name"
-                    variant="outlined"
-                    fullWidth
-                    size="small"
-                    inputProps={{ maxLength: 100 }}
-                    autoFocus={true}
-                    value={formik.values.first_name}
-                    onChange={formik.handleChange}
-                    error={
-                      formik.touched.first_name &&
-                      Boolean(formik.errors.first_name)
-                    }
-                    helperText={
-                      formik.touched.first_name && formik.errors.first_name
-                    }
-                  />
-                </Grid>
-                <Grid item xs={6}>
-                  <label htmlFor="last_name" className={styles.field_label}>Last Name</label>
-                  <TextField
-                    id="last_name"
-                    name="last_name"
-                    variant="outlined"
-                    fullWidth
-                    size="small"
-                    inputProps={{ maxLength: 100 }}
-                    value={formik.values.last_name}
-                    onChange={formik.handleChange}
-                    error={
-                      formik.touched.last_name &&
-                      Boolean(formik.errors.last_name)
-                    }
-                    helperText={
-                      formik.touched.last_name && formik.errors.last_name
-                    }
-                  />
-                </Grid>
-              </Grid>
-              <Grid item>
-                <label htmlFor="email" className={styles.field_label}>Email</label>
-                <TextField
-                  id="email"
-                  name="email"
-                  autoComplete="email"
-                  variant="outlined"
-                  fullWidth
-                  size="small"
-                  inputProps={{ maxLength: 255 }}
-                  value={formik.values.email}
-                  onChange={formik.handleChange}
-                  error={formik.touched.email && Boolean(formik.errors.email)}
-                  helperText={formik.touched.email && formik.errors.email}
-                />
-              </Grid>
-              <Grid item>
-                <label htmlFor="country_iso_code" className={styles.field_label}>Country</label>
-                <Autocomplete
-                  id="country_iso_code"
-                  options={countries}
-                  getOptionLabel={(option) => option.text || ""}
-                  getOptionSelected={(option, value) => option.value === value.value}
-                  value={countries.find(c => c.value === formik.values.country_iso_code) || null}
-                  onChange={(_, selected) => {
-                    formik.setFieldValue("country_iso_code", selected ? selected.value : "");
-                  }}
-                  onBlur={() => formik.setFieldTouched("country_iso_code", true)}
-                  renderInput={(params) => (
-                    <TextField
-                      {...params}
-                      variant="outlined"
-                      size="small"
-                      fullWidth
-                      error={formik.touched.country_iso_code && Boolean(formik.errors.country_iso_code)}
-                      helperText={formik.touched.country_iso_code && formik.errors.country_iso_code}
-                    />
-                  )}
-                />
-                <input type="hidden" name="country_iso_code" value={formik.values.country_iso_code} />
-              </Grid>
-              <Grid item xs={12}>
-                <label htmlFor="password" className={styles.field_label}>Password</label>
-                <TextField
+        <div className={styles.card}>
+          <h1 className={styles.title}>Create your FNid.</h1>
+          <p className={styles.subtitle}>One identity for every FNTECH event you attend.</p>
+
+          <div className={styles.name_row}>
+            {textField({ name: "first_name", label: "First name", autoComplete: "given-name", className: styles.input_text, maxLength: 100, autoFocus: true })}
+            {textField({ name: "last_name", label: "Last name", autoComplete: "family-name", className: styles.input_text, maxLength: 100 })}
+          </div>
+
+          {textField({ name: "email", label: "Email", type: "email", autoComplete: "email", className: styles.input_plain, placeholder: "you@example.com", maxLength: 255 })}
+
+          <div className={styles.field}>
+            <label htmlFor="country_iso_code" className={styles.label}>Country</label>
+            <Autocomplete
+                id="country_iso_code"
+                options={countries}
+                autoHighlight
+                getOptionLabel={(option) => option.text || ""}
+                getOptionSelected={(option, value) => option.value === value.value}
+                renderOption={(option) => <span data-value={option.value}>{option.text}</span>}
+                value={selectedCountry}
+                onChange={(_, selected) => {
+                  formik.setFieldValue("country_iso_code", selected ? selected.value : "");
+                }}
+                onBlur={() => formik.setFieldTouched("country_iso_code", true)}
+                renderInput={(params) => (
+                    <div ref={params.InputProps.ref} className={styles.input_wrap}>
+                      <input
+                          {...params.inputProps}
+                          type="text"
+                          className={`${styles.input} ${styles.country_input}`}
+                          placeholder="Select a country"
+                          autoComplete="off"
+                          aria-invalid={Boolean(countryError)}
+                          aria-describedby={countryError ? "country_iso_code_error" : undefined}
+                      />
+                      <span className={styles.chevron} aria-hidden="true"><KeyboardArrowDown fontSize="inherit" /></span>
+                    </div>
+                )}
+            />
+            <input type="hidden" name="country_iso_code" value={formik.values.country_iso_code} />
+            {countryError && <p id="country_iso_code_error" className={styles.field_error} data-field-error>{countryError}</p>}
+          </div>
+
+          <div className={styles.field}>
+            <label htmlFor="password" className={styles.label}>Password</label>
+            <div className={styles.input_wrap}>
+              <input
                   id="password"
                   name="password"
                   type={showPassword ? "text" : "password"}
-                  variant="outlined"
-                  fullWidth
-                  size="small"
-                  inputProps={{ maxLength: passwordPolicy.max_length }}
-                  value={formik.values.password}
+                  className={styles.input}
+                  placeholder="Choose a password"
+                  autoComplete="new-password"
+                  maxLength={passwordPolicy.max_length}
+                  value={password}
                   onChange={formik.handleChange}
-                  error={
-                    formik.touched.password && Boolean(formik.errors.password)
-                  }
-                  helperText={formik.touched.password && formik.errors.password}
-                  InputProps={{
-                      endAdornment: (
-                          <InputAdornment position="end">
-                              <IconButton
-                                  onClick={() => setShowPassword(!showPassword)}
-                                  edge="end"
-                                  size="small"
-                                  aria-label={showPassword ? "Hide password" : "Show password"}
-                              >
-                                  {showPassword ? <VisibilityOff /> : <Visibility />}
-                              </IconButton>
-                          </InputAdornment>
-                      )
-                  }}
-                />
-                {formik.values.password && (
-                  <PasswordStrengthBar
-                    password={formik.values.password}
-                    minLength={passwordPolicy.min_length}
-                  />
-                )}
-              </Grid>
-              <Grid item xs={12}>
-                <label htmlFor="password_confirmation" className={styles.field_label}>Confirm password</label>
-                <TextField
+                  onBlur={formik.handleBlur}
+                  aria-invalid={passwordInvalid}
+                  aria-describedby={passwordError ? "password_requirements password_error" : "password_requirements"}
+              />
+              <button
+                  type="button"
+                  className={styles.toggle}
+                  onClick={() => setShowPassword(!showPassword)}
+                  aria-label={showPassword ? "Hide password" : "Show password"}
+              >
+                {showPassword ? <VisibilityOffOutlined fontSize="inherit" /> : <VisibilityOutlined fontSize="inherit" />}
+              </button>
+            </div>
+            {passwordError && <p id="password_error" className={styles.field_error} data-field-error>{passwordError}</p>}
+          </div>
+
+          <div className={styles.field_confirm}>
+            <label htmlFor="password_confirmation" className={styles.label}>Confirm password</label>
+            <div className={styles.input_wrap}>
+              <input
                   id="password_confirmation"
                   name="password_confirmation"
                   type="password"
-                  variant="outlined"
-                  fullWidth
-                  size="small"
-                  inputProps={{ maxLength: passwordPolicy.max_length }}
-                  value={formik.values.password_confirmation}
+                  className={styles.input}
+                  placeholder="Re-enter the password"
+                  autoComplete="new-password"
+                  maxLength={passwordPolicy.max_length}
+                  value={confirmation}
                   onChange={formik.handleChange}
-                  error={
-                    formik.touched.password_confirmation &&
-                    Boolean(formik.errors.password_confirmation)
-                  }
-                  helperText={
-                    formik.touched.password_confirmation &&
-                    formik.errors.password_confirmation
-                  }
-                  InputProps={{
-                      endAdornment: (
-                          <InputAdornment position="end">
-                              {!formik.values.password_confirmation
-                                  ? <RadioButtonUnchecked style={{ color: '#ccc' }} />
-                                  : formik.values.password_confirmation === formik.values.password && formik.values.password
-                                      ? <CheckCircle style={{ color: '#2e7d32' }} />
-                                      : <Cancel style={{ color: '#c62828', opacity: 0.6 }} />
-                              }
-                              <span className={styles.sr_only} aria-live="polite">
-                                  {!formik.values.password_confirmation
-                                      ? ""
-                                      : formik.values.password_confirmation === formik.values.password && formik.values.password
-                                          ? "Passwords match"
-                                          : "Passwords do not match"
-                                  }
-                              </span>
-                          </InputAdornment>
-                      )
-                  }}
-                />
-              </Grid>
-              <Grid item className={styles.password_hint}>
-                <p>Your password must include:</p>
-                <ul>
-                  <li key="length">{passwordPolicy.min_length}–{passwordPolicy.max_length} characters</li>
-                  {passwordRequirementItems.map((item, index) => (
-                    <li key={index}>{item}</li>
-                  ))}
-                </ul>
-                <p className={styles.password_characters}>Allowed: <span>{passwordPolicy.allowed_special_characters_text}</span></p>
-              </Grid>
-              <Grid item container alignItems="center" justifyContent="center">
-                <Grid container item justify='center'>
-                  <Turnstile
-                    ref={captcha}
-                    className={styles.turnstile}
-                    siteKey={captchaPublicKey}
-                    options={{ responseFieldName: "cf-turnstile-response" }}
-                    onSuccess={onChangeCaptchaProvider}
-                    onExpire={() => { captcha.current?.reset(); }}
-                    onError={() => setCaptchaConfirmation('The security check encountered an error. Please refresh the page and try again.')}
+                  onBlur={formik.handleBlur}
+                  aria-invalid={matchState === "mismatch"}
+              />
+              <span
+                  className={`${styles.match} ${matchState === "match" ? styles.match_ok : ""} ${matchState === "mismatch" ? styles.match_bad : ""}`}
+                  aria-hidden="true"
+                  data-state={matchState}
+              >
+                {matchState === "match" ? <CheckCircle fontSize="inherit" />
+                    : matchState === "mismatch" ? <Cancel fontSize="inherit" />
+                        : <RadioButtonUnchecked fontSize="inherit" />}
+              </span>
+            </div>
+            <span className={styles.sr_only} aria-live="polite">
+              {matchState === "match" ? "Passwords match" : matchState === "mismatch" ? "Passwords do not match" : ""}
+            </span>
+          </div>
+
+          <div className={styles.requirements} id="password_requirements">
+            <p className={styles.requirements_title}>Your password must include:</p>
+            <ul>
+              {requirements.map((r) => (
+                  <li key={r.key} className={r.met ? styles.met : undefined} data-met={r.met}>
+                    <span className={styles.requirement_icon} aria-hidden="true">
+                      {r.met ? <CheckCircle fontSize="inherit" /> : <RadioButtonUnchecked fontSize="inherit" />}
+                    </span>
+                    {r.label}
+                    <span className={styles.sr_only}>{r.met ? ", done" : ", not yet"}</span>
+                  </li>
+              ))}
+            </ul>
+            <p className={styles.allowed}>
+              Allowed: {[...(passwordPolicy.allowed_special_characters_text || "")].join(" ")}
+            </p>
+          </div>
+
+          {codeOfConductUrl && (
+              <>
+                <label className={styles.consent}>
+                  <input
+                      type="checkbox"
+                      id="agree_code_of_conduct"
+                      name="agree_code_of_conduct"
+                      value="true"
+                      checked={Boolean(formik.values.agree_code_of_conduct)}
+                      onChange={formik.handleChange}
                   />
-                  {captchaConfirmation && (
-                    <div className={styles.error_label}>
-                      {captchaConfirmation}
-                    </div>
-                  )}
-                </Grid>
-                {codeOfConductUrl && (
-                  <Grid container item justify='center'>
-                    <FormControlLabel
-                      control={
-                        <Checkbox
-                          id="agree_code_of_conduct"
-                          name="agree_code_of_conduct"
-                          value={formik.values.agree_code_of_conduct}
-                          onChange={formik.handleChange}
-                          color="default"
-                        />
-                      }
-                      label={
-                        <span>
-                          I&nbsp;agree&nbsp;to&nbsp;the&nbsp;
-                          <a href={codeOfConductUrl} target="_blank">
-                            {tenantName} Community Code of Conduct
-                          </a>
-                        </span>
-                      }
-                    />
-                    <div className={styles.error_label}>
-                      {formik.errors.agree_code_of_conduct}
-                    </div>
-                  </Grid>
-                )}
-                <Grid container item justify='center'>
-                  <Button
-                    variant="contained"
-                    size="large"
-                    className={styles.button}
-                    disableElevation
-                    fullWidth
-                    type="submit"
-                    disabled={
-                        !!formik.errors.password ||
-                        !formik.values.password_confirmation ||
-                        formik.values.password_confirmation !== formik.values.password
-                    }
-                  >
-                    Create FNid
-                  </Button>
-                </Grid>
-              </Grid>
-            </Grid>
-          </CardContent>
-        </Card>
+                  <span>
+                    I agree to the{" "}
+                    <a href={codeOfConductUrl} target="_blank" rel="noopener noreferrer">
+                      {tenantName} Community Code of Conduct
+                    </a>
+                  </span>
+                </label>
+                {consentError && <p className={`${styles.field_error} ${styles.consent_error}`} data-field-error>{consentError}</p>}
+              </>
+          )}
+
+          <TurnstileCaptcha
+              captcha={captcha}
+              className={styles.turnstile}
+              errorClassName={styles.error_label}
+          />
+          <button type="submit" className={styles.submit} disabled={!passwordReady}>
+            Create FNid
+          </button>
+
+          {legalLinks.length > 0 && (
+              <p className={styles.terms}>
+                By creating an FNid, you agree to our{" "}
+                {legalLinks.length === 2 ? <>{legalLinks[0]} and {legalLinks[1]}</> : legalLinks[0]}.
+              </p>
+          )}
+        </div>
         <input type="hidden" value={csrfToken} id="_token" name="_token" />
         {clientId && (
-          <input
-            type="hidden"
-            id="client_id"
-            name="client_id"
-            value={clientId}
-          />
+          <input type="hidden" id="client_id" name="client_id" value={clientId} />
         )}
         {redirectUri && (
-          <input
-            type="hidden"
-            id="redirect_uri"
-            name="redirect_uri"
-            value={redirectUri}
-          />
+          <input type="hidden" id="redirect_uri" name="redirect_uri" value={redirectUri} />
         )}
       </form>
-      <div className={styles.footer}>
-        <Typography variant="body2">
-          Already have an FNid?{" "}
-          <a target="_self" href={signInAction}>
-            Sign in
-          </a>
-        </Typography>
-      </div>
-    </Container>
+      <p className={styles.signin}>
+        Already have an FNid? <a target="_self" href={signInAction}>Sign in</a>
+      </p>
+    </main>
   );
 };
 
-// Or Create your Own theme:
 const theme = createTheme({
   palette: {
     primary: {
       main: "#3fa2f7",
     },
-  },
-  overrides: {
-    MuiButton: {
-      containedPrimary: {
-        color: "white",
-      },
+    background: {
+      default: "#FAFAF7",
     },
   },
 });
 
-ReactDOM.render(
-  <MuiThemeProvider theme={theme}>
-    <SignUpPage {...config} />
-  </MuiThemeProvider>,
-  document.querySelector("#root")
-);
+export { SignUpPage };
+
+const root = document.querySelector("#root");
+if (root) {
+  ReactDOM.render(
+    <MuiThemeProvider theme={theme}>
+      <SignUpPage {...config} />
+    </MuiThemeProvider>,
+    root
+  );
+}
