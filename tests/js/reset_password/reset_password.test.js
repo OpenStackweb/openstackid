@@ -91,6 +91,16 @@ describe('ResetPasswordPage', () => {
     expect(screen.queryByText('Passwords do not match')).not.toBeInTheDocument();
   });
 
+  it('does not repeat under the field what the checklist already shows', async () => {
+    renderPage();
+    const password = screen.getByLabelText('New password');
+    fireEvent.change(password, { target: { value: 'abcD3' } });
+    fireEvent.blur(password);
+
+    await waitFor(() => expect(password).toHaveAttribute('aria-invalid', 'true'));
+    expect(screen.queryByText(/at least 10 characters/)).not.toBeInTheDocument();
+  });
+
   it('explains a failure the checklist cannot show', async () => {
     renderPage();
     type('New password', 'Abcdefgh1+;');

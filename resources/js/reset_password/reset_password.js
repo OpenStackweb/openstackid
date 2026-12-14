@@ -88,11 +88,10 @@ const ResetPasswordPage = ({
   const requirementsMet = requirements.every((r) => r.met);
   // State shows only once something was typed into confirm.
   const matchState = !confirmation ? "empty" : (password && confirmation === password ? "match" : "mismatch");
-  // The checklist explains most failures as they happen; anything it cannot show
-  // (an invalid character, for one) is spelled out once the field is left or the
-  // checklist is complete.
-  const passwordError = formik.errors.password && (formik.touched.password || requirementsMet)
-      ? formik.errors.password : null;
+  // The checklist explains the failures it covers as they happen; a failure it cannot
+  // show (an invalid character, for one) is spelled out under the field.
+  const passwordError = formik.errors.password && requirementsMet ? formik.errors.password : null;
+  const passwordInvalid = Boolean(passwordError || (formik.touched.password && formik.errors.password));
   const submitDisabled = !requirementsMet || Boolean(formik.errors.password) || matchState !== "match";
 
   return (
@@ -136,7 +135,7 @@ const ResetPasswordPage = ({
                   value={password}
                   onChange={formik.handleChange}
                   onBlur={formik.handleBlur}
-                  aria-invalid={Boolean(passwordError)}
+                  aria-invalid={passwordInvalid}
                   aria-describedby={passwordError ? "password_requirements password_error" : "password_requirements"}
               />
               <button
