@@ -23,7 +23,6 @@ const PASSWORD_POLICY = {
   shape_pattern: '^(?=.*?[A-Z])(?=.*?[a-z])(?=.*?[0-9])(?=.*?[#?!@$%^&*+\\-])[A-Za-z0-9#?!@$%^&*+\\-]+$',
   allowed_special_characters: '[A-Za-z0-9#?!@$%^&*+-]',
   shape_warning: 'Password must include upper, lower, number and special character',
-  shape_list: 'Uppercase letter,Lowercase letter,One number,Special character',
   allowed_special_characters_text: '#?!@$%^&*+-',
 };
 const COUNTRIES = [{ value: 'US', text: 'United States' }];
