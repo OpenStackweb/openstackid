@@ -13,7 +13,7 @@
  **/
 
 use App\Http\Controllers\Traits\ParseFilter;
-use App\Http\Utils\PagingConstants;
+use utils\PagingConstants;
 use App\ModelSerializers\SerializerRegistry;
 use Illuminate\Support\Facades\Request;
 use Illuminate\Support\Facades\Log;

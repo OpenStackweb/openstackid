@@ -13,7 +13,7 @@
  **/
 use App\libs\Auth\Models\UserRegistrationRequest;
 use App\libs\Auth\Repositories\IUserRegistrationRequestRepository;
-use App\libs\Utils\PunnyCodeHelper;
+use utils\PunnyCodeHelper;
 use utils\DoctrineCaseFilterMapping;
 use utils\DoctrineSwitchFilterMapping;
 /**

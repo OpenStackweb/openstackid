@@ -4,7 +4,7 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "1149bc55448fbd9707b1cd40507a7e10",
+    "content-hash": "4feeaf9dfcc960a74cd55b415604f7ed",
     "packages": [
         {
             "name": "aws/aws-crt-php",
@@ -1871,6 +1871,55 @@
                 "source": "https://github.com/googleapis/php-jwt/tree/v7.2.2"
             },
             "time": "2026-11-17T00:25:19+00:00"
+        },
+        {
+            "name": "fntechgit/base-api-utils-lv",
+            "version": "v1.0.0-beta.3",
+            "source": {
+                "type": "git",
+                "url": "https://github.com/fntechgit/base-api-utils-lv.git",
+                "reference": "3b850e77a29b3f44aad009795cd8993a5a4c05b5"
+            },
+            "dist": {
+                "type": "zip",
+                "url": "https://api.github.com/repos/fntechgit/base-api-utils-lv/zipball/3b850e77a29b3f44aad009795cd8993a5a4c05b5",
+                "reference": "3b850e77a29b3f44aad009795cd8993a5a4c05b5",
+                "shasum": ""
+            },
+            "require": {
+                "doctrine/orm": "^3.3",
+                "ezyang/htmlpurifier": "^4.17",
+                "illuminate/http": "^12.0|^13.0",
+                "illuminate/support": "^12.0|^13.0",
+                "illuminate/validation": "^12.0|^13.0",
+                "php": "^8.3",
+                "symfony/polyfill-intl-idn": "^1.27"
+            },
+            "require-dev": {
+                "ext-pdo_sqlite": "*",
+                "orchestra/testbench": "^10.0|^11.0",
+                "phpunit/phpunit": "^11.5|^12.0",
+                "symfony/cache": "^7.0"
+            },
+            "type": "library",
+            "autoload": {
+                "files": [
+                    "src/helpers.php"
+                ],
+                "classmap": [
+                    "src/"
+                ]
+            },
+            "notification-url": "https://packagist.org/downloads/",
+            "license": [
+                "Apache-2.0"
+            ],
+            "description": "Shared API utilities (filters, ordering, pagination, model serializers, text/JSON/HTML helpers) for FN Laravel + Doctrine services",
+            "support": {
+                "issues": "https://github.com/fntechgit/base-api-utils-lv/issues",
+                "source": "https://github.com/fntechgit/base-api-utils-lv/tree/v1.0.0-beta.3"
+            },
+            "time": "2026-12-09T16:05:57+00:00"
         },
         {
             "name": "fruitcake/php-cors",
@@ -14548,7 +14597,9 @@
     ],
     "aliases": [],
     "minimum-stability": "dev",
-    "stability-flags": [],
+    "stability-flags": {
+        "fntechgit/base-api-utils-lv": 10
+    },
     "prefer-stable": true,
     "prefer-lowest": false,
     "platform": {

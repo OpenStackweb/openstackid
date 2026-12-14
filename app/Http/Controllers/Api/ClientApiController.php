@@ -14,7 +14,7 @@
 use App\Http\Controllers\APICRUDController;
 use App\Http\Controllers\ParametrizedGetAll;
 use App\Http\Exceptions\HTTP401UnauthorizedException;
-use App\Http\Utils\PagingConstants;
+use utils\PagingConstants;
 use App\ModelSerializers\SerializerRegistry;
 use Exception;
 use Illuminate\Support\Facades\Auth;

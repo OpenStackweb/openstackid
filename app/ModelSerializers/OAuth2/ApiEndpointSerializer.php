@@ -27,7 +27,7 @@ final class ApiEndpointSerializer extends BaseSerializer
         'AllowCors'        => 'allow_cors:json_boolean',
         'AllowCredentials' => 'allow_credentials:json_boolean',
         'RateLimit'        => 'rate_limit:json_int',
-        'RateLimitDeca'    => 'rate_limit_decay:json_int',
+        'RateLimitDecay'   => 'rate_limit_decay:json_int',
         'ApiId'            => 'api_id:json_int',
     ];
 

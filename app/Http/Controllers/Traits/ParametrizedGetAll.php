@@ -13,7 +13,7 @@
  **/
 
 use App\Http\Controllers\Traits\RequestProcessor;
-use App\ModelSerializers\SerializerUtils;
+use Libs\ModelSerializers\SerializerUtils;
 use Illuminate\Support\Facades\Request;
 use Illuminate\Support\Facades\Validator;
 use libs\utils\PaginationValidationRules;
