@@ -136,7 +136,20 @@ final class SocialLoginProviders
     public static function isEnabledProvider(string $provider): bool
     {
         return !empty(Config::get("services." . $provider . ".client_id", null)) &&
-            !empty(Config::get("services." . $provider . ".client_secret", null));
+            (!empty(Config::get("services." . $provider . ".client_secret", null)) ||
+                self::generatesClientSecret($provider));
+    }
+
+    /**
+     * Apple's client secret can be generated from the developer private key, so
+     * no static one has to be configured.
+     */
+    private static function generatesClientSecret(string $provider): bool
+    {
+        return $provider === self::Apple &&
+            !empty(Config::get("services.apple.private_key")) &&
+            !empty(Config::get("services.apple.key_id")) &&
+            !empty(Config::get("services.apple.team_id"));
     }
 
 }

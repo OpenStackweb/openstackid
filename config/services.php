@@ -62,7 +62,13 @@ return array_merge([
     'apple' => [
         'client_id' => env('APPLE_CLIENT_ID'),
         'client_secret' => env('APPLE_CLIENT_SECRET'),
-        'redirect' => env('APPLE_REDIRECT_URI')
+        'redirect' => env('APPLE_REDIRECT_URI'),
+        // with a private key the client secret is generated on each sign-in and
+        // APPLE_CLIENT_SECRET is not used. private_key: the .p8 contents or its path
+        'key_id' => env('APPLE_KEY_ID'),
+        'team_id' => env('APPLE_TEAM_ID'),
+        'private_key' => env('APPLE_PRIVATE_KEY'),
+        'passphrase' => env('APPLE_PASSPHRASE'),
     ],
     'linkedin' => [
         'client_id' => env('LINKEDIN_CLIENT_ID'),
