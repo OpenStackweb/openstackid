@@ -14,6 +14,7 @@
 use App\Http\Controllers\Controller;
 use App\Http\Utils\CountryList;
 use App\Services\Auth\IRememberedAccountsService;
+use Utils\Services\IAuthService;
 use RyanChandler\LaravelCloudflareTurnstile\Rules\Turnstile;
 use App\Services\Auth\IUserService;
 use Auth\User;
@@ -56,15 +57,22 @@ final class RegisterController extends Controller
      */
     private $remembered_accounts_service;
 
+    /**
+     * @var IAuthService
+     */
+    private $auth_service;
+
     public function __construct
     (
         IClientRepository $client_repository,
         IUserService $user_service,
         IMementoOAuth2SerializerService $memento_service,
-        IRememberedAccountsService $remembered_accounts_service
+        IRememberedAccountsService $remembered_accounts_service,
+        IAuthService $auth_service
     )
     {
         $this->middleware('guest');
+        $this->auth_service = $auth_service;
         $this->user_service = $user_service;
         $this->client_repository = $client_repository;
         $this->memento_service = $memento_service;
@@ -80,6 +88,7 @@ final class RegisterController extends Controller
     private function signInRegisteredUser(User $user): void
     {
         Auth::login($user, false);
+        $this->auth_service->registerPrincipal($user);
         $this->remembered_accounts_service->add($user);
     }
 

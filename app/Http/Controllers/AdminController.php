@@ -537,7 +537,7 @@ class AdminController extends Controller {
             'oauth2-refresh-token-lifetime'                                     => 'required|integer',
             'oauth2-access-token-lifetime'                                      => 'required|integer',
             'oauth2-access-token-refresh-jitter'                                => 'required|integer|min:0',
-            'oauth2-id-token-lifetime'                                          => 'required|integer',
+            'oauth2-id-token-lifetime'                                          => 'required|integer|min:'.OAuth2Protocol::MinIdTokenLifetime.'|max:'.OAuth2Protocol::MaxIdTokenLifetime,
             'oauth2-id-access-token-revoked-lifetime'                           => 'required|integer',
             'oauth2-id-access-token-void-lifetime'                              => 'required|integer',
             'oauth2-id-refresh-token-revoked-lifetime'                          => 'required|integer',

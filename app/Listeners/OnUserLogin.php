@@ -14,13 +14,28 @@
 
 use App\Jobs\PostLoginUser;
 use Illuminate\Auth\Events\Login;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Log;
+use Utils\Services\IAuthService;
 /**
  * Class OnUserLogin
  * @package App\Listeners
  */
 class OnUserLogin
 {
+    /**
+     * @var IAuthService
+     */
+    private $auth_service;
+
+    /**
+     * @param IAuthService $auth_service
+     */
+    public function __construct(IAuthService $auth_service)
+    {
+        $this->auth_service = $auth_service;
+    }
+
     /**
      * Handle the event.
      *
@@ -31,6 +46,18 @@ class OnUserLogin
     {
         $user = $event->user;
         Log::debug(sprintf("OnUserLogin::handle user %s (%s)", $user->getEmail(), $user->getId()));
+        // A "remember me" cookie signed the user in on a new session (SessionGuard::user()
+        // through the recaller): no Auth::login(), so no sign-in path registered the
+        // principal. Without it the session has no auth_time and the logout cutoff
+        // (AuthService::reloadSession()) compares its id_token hints against epoch 0.
+        // The principal is marked as recalled: the user did not authenticate now, so
+        // max_age still makes them sign in.
+        // The id_token_hint reload logs in with remember = false, so it keeps the hint's
+        // auth_time. An Auth::login($user, true) after a recall in the same request also
+        // matches; every such sign-in path registers the principal again right after.
+        if ($event->remember && Auth::guard($event->guard)->viaRemember()) {
+            $this->auth_service->registerRecalledPrincipal($user);
+        }
         PostLoginUser::dispatch($user)->afterResponse();
     }
 }
