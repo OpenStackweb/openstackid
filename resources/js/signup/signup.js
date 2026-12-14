@@ -156,6 +156,7 @@ const SignUpPage = ({
                 id="country_iso_code"
                 options={countries}
                 autoHighlight
+                classes={{ paper: styles.country_paper, option: styles.country_option }}
                 getOptionLabel={(option) => option.text || ""}
                 getOptionSelected={(option, value) => option.value === value.value}
                 renderOption={(option) => <span data-value={option.value}>{option.text}</span>}

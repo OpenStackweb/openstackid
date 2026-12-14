@@ -45,6 +45,21 @@
   font-family: inherit;
 }
 
+// The country list opens in a portal, outside the card, so it carries its own look.
+.country_paper {
+  margin-top: 4px;
+  border: 0.5px solid $fn-card-line;
+  border-radius: $fn-radius-md;
+  box-shadow: 0 4px 16px rgba(10, 10, 10, 0.08);
+  font-size: 14px;
+  color: $fn-ink;
+}
+
+.country_option {
+  font-size: 14px;
+  min-height: 36px;
+}
+
 .consent {
   display: flex;
   align-items: flex-start;
