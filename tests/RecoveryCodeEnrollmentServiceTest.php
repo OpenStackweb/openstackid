@@ -243,7 +243,7 @@ final class RecoveryCodeEnrollmentServiceTest extends OpenStackIDBaseTestCase
             'first_name'     => 'Plain',
             'last_name'      => 'User',
             'email'          => 'plain.' . uniqid() . '@test.invalid',
-            'password'       => '1Qaz2wsx!',
+            'password'       => '1Qaz2wsx!9',
             'password_enc'   => AuthHelper::AlgSHA1_V2_4,
             'active'         => true,
             'email_verified' => true,

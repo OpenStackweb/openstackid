@@ -28,7 +28,7 @@ use Illuminate\Support\Facades\Session;
 final class OAuth2NativeMFALoginFlowTest extends OpenStackIDBaseTestCase
 {
     private const ADMIN_EMAIL   = 'sebastian@tipit.net';
-    private const SEED_PASSWORD = '1Qaz2wsx!';
+    private const SEED_PASSWORD = '1Qaz2wsx!9';
     private const CLIENT_ID     = '.-_~87D8/Vcvr6fvQbH4HyNgwTlfSyQ3x.openstack.client';
 
     protected function prepareForTests(): void

@@ -16,7 +16,7 @@ import { ENROLL_URL, acknowledgeRecoveryCodesModal } from '../../utils/recovery_
 // and push_frontend_tests.yml, and used by this test only: its first sign-in is
 // the one that enrolls the batch.
 const ENROLL_USER_EMAIL = 'mfa-enroll@test.com';
-const PASSWORD = '1Qaz2wsx!';
+const PASSWORD = '1Qaz2wsx!9';
 const VERIFY_URL = '**/auth/login/2fa/verify**';
 
 test.describe('Recovery code enrollment after the 2FA challenge', () => {

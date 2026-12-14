@@ -67,7 +67,7 @@ final class TwoFactorLoginFlowTest extends OpenStackIDBaseTestCase
 
     // Seeded super-admin (member of an enforced 2FA group, email verified, email_otp).
     private const ADMIN_EMAIL    = 'sebastian@tipit.net';
-    private const SEED_PASSWORD  = '1Qaz2wsx!';
+    private const SEED_PASSWORD  = '1Qaz2wsx!9';
 
     protected function prepareForTests(): void
     {

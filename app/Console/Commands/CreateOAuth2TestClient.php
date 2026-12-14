@@ -63,7 +63,7 @@ class CreateOAuth2TestClient extends Command
                 $owner = new User();
                 $owner->setEmail(self::OWNER_EMAIL);
                 $owner->verifyEmail();
-                $owner->setPassword('1Qaz2wsx!');
+                $owner->setPassword('1Qaz2wsx!9');
                 $owner->setFirstName(self::OWNER_EMAIL);
                 $owner->setLastName(self::OWNER_EMAIL);
                 $owner->setIdentifier(self::OWNER_EMAIL);

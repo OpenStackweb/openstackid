@@ -33,7 +33,7 @@ final class AuthServiceValidateCredentialsIntegrationTest extends OpenStackIDBas
     // which currently matches only on the email column — so login uses the email
     // as the "username".
     private const SEEDED_USERNAME = 'sebastian@tipit.net';
-    private const SEEDED_PASSWORD = '1Qaz2wsx!';
+    private const SEEDED_PASSWORD = '1Qaz2wsx!9';
 
     private IAuthService $auth_service;
 

@@ -30,7 +30,7 @@ test.describe('Login flow', () => {
     // (see config/two_factor.php → enforced_groups). After correct credentials
     // the server issues a 302 to the profile page; postRawRequestFull captures
     // responseURL and sets window.location.href, navigating away from /auth/login.
-    await loginPage.login('e2e@test.com', '1Qaz2wsx!');
+    await loginPage.login('e2e@test.com', '1Qaz2wsx!9');
     await expect(page).not.toHaveURL(/\/auth\/login/);
   });
 

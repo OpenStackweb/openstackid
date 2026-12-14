@@ -17,7 +17,7 @@ const VERIFY_URL = '**/auth/login/2fa/verify**';
 // test so they don't share (and race against) the same
 // two_factor.rate_limit.max_otp_requests window, and so granting consent or
 // trusting a device in one test doesn't change another test's starting state.
-const MFA_USER_PASSWORD = '1Qaz2wsx!';
+const MFA_USER_PASSWORD = '1Qaz2wsx!9';
 const MFA_USER_EMAIL = 'mfa-oauth2@test.com';
 const MFA_USER_EMAIL_CONSENT = 'mfa-oauth2-consent@test.com';
 const MFA_USER_EMAIL_TRUST = 'mfa-oauth2-trust@test.com';

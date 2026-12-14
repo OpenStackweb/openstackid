@@ -20,7 +20,7 @@ const CANCEL_URL   = '**/auth/login/reset**';
 // A real login issues a real OTP challenge and counts against that user's own
 // two_factor.rate_limit.max_otp_requests window, so sharing one fixed account
 // across the whole suite would exhaust the limit well before it finishes.
-const MFA_USER_PASSWORD = '1Qaz2wsx!';
+const MFA_USER_PASSWORD = '1Qaz2wsx!9';
 
 // Recovery codes are generated as 8 chars from [A-Z0-9] and shown as XXXX-XXXX
 // (RecoveryCodeService::regenerateCodesForUser), but hashed without the dash.
