@@ -247,7 +247,7 @@ class EmailOTPMFAChallengeStrategyTest extends TestCase
         $this->otpRepository
             ->shouldReceive('getByValueConnectionAndUserName')
             ->once()
-            ->with($code, 'email', 'verify@example.com', $client)
+            ->with($code, 'email', 'verify@example.com', $client, OAuth2OTP::PurposeMFA)
             ->andReturn($storedOtp);
 
         // A pessimistic row lock is taken before redeeming (regression guard for 3357348444).

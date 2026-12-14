@@ -43,19 +43,65 @@ interface IOAuth2OTPRepository extends IBaseRepository
     /**
      * @param string $user_name
      * @param Client|null $client
+     * @param string|null $purpose null matches every purpose
      * @return OAuth2OTP[]
      */
     public function getByUserNameNotRedeemed
     (
         string $user_name,
-        ?Client $client = null
+        ?Client $client = null,
+        ?string $purpose = null
     );
 
     /**
+     * The codes a failed submission may have been aimed at: not redeemed, of that
+     * connection and purpose, still under the attempt cap, and issued to that
+     * client. No client means the codes issued to no client, not every client's.
+     *
+     * @param string $user_name
+     * @param string $connection
+     * @param string $purpose
+     * @param Client|null $client
+     * @return OAuth2OTP[]
+     */
+    public function getPendingByUserNameConnectionAndPurpose
+    (
+        string $user_name,
+        string $connection,
+        string $purpose,
+        ?Client $client
+    ): array;
+
+    /**
+     * The code a submission can hit: not redeemed, of that value, connection and
+     * purpose, issued to that client, or to no client when none is given. Codes at
+     * the attempt cap are returned too.
+     *
+     * @param string $value
+     * @param string $user_name
+     * @param string $connection
+     * @param string $purpose
+     * @param Client|null $client
+     * @return OAuth2OTP|null
+     */
+    public function getNotRedeemedByValueUserNameConnectionAndPurpose
+    (
+        string $value,
+        string $user_name,
+        string $connection,
+        string $purpose,
+        ?Client $client
+    ): ?OAuth2OTP;
+
+    /**
+     * Lenient on the client: with no client it matches a code issued to any client.
+     * Used by the 2FA verification, whose challenge is already bound to the session.
+     *
      * @param string $value
      * @param string $connection
      * @param string $user_name
      * @param Client|null $client
+     * @param string $purpose
      * @return OAuth2OTP|null
      * @throws \Doctrine\ORM\NonUniqueResultException
      */
@@ -64,7 +110,8 @@ interface IOAuth2OTPRepository extends IBaseRepository
         string $value,
         string $connection,
         string $user_name,
-        ?Client $client = null
+        ?Client $client,
+        string $purpose
     ): ?OAuth2OTP;
 
     /**
