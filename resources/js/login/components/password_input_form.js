@@ -160,12 +160,6 @@ const PasswordInputForm = ({
       />
       <input type="hidden" value={csrfToken} id="_token" name="_token" />
       <input type="hidden" value="password" id="flow" name="flow" />
-      <input
-        type="hidden"
-        value={loginAttempts}
-        id="login_attempts"
-        name="login_attempts"
-      />
       <TurnstileCaptcha
         captcha={captcha}
         className={styles.turnstile}
