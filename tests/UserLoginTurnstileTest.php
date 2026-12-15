@@ -33,8 +33,8 @@ final class UserLoginTurnstileTest extends BrowserKitTestCase
     private const LOGIN_URL = '/auth/login';
     // Matches ServerConfigurationService::DefaultMaxFailedLoginAttempts2ShowCaptcha
     private const CAPTCHA_THRESHOLD = 3;
-    // A seeded account and its seed password (as in TwoFactorLoginFlowTest), for the one test
-    // that needs the password to be accepted: TEST_USER_* need not match the seeded data.
+    // A seeded account and its seed password (as in TwoFactorLoginFlowTest), for the tests that
+    // need a known account or an accepted password: TEST_USER_* need not match the seeded data.
     private const SEEDED_EMAIL    = 'sebastian@tipit.net';
     private const SEEDED_PASSWORD = '1Qaz2wsx!9';
 
@@ -60,8 +60,6 @@ final class UserLoginTurnstileTest extends BrowserKitTestCase
         $this->testEmail = $testEmail;
         $this->testPassword = $testPassword;
         $this->clientIp = $this->randomClientIp();
-        // the test user's username counter is shared by every test
-        $this->app->make(ILoginCaptchaGateService::class)->clear($this->testEmail);
     }
 
     // -------------------------------------------------------------------------
@@ -69,12 +67,21 @@ final class UserLoginTurnstileTest extends BrowserKitTestCase
     // -------------------------------------------------------------------------
 
     /**
-     * A public address from the IPv6 documentation prefix (2001:db8::/32), so the resolver
-     * takes it as the client's and no two tests share one.
+     * A public address from the IPv6 documentation prefix (2001:db8::/32), so
+     * getEdgeClientIpAddress() takes it as the client's, in a /64 no other test uses.
      */
     private function randomClientIp(): string
     {
-        return sprintf('2001:db8:%x:%x::1', random_int(0, 0xffff), random_int(0, 0xffff));
+        return $this->randomIpv6Slash64() . '::1';
+    }
+
+    /**
+     * A /64 of the IPv6 documentation prefix, written as its first four groups: the IP
+     * counter keeps an IPv6 address by its /64, so this is what no two tests may share.
+     */
+    private function randomIpv6Slash64(): string
+    {
+        return sprintf('2001:db8:%x:%x', random_int(0, 0xffff), random_int(0, 0xffff));
     }
 
     private function randomUnknownUsername(): string
@@ -238,6 +245,27 @@ final class UserLoginTurnstileTest extends BrowserKitTestCase
         );
     }
 
+    public function testNewAddressInTheSameIpv6Slash64StillRequiresCaptcha(): void
+    {
+        // one host takes a new address in its /64, a new session and a new username each time
+        $slash64 = $this->randomIpv6Slash64();
+        for ($i = 1; $i <= self::CAPTCHA_THRESHOLD; $i++) {
+            $this->startNewSession();
+            $this->failLogins($this->randomUnknownUsername(), 1, sprintf('%s::%x', $slash64, $i));
+        }
+
+        $this->startNewSession();
+        $this->postLogin(
+            ['username' => $this->randomUnknownUsername(), 'password' => 'irrelevant'],
+            $slash64 . ':ffff:ffff:ffff:ffff'
+        );
+
+        $this->assertTrue(
+            $this->sessionHasValidationError('cf-turnstile-response'),
+            'Addresses in one IPv6 /64 must share the client IP counter'
+        );
+    }
+
     public function testNewSessionFromAnotherIpStillRequiresCaptchaForTheSameUsername(): void
     {
         $username = $this->randomUnknownUsername();
@@ -299,10 +327,12 @@ final class UserLoginTurnstileTest extends BrowserKitTestCase
 
     public function testFailedLoginFlashesTheAccountCountAndTheCaptchaCountSeparately(): void
     {
-        $this->postLogin(['password' => 'wrong-password']);
+        // the seeded account: getTestUser() loads it, and it starts with no failed logins
+        $this->postLogin(['username' => self::SEEDED_EMAIL, 'password' => 'wrong-password']);
 
         // the lockout warning keeps using the account's own failed logins
-        $this->assertSame($this->getTestUser()->getLoginFailedAttempt(), $this->liveSession()->get('login_attempts'));
+        $this->assertSame(1, $this->getTestUser()->getLoginFailedAttempt());
+        $this->assertSame(1, $this->liveSession()->get('login_attempts'));
         $this->assertSame(1, $this->liveSession()->get(ILoginCaptchaGateService::CaptchaAttemptsSessionKey));
     }
 

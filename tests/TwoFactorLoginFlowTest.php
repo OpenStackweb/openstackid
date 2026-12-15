@@ -388,13 +388,19 @@ final class TwoFactorLoginFlowTest extends OpenStackIDBaseTestCase
         $fresh = $this->newestOtpCode(self::ADMIN_EMAIL);
         $this->assertNotSame($spent, $fresh);
 
+        // three failed logins also reach the login captcha threshold: solve it, so the
+        // following posts reach the code check
+        Turnstile::fake();
+        $captcha = ['cf-turnstile-response' => 'dummy-token-accepted-by-mock'];
         // the spent code still matches by value: those guesses must not be free
         for ($i = 0; $i < 3; $i++) {
-            $this->postLoginOTP(self::ADMIN_EMAIL, $spent);
+            $this->postLoginOTP(self::ADMIN_EMAIL, $spent, $captcha);
         }
-        $this->postLoginOTP(self::ADMIN_EMAIL, $fresh);
+        Session::forget('flash_notice');
+        $this->postLoginOTP(self::ADMIN_EMAIL, $fresh, $captcha);
 
         $this->assertFalse(Auth::check(), 'guesses that matched a spent code must count against the fresh one');
+        $this->assertStringContainsString('not valid', (string) Session::get('flash_notice'));
     }
 
     public function testAGuessWithNoClientCannotHitACodeIssuedToAClient(): void

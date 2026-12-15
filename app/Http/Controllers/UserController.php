@@ -604,6 +604,9 @@ final class UserController extends OpenIdController
         $login_attempts                    = 0;
         // the failed logins that decide the captcha (ILoginCaptchaGateService)
         $captcha_attempts                  = 0;
+        // the username this attempt is counted for, and whether it is still to be ended
+        $captcha_username                  = null;
+        $captcha_attempt_open              = false;
         $username                          = '';
         $user = null;
 
@@ -619,10 +622,12 @@ final class UserController extends OpenIdController
                 $data['password'] = trim($data['password']);
 
             // Only server-side counters decide the captcha: a counter sent in the request
-            // body could be left out or set to zero by the client.
-            $captcha_attempts = $this->login_captcha_gate_service->getFailedAttempts(
-                is_string($data['username'] ?? null) ? $data['username'] : null
-            );
+            // body could be left out or set to zero by the client. The attempt is counted
+            // before the credentials are checked, so logins that run at the same time from
+            // other sessions do not all get the count from before them.
+            $captcha_username = is_string($data['username'] ?? null) ? $data['username'] : null;
+            $captcha_attempts = $this->login_captcha_gate_service->reserveAttempt($captcha_username);
+            $captcha_attempt_open = true;
             // Build the validation constraint set.
             $rules = [
                 'username' => 'required|email',
@@ -652,7 +657,8 @@ final class UserController extends OpenIdController
                         // MFA gate can run before the user is authenticated.
                         $user = $this->auth_service->validateCredentials($username, $password);
                         // the password is proven: the 2FA challenge has its own rate limits
-                        $this->login_captcha_gate_service->clear($username);
+                        $this->login_captcha_gate_service->registerSuccessfulLogin($captcha_username);
+                        $captcha_attempt_open = false;
 
                         $cookieToken = $this->getCookieToken();
 
@@ -687,7 +693,8 @@ final class UserController extends OpenIdController
 
                         $otpClaim = OAuth2OTP::fromParams($username, $connection, $password);
                         $this->auth_service->loginWithOTP($otpClaim, $client);
-                        $this->login_captcha_gate_service->clear($username);
+                        $this->login_captcha_gate_service->registerSuccessfulLogin($captcha_username);
+                        $captcha_attempt_open = false;
                         // this runs in the user's browser, unlike grant_type=passwordless at the token endpoint
                         $this->auth_service->registerBrowserSignIn($this->auth_service->getCurrentUser());
                         // A completed login must not leave the OTP screen restorable
@@ -699,7 +706,8 @@ final class UserController extends OpenIdController
                 } catch (AuthenticationException $ex) {
                     // failed login attempt...
                     // counted the same way for every username, whether the account exists or not
-                    $captcha_attempts = $this->login_captcha_gate_service->registerFailedAttempt($username);
+                    $captcha_attempts = $this->login_captcha_gate_service->registerFailedAttempt($captcha_username);
+                    $captcha_attempt_open = false;
                     $user = $this->auth_service->getUserByUsername($username);
                     if (!is_null($user)) {
                         $login_attempts = $user->getLoginFailedAttempt();
@@ -757,7 +765,8 @@ final class UserController extends OpenIdController
         } catch (UnverifiedEmailMemberException $ex1) {
             Log::warning($ex1);
 
-            $captcha_attempts = $this->login_captcha_gate_service->registerFailedAttempt($username);
+            $captcha_attempts = $this->login_captcha_gate_service->registerFailedAttempt($captcha_username);
+            $captcha_attempt_open = false;
             $user = $this->auth_service->getUserByUsername($username);
 
             $response_data =    [
@@ -790,6 +799,11 @@ final class UserController extends OpenIdController
         } catch (Exception $ex) {
             Log::error($ex);
             return Redirect::action('UserController@getLogin');
+        } finally {
+            // a validation error or an error before the credential check: not a failed login
+            if ($captcha_attempt_open) {
+                $this->login_captcha_gate_service->releaseAttempt($captcha_username);
+            }
         }
     }
 

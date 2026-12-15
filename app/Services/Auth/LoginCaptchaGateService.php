@@ -50,32 +50,64 @@ final class LoginCaptchaGateService implements ILoginCaptchaGateService
         return $attempts;
     }
 
-    public function registerFailedAttempt(?string $username): int
+    public function reserveAttempt(?string $username): int
     {
         $window_seconds = $this->windowSeconds();
 
-        $session_attempts = (int)Session::get(self::FailedAttemptsSessionKey, 0) + 1;
-        Session::put(self::FailedAttemptsSessionKey, $session_attempts);
-
-        // RateLimiter::increment() is an atomic INCR on the cache store, and its window starts
-        // at the first failure and does not slide (same as TwoFactorRateLimitService).
-        $attempts = max($session_attempts, RateLimiter::increment($this->ipKey(), $window_seconds));
+        // RateLimiter::increment() is an atomic INCR on the cache store, so attempts that run
+        // at the same time get different counts. Its window starts at the first attempt and
+        // does not slide (same as TwoFactorRateLimitService).
+        $attempts = max(
+            (int)Session::get(self::FailedAttemptsSessionKey, 0),
+            RateLimiter::increment($this->ipKey(), $window_seconds) - 1
+        );
 
         $username_key = $this->usernameKey($username);
         if (!is_null($username_key)) {
-            $attempts = max($attempts, RateLimiter::increment($username_key, $window_seconds));
+            $attempts = max($attempts, RateLimiter::increment($username_key, $window_seconds) - 1);
         }
 
         return $attempts;
     }
 
-    public function clear(?string $username): void
+    public function registerFailedAttempt(?string $username): int
+    {
+        // the IP and username counters already hold this attempt (reserveAttempt())
+        Session::put(self::FailedAttemptsSessionKey, (int)Session::get(self::FailedAttemptsSessionKey, 0) + 1);
+
+        return $this->getFailedAttempts($username);
+    }
+
+    public function registerSuccessfulLogin(?string $username): void
     {
         Session::forget(self::FailedAttemptsSessionKey);
+        $this->takeBack($this->ipKey());
 
         $username_key = $this->usernameKey($username);
         if (!is_null($username_key)) {
             RateLimiter::clear($username_key);
+        }
+    }
+
+    public function releaseAttempt(?string $username): void
+    {
+        $this->takeBack($this->ipKey());
+
+        $username_key = $this->usernameKey($username);
+        if (!is_null($username_key)) {
+            $this->takeBack($username_key);
+        }
+    }
+
+    /**
+     * Takes one reserved attempt back off a counter. When the window ended after the
+     * reservation, the counter is gone and stays so: decrementing would start the next window
+     * at -1.
+     */
+    private function takeBack(string $key): void
+    {
+        if ((int)RateLimiter::attempts($key) > 0) {
+            RateLimiter::decrement($key, $this->windowSeconds());
         }
     }
 
@@ -86,7 +118,27 @@ final class LoginCaptchaGateService implements ILoginCaptchaGateService
 
     private function ipKey(): string
     {
-        return self::CacheKeyPrefix . 'ip:' . $this->ip_helper->getEdgeClientIpAddress();
+        return self::CacheKeyPrefix . 'ip:' . self::clientBucket($this->ip_helper->getEdgeClientIpAddress());
+    }
+
+    /**
+     * The address the IP counter is kept for. One IPv6 host usually holds a whole /64 and can
+     * pick a new address in it for every request, so an IPv6 address counts by its /64. An
+     * IPv4-mapped address (::ffff:a.b.c.d) counts as its IPv4 address: by /64 all of them
+     * would share one counter.
+     * @param string $ip
+     * @return string
+     */
+    private static function clientBucket(string $ip): string
+    {
+        if (filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV6) === false) return $ip;
+
+        $packed = inet_pton($ip);
+        if (str_starts_with($packed, str_repeat("\0", 10) . "\xff\xff")) {
+            return inet_ntop(substr($packed, 12));
+        }
+
+        return inet_ntop(substr($packed, 0, 8) . str_repeat("\0", 8)) . '/64';
     }
 
     /**
