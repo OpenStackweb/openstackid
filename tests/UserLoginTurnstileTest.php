@@ -33,6 +33,10 @@ final class UserLoginTurnstileTest extends BrowserKitTestCase
     private const LOGIN_URL = '/auth/login';
     // Matches ServerConfigurationService::DefaultMaxFailedLoginAttempts2ShowCaptcha
     private const CAPTCHA_THRESHOLD = 3;
+    // A seeded account and its seed password (as in TwoFactorLoginFlowTest), for the one test
+    // that needs the password to be accepted: TEST_USER_* need not match the seeded data.
+    private const SEEDED_EMAIL    = 'sebastian@tipit.net';
+    private const SEEDED_PASSWORD = '1Qaz2wsx!9';
 
     private ?string $testEmail = null;
     private ?string $testPassword = null;
@@ -277,7 +281,11 @@ final class UserLoginTurnstileTest extends BrowserKitTestCase
         $this->fakeTurnstilePass();
         $this->seedSessionCounter(self::CAPTCHA_THRESHOLD);
 
-        $this->postLogin(['cf-turnstile-response' => 'dummy-token-accepted-by-mock']);
+        $this->postLogin([
+            'username' => self::SEEDED_EMAIL,
+            'password' => self::SEEDED_PASSWORD,
+            'cf-turnstile-response' => 'dummy-token-accepted-by-mock',
+        ]);
 
         $this->assertFalse(
             $this->liveSession()->has(ILoginCaptchaGateService::SessionKey),
