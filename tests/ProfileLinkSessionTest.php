@@ -69,9 +69,10 @@ final class ProfileLinkSessionTest extends BrowserKitTestCase
      */
     public function testValidLinkFollowedOverPlainHttpIsAccepted(): void
     {
-        $url = $this->profileLinkFor($this->user_a);
-        $this->assertStringStartsWith('https://', $url);
-        $http_url = preg_replace('#^https://#', 'http://', $url);
+        // the signature is relative (path + query), so the scheme is chosen here and does
+        // not depend on APP_URL / the environment's scheme forcing
+        $relative = URL::signedRoute('auth.profile-link', ['user_id' => $this->user_a->getId()], null, false);
+        $http_url = 'http://localhost' . $relative;
         // deployments behind the proxy run without SSLMiddleware's http->https redirect
         Config::set('server.ssl_enabled', false);
 
