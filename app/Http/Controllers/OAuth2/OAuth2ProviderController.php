@@ -201,7 +201,7 @@ final class OAuth2ProviderController extends Controller
         path: '/oauth2/token',
         operationId: 'oauth2Token',
         summary: 'OAuth2 Token Endpoint',
-        description: 'Issues access tokens. Supports authorization_code, client_credentials, password, refresh_token, and passwordless grant types.',
+        description: 'Issues access tokens. Supports the authorization_code, client_credentials, refresh_token and passwordless grant types; any other grant_type, including password, is answered with 400 and error=invalid_grant.',
         tags: ['OAuth2 / OpenID Connect'],
         security: [['OAuth2ProviderClientBasic' => []], []],
         requestBody: new OA\RequestBody(

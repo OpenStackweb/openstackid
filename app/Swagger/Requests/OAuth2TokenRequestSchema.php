@@ -11,7 +11,7 @@ use OpenApi\Attributes as OA;
     type: 'object',
     required: ['grant_type'],
     properties: [
-        new OA\Property(property: 'grant_type', type: 'string', description: 'OAuth2 grant type', enum: ['authorization_code', 'client_credentials', 'implicit', 'refresh_token', 'passwordless', 'hybrid']),
+        new OA\Property(property: 'grant_type', type: 'string', description: 'OAuth2 grant type. The implicit and hybrid flows have no token request of their own: they get tokens from /oauth2/auth, and a hybrid flow exchanges its code here with authorization_code.', enum: ['authorization_code', 'client_credentials', 'refresh_token', 'passwordless']),
         new OA\Property(property: 'code', type: 'string', description: 'Authorization code (authorization_code grant)'),
         new OA\Property(property: 'code_verifier', type: 'string', description: 'PKCE code verifier (authorization_code grant with PKCE)'),
         new OA\Property(property: 'redirect_uri', type: 'string', format: 'uri', description: 'Redirect URI (must match the one used in authorization request)'),
