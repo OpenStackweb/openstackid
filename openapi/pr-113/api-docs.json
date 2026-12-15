@@ -1128,8 +1128,8 @@
                     {
                         "name": "redirect_uri",
                         "in": "query",
-                        "description": "Redirect URI",
-                        "required": true,
+                        "description": "Redirect URI. Required, except with response_type=otp and send=code.",
+                        "required": false,
                         "schema": {
                             "type": "string",
                             "format": "uri"
@@ -1169,7 +1169,7 @@
                     {
                         "name": "access_type",
                         "in": "query",
-                        "description": "Indicates whether your application needs to access an API when the user is not present at the browser. This parameter defaults to online. If your application needs to refresh access tokens when the user is not present at the browser, then use offline. This will result in your application obtaining a refresh token the first time your application exchanges an authorization code for a user.",
+                        "description": "Indicates whether your application needs to access an API when the user is not present at the browser. This parameter defaults to online. If your application needs to refresh access tokens when the user is not present at the browser, then use offline. This will result in your application obtaining a refresh token the first time your application exchanges an authorization code for a user. The OpenID Connect alternative is the offline_access scope with prompt=consent; access_type=offline together with the offline_access scope is rejected.",
                         "required": false,
                         "schema": {
                             "type": "string",
@@ -1236,6 +1236,142 @@
                         "name": "tenant",
                         "in": "query",
                         "description": "Tenant identifier",
+                        "required": false,
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "nonce",
+                        "in": "query",
+                        "description": "Value bound to the ID token to mitigate replay attacks. Required with response_type=otp, and with scope openid unless response_type is code.",
+                        "required": false,
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "prompt",
+                        "in": "query",
+                        "description": "OpenID Connect (scope openid). Space-delimited list of: none (no user interaction; fails if login or consent is needed; cannot be combined with other values), login (the user must sign in again), consent (show the consent screen; required with the offline_access scope), select_account (show the account chooser).",
+                        "required": false,
+                        "schema": {
+                            "type": "string"
+                        },
+                        "example": "login consent"
+                    },
+                    {
+                        "name": "max_age",
+                        "in": "query",
+                        "description": "OpenID Connect (scope openid). Maximum seconds since the user last signed in; an older session, or one restored from a remember-me cookie, must sign in again. Defaults to the client default_max_age.",
+                        "required": false,
+                        "schema": {
+                            "type": "integer",
+                            "minimum": 0
+                        }
+                    },
+                    {
+                        "name": "login_hint",
+                        "in": "query",
+                        "description": "OpenID Connect (scope openid). Email, or user id, of the user the request is for. Pre-fills the login, skips the account chooser, and pins the request to that user: it cannot be switched to another account.",
+                        "required": false,
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "id_token_hint",
+                        "in": "query",
+                        "description": "OpenID Connect (scope openid). ID token (JWS or JWE) previously issued to this client, identifying the user the request is for. Pins the request to that user: it cannot be switched to another account.",
+                        "required": false,
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "otp_login_hint",
+                        "in": "query",
+                        "description": "OpenID Connect (scope openid). One-time code that signs the user given in login_hint in without the login page. Sent together with login_hint.",
+                        "required": false,
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "provider",
+                        "in": "query",
+                        "description": "OpenID Connect (scope openid). Third-party identity provider to send the user to instead of the login page. It must be enabled for the tenant (see third_party_identity_providers in the discovery document). Ignored with prompt=select_account, unless login_hint or id_token_hint names the user.",
+                        "required": false,
+                        "schema": {
+                            "type": "string",
+                            "enum": [
+                                "facebook",
+                                "linkedin",
+                                "apple",
+                                "okta",
+                                "lfid"
+                            ]
+                        }
+                    },
+                    {
+                        "name": "ui_locales",
+                        "in": "query",
+                        "description": "OpenID Connect (scope openid). Accepted for compatibility; the server does not use it.",
+                        "required": false,
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "acr_values",
+                        "in": "query",
+                        "description": "OpenID Connect (scope openid). Accepted for compatibility; the server does not use it.",
+                        "required": false,
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "connection",
+                        "in": "query",
+                        "description": "Passwordless (response_type=otp), required. Where the one-time code goes: email, sms, or inline (returned in the response body; only for a resource server client allowed to act for this client, authenticated with its own credentials).",
+                        "required": false,
+                        "schema": {
+                            "type": "string",
+                            "enum": [
+                                "email",
+                                "sms",
+                                "inline"
+                            ]
+                        }
+                    },
+                    {
+                        "name": "send",
+                        "in": "query",
+                        "description": "Passwordless (response_type=otp), required. code sends the one-time code; link sends a sign-in link and needs redirect_uri.",
+                        "required": false,
+                        "schema": {
+                            "type": "string",
+                            "enum": [
+                                "code",
+                                "link"
+                            ]
+                        }
+                    },
+                    {
+                        "name": "email",
+                        "in": "query",
+                        "description": "Passwordless (response_type=otp). Required with connection=email.",
+                        "required": false,
+                        "schema": {
+                            "type": "string",
+                            "format": "email"
+                        }
+                    },
+                    {
+                        "name": "phone_number",
+                        "in": "query",
+                        "description": "Passwordless (response_type=otp). Required with connection=sms.",
                         "required": false,
                         "schema": {
                             "type": "string"
@@ -2254,7 +2390,7 @@
                         "example": 3600
                     },
                     "refresh_token": {
-                        "description": "Refresh token (only if access_type=offline)",
+                        "description": "Refresh token. Issued when the client has refresh tokens enabled (web application, native or PKCE client) and the request asked for offline access (access_type=offline, or the offline_access scope), on the first consent or when consent was forced (approval_prompt=force or prompt=consent).",
                         "type": "string",
                         "nullable": true
                     },
@@ -2413,6 +2549,110 @@
                     },
                     "user_country": {
                         "description": "User country",
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "user_second_email": {
+                        "description": "User second email",
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "user_third_email": {
+                        "description": "User third email",
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "user_public_profile_show_fullname": {
+                        "description": "Public profile setting: show the full name",
+                        "type": "boolean"
+                    },
+                    "user_public_profile_show_email": {
+                        "description": "Public profile setting: show the email",
+                        "type": "boolean"
+                    },
+                    "user_public_profile_show_photo": {
+                        "description": "Public profile setting: show the photo",
+                        "type": "boolean"
+                    },
+                    "user_public_profile_show_bio": {
+                        "description": "Public profile setting: show the bio. When true, the response also carries user_bio, user_statement_of_interest, user_birthday, user_gender, user_gender_specify, user_company and user_job_title.",
+                        "type": "boolean"
+                    },
+                    "user_public_profile_show_social_media_info": {
+                        "description": "Public profile setting: show social media. When true, the response also carries user_irc, user_linked_in_profile, user_github_user, user_wechat_user and user_twitter_name.",
+                        "type": "boolean"
+                    },
+                    "user_public_profile_show_telephone_number": {
+                        "description": "Public profile setting: show the phone number. When true, the response also carries user_phone_number.",
+                        "type": "boolean"
+                    },
+                    "user_public_profile_allow_chat_with_me": {
+                        "description": "Public profile setting: allow chat",
+                        "type": "boolean"
+                    },
+                    "user_bio": {
+                        "description": "User bio. Only when user_public_profile_show_bio is true.",
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "user_statement_of_interest": {
+                        "description": "User statement of interest. Only when user_public_profile_show_bio is true.",
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "user_birthday": {
+                        "description": "User date of birth, formatted Y-m-d H:i:s. Only when user_public_profile_show_bio is true.",
+                        "type": "string",
+                        "example": "1980-01-31 00:00:00",
+                        "nullable": true
+                    },
+                    "user_gender": {
+                        "description": "User gender. Only when user_public_profile_show_bio is true.",
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "user_gender_specify": {
+                        "description": "User gender, free text. Only when user_public_profile_show_bio is true.",
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "user_company": {
+                        "description": "User company. Only when user_public_profile_show_bio is true.",
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "user_job_title": {
+                        "description": "User job title. Only when user_public_profile_show_bio is true.",
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "user_phone_number": {
+                        "description": "User phone number. Only when user_public_profile_show_telephone_number is true.",
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "user_irc": {
+                        "description": "User IRC handle. Only when user_public_profile_show_social_media_info is true.",
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "user_linked_in_profile": {
+                        "description": "User LinkedIn profile. Only when user_public_profile_show_social_media_info is true.",
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "user_github_user": {
+                        "description": "User GitHub user. Only when user_public_profile_show_social_media_info is true.",
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "user_wechat_user": {
+                        "description": "User WeChat user. Only when user_public_profile_show_social_media_info is true.",
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "user_twitter_name": {
+                        "description": "User Twitter name. Only when user_public_profile_show_social_media_info is true.",
                         "type": "string",
                         "nullable": true
                     },
@@ -2657,11 +2897,10 @@
             },
             "OAuth2AuthorizationRequest": {
                 "title": "OAuth2 Authorization Request",
-                "description": "Authorization request parameters per RFC 6749 §4.1.1 and OpenID Connect Core §3.1.2.1",
+                "description": "Authorization request parameters per RFC 6749 §4.1.1 and OpenID Connect Core §3.1.2.1, plus the passwordless (response_type=otp) parameters",
                 "required": [
                     "response_type",
-                    "client_id",
-                    "redirect_uri"
+                    "client_id"
                 ],
                 "properties": {
                     "response_type": {
@@ -2673,7 +2912,7 @@
                         "type": "string"
                     },
                     "redirect_uri": {
-                        "description": "Redirect URI",
+                        "description": "Redirect URI. Required, except with response_type=otp and send=code.",
                         "type": "string",
                         "format": "uri"
                     },
@@ -2694,7 +2933,7 @@
                         ]
                     },
                     "access_type": {
-                        "description": "Indicates whether your application needs to access an API when the user is not present at the browser. This parameter defaults to online. If your application needs to refresh access tokens when the user is not present at the browser, then use offline. This will result in your application obtaining a refresh token the first time your application exchanges an authorization code for a user.",
+                        "description": "Indicates whether your application needs to access an API when the user is not present at the browser. This parameter defaults to online. If your application needs to refresh access tokens when the user is not present at the browser, then use offline. This will result in your application obtaining a refresh token the first time your application exchanges an authorization code for a user. The OpenID Connect alternative is the offline_access scope with prompt=consent; access_type=offline together with the offline_access scope is rejected.",
                         "type": "string",
                         "enum": [
                             "online",
@@ -2736,6 +2975,77 @@
                     },
                     "tenant": {
                         "description": "Tenant identifier",
+                        "type": "string"
+                    },
+                    "nonce": {
+                        "description": "Value bound to the ID token to mitigate replay attacks. Required with response_type=otp, and with scope openid unless response_type is code.",
+                        "type": "string"
+                    },
+                    "prompt": {
+                        "description": "OpenID Connect (scope openid). Space-delimited list of: none (no user interaction; fails if login or consent is needed; cannot be combined with other values), login (the user must sign in again), consent (show the consent screen; required with the offline_access scope), select_account (show the account chooser).",
+                        "type": "string",
+                        "example": "login consent"
+                    },
+                    "max_age": {
+                        "description": "OpenID Connect (scope openid). Maximum seconds since the user last signed in; an older session, or one restored from a remember-me cookie, must sign in again. Defaults to the client default_max_age.",
+                        "type": "integer",
+                        "minimum": 0
+                    },
+                    "login_hint": {
+                        "description": "OpenID Connect (scope openid). Email, or user id, of the user the request is for. Pre-fills the login, skips the account chooser, and pins the request to that user: it cannot be switched to another account.",
+                        "type": "string"
+                    },
+                    "id_token_hint": {
+                        "description": "OpenID Connect (scope openid). ID token (JWS or JWE) previously issued to this client, identifying the user the request is for. Pins the request to that user: it cannot be switched to another account.",
+                        "type": "string"
+                    },
+                    "otp_login_hint": {
+                        "description": "OpenID Connect (scope openid). One-time code that signs the user given in login_hint in without the login page. Sent together with login_hint.",
+                        "type": "string"
+                    },
+                    "provider": {
+                        "description": "OpenID Connect (scope openid). Third-party identity provider to send the user to instead of the login page. It must be enabled for the tenant (see third_party_identity_providers in the discovery document). Ignored with prompt=select_account, unless login_hint or id_token_hint names the user.",
+                        "type": "string",
+                        "enum": [
+                            "facebook",
+                            "linkedin",
+                            "apple",
+                            "okta",
+                            "lfid"
+                        ]
+                    },
+                    "ui_locales": {
+                        "description": "OpenID Connect (scope openid). Accepted for compatibility; the server does not use it.",
+                        "type": "string"
+                    },
+                    "acr_values": {
+                        "description": "OpenID Connect (scope openid). Accepted for compatibility; the server does not use it.",
+                        "type": "string"
+                    },
+                    "connection": {
+                        "description": "Passwordless (response_type=otp), required. Where the one-time code goes: email, sms, or inline (returned in the response body; only for a resource server client allowed to act for this client, authenticated with its own credentials).",
+                        "type": "string",
+                        "enum": [
+                            "email",
+                            "sms",
+                            "inline"
+                        ]
+                    },
+                    "send": {
+                        "description": "Passwordless (response_type=otp), required. code sends the one-time code; link sends a sign-in link and needs redirect_uri.",
+                        "type": "string",
+                        "enum": [
+                            "code",
+                            "link"
+                        ]
+                    },
+                    "email": {
+                        "description": "Passwordless (response_type=otp). Required with connection=email.",
+                        "type": "string",
+                        "format": "email"
+                    },
+                    "phone_number": {
+                        "description": "Passwordless (response_type=otp). Required with connection=sms.",
                         "type": "string"
                     }
                 },
