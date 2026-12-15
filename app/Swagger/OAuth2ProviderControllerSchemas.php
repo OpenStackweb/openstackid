@@ -14,7 +14,7 @@ use OpenApi\Attributes as OA;
         new OA\Property(property: 'access_token', type: 'string', description: 'The access token issued by the authorization server'),
         new OA\Property(property: 'token_type', type: 'string', description: 'The type of the token (typically Bearer)', example: 'Bearer'),
         new OA\Property(property: 'expires_in', type: 'integer', description: 'Lifetime of the access token in seconds', example: 3600),
-        new OA\Property(property: 'refresh_token', type: 'string', description: 'Refresh token (only if access_type=offline)', nullable: true),
+        new OA\Property(property: 'refresh_token', type: 'string', description: 'Refresh token. Issued when the client has refresh tokens enabled (web application, native or PKCE client) and the request asked for offline access (access_type=offline, or the offline_access scope), on the first consent or when consent was forced (approval_prompt=force or prompt=consent).', nullable: true),
         new OA\Property(property: 'scope', type: 'string', description: 'Space-delimited list of granted scopes'),
         new OA\Property(property: 'id_token', type: 'string', description: 'ID token JWT (only for OpenID Connect flows with openid scope)', nullable: true),
     ]
