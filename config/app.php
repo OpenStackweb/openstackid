@@ -238,6 +238,9 @@ return [
     'tenant_favicon' => env('TENANT_FAV_ICON_URL', '/assets/img/favicon-32x32.png'),
     'help_email' => env('HELP_EMAIL', 'support@openstack.org'),
     'code_of_conduct_link' => env("CODE_OF_CONDUCT_LINK","https://www.openstack.org/legal/community-code-of-conduct"),
+    // Optional: the sign up page links the terms and the privacy policy only when they are set.
+    'terms_of_service_url' => env('TERMS_OF_SERVICE_URL', ''),
+    'privacy_policy_url' => env('PRIVACY_POLICY_URL', ''),
     'app_info' => env("APP_INFO_TEXT"),
     "homepage_info" => env("APP_HOME_PAGE_INFO_TEXT", "Once you\'re signed in, you can manage your trusted sites, change your settings and more."),
     "show_public_profile_show_photo" => env('SHOW_PUBLIC_PROFILE_SHOW_PHOTO_CHECKBOX', true),

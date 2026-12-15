@@ -9,7 +9,7 @@ export class RegisterPage {
   readonly passwordConfirmInput: Locator;
   readonly codeOfConductCheckbox: Locator;
   readonly submitButton: Locator;
-  // MUI FormHelperText error messages (not CSS-module classes, so not hashed)
+  // Field error messages (marked with data-field-error, since CSS-module classes are hashed)
   readonly errorContainer: Locator;
   // SweetAlert2 popup shown for server-side errors (e.g. duplicate email)
   readonly swalPopup: Locator;
@@ -23,7 +23,7 @@ export class RegisterPage {
     this.passwordConfirmInput = page.locator('[name="password_confirmation"]');
     this.codeOfConductCheckbox = page.locator('[name="agree_code_of_conduct"]');
     this.submitButton = page.locator('button[type="submit"]');
-    this.errorContainer = page.locator('p.MuiFormHelperText-root.Mui-error').first();
+    this.errorContainer = page.locator('[data-field-error]').first();
     this.swalPopup = page.locator('.swal2-popup');
   }
 
@@ -31,10 +31,10 @@ export class RegisterPage {
     await this.page.goto('/auth/register');
   }
 
-  // MUI Select does not render a native <select>; click the visible button then the option.
+  // The country is a type-ahead (MUI Autocomplete): open it, then pick the option by ISO code.
   async selectCountry(countryCode: string) {
-    await this.page.getByRole('button', { name: 'Select a country' }).click();
-    await this.page.locator(`[data-value="${countryCode}"]`).click();
+    await this.page.locator('#country_iso_code').click();
+    await this.page.locator(`[role="option"] [data-value="${countryCode}"]`).click();
   }
 
   async register(data: {
