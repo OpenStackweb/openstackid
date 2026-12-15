@@ -128,7 +128,7 @@ final class UserLoginTurnstileTest extends BrowserKitTestCase
     private function seedSessionCounter(int $attempts): void
     {
         $this->getLoginPage();
-        $this->liveSession()->put(ILoginCaptchaGateService::SessionKey, $attempts);
+        $this->liveSession()->put(ILoginCaptchaGateService::FailedAttemptsSessionKey, $attempts);
     }
 
     private function fakeTurnstilePass(): void
@@ -288,7 +288,7 @@ final class UserLoginTurnstileTest extends BrowserKitTestCase
         ]);
 
         $this->assertFalse(
-            $this->liveSession()->has(ILoginCaptchaGateService::SessionKey),
+            $this->liveSession()->has(ILoginCaptchaGateService::FailedAttemptsSessionKey),
             'A correct password must clear the session counter'
         );
     }
@@ -303,7 +303,7 @@ final class UserLoginTurnstileTest extends BrowserKitTestCase
 
         // the lockout warning keeps using the account's own failed logins
         $this->assertSame($this->getTestUser()->getLoginFailedAttempt(), $this->liveSession()->get('login_attempts'));
-        $this->assertSame(1, $this->liveSession()->get('captcha_attempts'));
+        $this->assertSame(1, $this->liveSession()->get(ILoginCaptchaGateService::CaptchaAttemptsSessionKey));
     }
 
     public function testLoginScreenEmitsCaptchaConfigAfterAFailedLogin(): void

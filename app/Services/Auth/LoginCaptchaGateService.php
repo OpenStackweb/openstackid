@@ -12,9 +12,9 @@
  * limitations under the License.
  **/
 
+use App\Http\Utils\IUserIPHelperProvider;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\RateLimiter;
-use Illuminate\Support\Facades\Request;
 use Illuminate\Support\Facades\Session;
 
 /**
@@ -25,10 +25,20 @@ final class LoginCaptchaGateService implements ILoginCaptchaGateService
 {
     private const CacheKeyPrefix = 'login_captcha:';
 
+    /**
+     * @var IUserIPHelperProvider
+     */
+    private $ip_helper;
+
+    public function __construct(IUserIPHelperProvider $ip_helper)
+    {
+        $this->ip_helper = $ip_helper;
+    }
+
     public function getFailedAttempts(?string $username): int
     {
         $attempts = max(
-            (int)Session::get(self::SessionKey, 0),
+            (int)Session::get(self::FailedAttemptsSessionKey, 0),
             (int)RateLimiter::attempts($this->ipKey())
         );
 
@@ -44,8 +54,8 @@ final class LoginCaptchaGateService implements ILoginCaptchaGateService
     {
         $window_seconds = $this->windowSeconds();
 
-        $session_attempts = (int)Session::get(self::SessionKey, 0) + 1;
-        Session::put(self::SessionKey, $session_attempts);
+        $session_attempts = (int)Session::get(self::FailedAttemptsSessionKey, 0) + 1;
+        Session::put(self::FailedAttemptsSessionKey, $session_attempts);
 
         // RateLimiter::increment() is an atomic INCR on the cache store, and its window starts
         // at the first failure and does not slide (same as TwoFactorRateLimitService).
@@ -61,7 +71,7 @@ final class LoginCaptchaGateService implements ILoginCaptchaGateService
 
     public function clear(?string $username): void
     {
-        Session::forget(self::SessionKey);
+        Session::forget(self::FailedAttemptsSessionKey);
 
         $username_key = $this->usernameKey($username);
         if (!is_null($username_key)) {
@@ -76,11 +86,7 @@ final class LoginCaptchaGateService implements ILoginCaptchaGateService
 
     private function ipKey(): string
     {
-        $ip = LoginClientIpResolver::resolve(
-            Request::server('REMOTE_ADDR'),
-            Request::header('X-Forwarded-For')
-        );
-        return self::CacheKeyPrefix . 'ip:' . $ip;
+        return self::CacheKeyPrefix . 'ip:' . $this->ip_helper->getEdgeClientIpAddress();
     }
 
     /**

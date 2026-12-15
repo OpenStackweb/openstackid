@@ -312,10 +312,10 @@ final class UserController extends OpenIdController
         // After a failed POST, errorLogin() flashes the counters. On any other visit the form
         // still has to show the captcha when this session or this client IP is already at the
         // threshold, or the next submit would fail for a captcha the user was never shown.
-        if (!Session::has('captcha_attempts')) {
+        if (!Session::has(ILoginCaptchaGateService::CaptchaAttemptsSessionKey)) {
             $captcha_attempts = $this->login_captcha_gate_service->getFailedAttempts(null);
             if ($captcha_attempts > 0) {
-                Session::now('captcha_attempts', $captcha_attempts);
+                Session::now(ILoginCaptchaGateService::CaptchaAttemptsSessionKey, $captcha_attempts);
                 Session::now('max_login_attempts_2_show_captcha', $this->server_configuration_service->getConfigValue("MaxFailed.LoginAttempts.2ShowCaptcha"));
             }
         }
@@ -711,7 +711,7 @@ final class UserController extends OpenIdController
                             'max_login_attempts_2_show_captcha' => $max_login_attempts_2_show_captcha,
                             'max_login_failed_attempts' => $max_login_failed_attempts,
                             'login_attempts' => $login_attempts,
-                            'captcha_attempts' => $captcha_attempts,
+                            ILoginCaptchaGateService::CaptchaAttemptsSessionKey => $captcha_attempts,
                             'error_message' => $ex->getMessage(),
                             'user_fullname' => !is_null($user) ? $user->getFullName() : "",
                             'user_pic' => !is_null($user) ? $user->getPic(): "",
@@ -730,7 +730,7 @@ final class UserController extends OpenIdController
                 'max_login_attempts_2_show_captcha' => $max_login_attempts_2_show_captcha,
                 'max_login_failed_attempts'         => $max_login_failed_attempts,
                 'login_attempts'                    => $login_attempts,
-                'captcha_attempts'                  => $captcha_attempts,
+                ILoginCaptchaGateService::CaptchaAttemptsSessionKey => $captcha_attempts,
                 'validator'                         => $validator,
             ];
 
@@ -764,7 +764,7 @@ final class UserController extends OpenIdController
                 'max_login_attempts_2_show_captcha' => $max_login_attempts_2_show_captcha,
                 'max_login_failed_attempts'         => $max_login_failed_attempts,
                 'login_attempts'                    => $login_attempts,
-                'captcha_attempts'                  => $captcha_attempts,
+                ILoginCaptchaGateService::CaptchaAttemptsSessionKey => $captcha_attempts,
                 'username'                          => $username,
                 'error_message'                     => $ex1->getMessage(),
             ];

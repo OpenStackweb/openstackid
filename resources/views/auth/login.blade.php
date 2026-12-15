@@ -73,8 +73,8 @@
             config.loginAttempts = {{Session::get("login_attempts")}};
         @endif
 
-        @if(Session::has('captcha_attempts'))
-            config.captchaAttempts = {{ (int)Session::get("captcha_attempts") }};
+        @if(Session::has(\App\Services\Auth\ILoginCaptchaGateService::CaptchaAttemptsSessionKey))
+            config.captchaAttempts = {{ (int)Session::get(\App\Services\Auth\ILoginCaptchaGateService::CaptchaAttemptsSessionKey) }};
         @endif
 
         @if(Session::has('user_is_active'))

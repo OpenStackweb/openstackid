@@ -27,7 +27,16 @@
  */
 interface ILoginCaptchaGateService
 {
-    const SessionKey = 'captcha_failed_attempts';
+    /**
+     * This session's failed logins.
+     */
+    const FailedAttemptsSessionKey = 'captcha_failed_attempts';
+
+    /**
+     * Flashed for the login form: the count getFailedAttempts() returned, which decides whether
+     * it shows the captcha (login_attempts stays the account's own count, for the lockout warning).
+     */
+    const CaptchaAttemptsSessionKey = 'captcha_attempts';
 
     /**
      * @param string|null $username the submitted username, when there is one

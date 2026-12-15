@@ -19,4 +19,17 @@
 interface IUserIPHelperProvider
 {
     public function getCurrentUserIpAddress():string;
+
+    /**
+     * The client's address as the proxy in front of the app saw it, for limits keyed by the
+     * client: unlike getCurrentUserIpAddress(), a client cannot choose it.
+     *
+     * In every deployment the app sits behind proxies (the k8s gateway or the Cloudflare
+     * tunnel), so REMOTE_ADDR is a private address. The proxy that faced the client appends the
+     * client's address as the last X-Forwarded-For entry; the entries to its left come from the
+     * request, so only the last one is used. When REMOTE_ADDR is public there is no proxy and
+     * the header is ignored.
+     * @return string
+     */
+    public function getEdgeClientIpAddress(): string;
 }

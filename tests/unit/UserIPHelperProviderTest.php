@@ -13,15 +13,17 @@ namespace Tests\unit;
  * limitations under the License.
  **/
 
-use App\Services\Auth\LoginClientIpResolver;
+use App\Http\Utils\UserIPHelperProvider;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Facade;
 use PHPUnit\Framework\Attributes\DataProvider;
-use PHPUnit\Framework\TestCase;
+use Tests\TestCase;
 
 /**
- * Class LoginClientIpResolverTest
+ * Class UserIPHelperProviderTest
  * @package Tests\unit
  */
-final class LoginClientIpResolverTest extends TestCase
+final class UserIPHelperProviderTest extends TestCase
 {
     public static function requests(): array
     {
@@ -42,8 +44,29 @@ final class LoginClientIpResolverTest extends TestCase
     }
 
     #[DataProvider('requests')]
-    public function testResolvesTheAddressTheEdgeProxySaw(?string $remote_addr, ?string $forwarded_for, string $expected): void
+    public function testEdgeClientIpIsTheAddressTheEdgeProxySaw(string $remote_addr, ?string $forwarded_for, string $expected): void
     {
-        $this->assertSame($expected, LoginClientIpResolver::resolve($remote_addr, $forwarded_for));
+        $server = ['REMOTE_ADDR' => $remote_addr];
+        if (!is_null($forwarded_for)) {
+            $server['HTTP_X_FORWARDED_FOR'] = $forwarded_for;
+        }
+        $this->app->instance('request', Request::create('/auth/login', 'POST', [], [], [], $server));
+        Facade::clearResolvedInstance('request');
+
+        $this->assertSame($expected, (new UserIPHelperProvider())->getEdgeClientIpAddress());
+    }
+
+    public function testEdgeClientIpIgnoresTheClientIpHeader(): void
+    {
+        // getCurrentUserIpAddress() takes Client-IP first; a limit keyed by it can be dodged
+        // by sending a new value on every request
+        $this->app->instance('request', Request::create('/auth/login', 'POST', [], [], [], [
+            'REMOTE_ADDR'          => '10.130.0.50',
+            'HTTP_CLIENT_IP'       => '203.0.113.99',
+            'HTTP_X_FORWARDED_FOR' => '186.57.101.62',
+        ]));
+        Facade::clearResolvedInstance('request');
+
+        $this->assertSame('186.57.101.62', (new UserIPHelperProvider())->getEdgeClientIpAddress());
     }
 }
