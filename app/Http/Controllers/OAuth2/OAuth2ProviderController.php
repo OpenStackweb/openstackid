@@ -288,7 +288,7 @@ final class OAuth2ProviderController extends Controller
         path: '/oauth2/token/introspection',
         operationId: 'oauth2IntrospectToken',
         summary: 'OAuth2 Token Introspection Endpoint',
-        description: 'Validates and returns metadata about an access token per RFC 7662. Returns detailed information about the token including associated user data.',
+        description: 'Returns metadata about a valid access token: the client, scopes, audience, remaining lifetime and, for a token issued to a user, the user. Unlike RFC 7662, an expired, revoked or unknown token is answered with 400 and error=invalid_token, not with 200 and active=false.',
         tags: ['OAuth2 / OpenID Connect'],
         security: [['OAuth2ProviderClientBasic' => []], []],
         requestBody: new OA\RequestBody(
@@ -301,7 +301,7 @@ final class OAuth2ProviderController extends Controller
         ),
         responses: [
             new OA\Response(response: HttpResponse::HTTP_OK, description: 'Token introspection response', content: new OA\JsonContent(ref: '#/components/schemas/OAuth2IntrospectionResponse')),
-            new OA\Response(response: HttpResponse::HTTP_BAD_REQUEST, description: 'Introspection error', content: new OA\JsonContent(ref: '#/components/schemas/OAuth2ErrorResponse')),
+            new OA\Response(response: HttpResponse::HTTP_BAD_REQUEST, description: 'The token is expired, revoked or unknown (error=invalid_token), or the request or the client authentication is invalid', content: new OA\JsonContent(ref: '#/components/schemas/OAuth2ErrorResponse')),
         ]
     )]
     public function introspection()

@@ -41,14 +41,13 @@ class OAuth2ErrorResponseSchema
 #[OA\Schema(
     schema: 'OAuth2IntrospectionResponse',
     title: 'OAuth2 Token Introspection Response',
-    description: 'Token introspection response per RFC 7662',
+    description: 'Metadata of a valid access token. Unlike RFC 7662 there is no "active" field: an expired, revoked or unknown token is answered with 400 and error=invalid_token instead of 200. The user_* fields are present only when the token was issued to a user.',
     type: 'object',
-    required: ['active'],
+    required: ['access_token', 'client_id', 'application_type', 'token_type', 'scope', 'audience', 'expires_in'],
     properties: [
-        new OA\Property(property: 'active', type: 'boolean', description: 'Whether the token is active'),
         new OA\Property(property: 'access_token', type: 'string', description: 'The access token value'),
         new OA\Property(property: 'client_id', type: 'string', description: 'Client identifier'),
-        new OA\Property(property: 'application_type', type: 'string', description: 'Client application type', enum: ['WEB', 'NATIVE', 'JS']),
+        new OA\Property(property: 'application_type', type: 'string', description: 'Application type of the client the token was issued to', enum: ['WEB_APPLICATION', 'JS_CLIENT', 'SERVICE', 'NATIVE']),
         new OA\Property(property: 'token_type', type: 'string', description: 'Token type', example: 'Bearer'),
         new OA\Property(property: 'scope', type: 'string', description: 'Space-delimited scopes'),
         new OA\Property(property: 'audience', type: 'string', description: 'Token audience'),
@@ -67,8 +66,12 @@ class OAuth2ErrorResponseSchema
                 type: 'object',
                 properties: [
                     new OA\Property(property: 'id', type: 'integer'),
-                    new OA\Property(property: 'title', type: 'string'),
-                    new OA\Property(property: 'description', type: 'string'),
+                    new OA\Property(property: 'created_at', type: 'integer', description: 'Epoch seconds'),
+                    new OA\Property(property: 'updated_at', type: 'integer', description: 'Epoch seconds'),
+                    new OA\Property(property: 'name', type: 'string'),
+                    new OA\Property(property: 'slug', type: 'string'),
+                    new OA\Property(property: 'active', type: 'boolean'),
+                    new OA\Property(property: 'default', type: 'boolean'),
                 ]
             ),
             nullable: true
@@ -76,8 +79,8 @@ class OAuth2ErrorResponseSchema
         new OA\Property(property: 'user_email_verified', type: 'boolean', description: 'Whether the user email is verified', nullable: true),
         new OA\Property(property: 'user_language', type: 'string', description: 'User preferred language', nullable: true),
         new OA\Property(property: 'user_country', type: 'string', description: 'User country', nullable: true),
-        new OA\Property(property: 'allowed_return_uris', type: 'string', description: 'Space-delimited allowed return URIs'),
-        new OA\Property(property: 'allowed_origins', type: 'string', description: 'Space-delimited allowed origins'),
+        new OA\Property(property: 'allowed_return_uris', type: 'string', description: 'Space-delimited redirect URIs of the client. Omitted when the client has none.'),
+        new OA\Property(property: 'allowed_origins', type: 'string', description: 'Space-delimited allowed origins of the client. Omitted when the client has none.'),
     ]
 )]
 class OAuth2IntrospectionResponseSchema
