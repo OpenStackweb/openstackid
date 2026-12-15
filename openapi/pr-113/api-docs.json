@@ -1490,7 +1490,7 @@
                     "OAuth2 / OpenID Connect"
                 ],
                 "summary": "OAuth2 Token Revocation Endpoint",
-                "description": "Revokes an access token or refresh token per RFC 7009. The endpoint is idempotent — revoking a non-existent token returns success.",
+                "description": "Revokes an access token or refresh token per RFC 7009. It always answers 200: a token that does not exist, an invalid request and invalid client credentials are logged and answered with 200 as well, so the response does not tell whether anything was revoked.",
                 "operationId": "oauth2RevokeToken",
                 "requestBody": {
                     "description": "Token revocation parameters",
@@ -1505,17 +1505,7 @@
                 },
                 "responses": {
                     "200": {
-                        "description": "Token successfully revoked"
-                    },
-                    "400": {
-                        "description": "Revocation error",
-                        "content": {
-                            "application/json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/OAuth2ErrorResponse"
-                                }
-                            }
-                        }
+                        "description": "Request processed. Returned on success and on every error."
                     }
                 },
                 "security": [
