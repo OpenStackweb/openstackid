@@ -1344,9 +1344,7 @@
                     {
                         "OAuth2ProviderClientBasic": []
                     },
-                    {
-                        "OAuth2ProviderSecurity": []
-                    }
+                    {}
                 ]
             }
         },
@@ -1388,9 +1386,7 @@
                     {
                         "OAuth2ProviderClientBasic": []
                     },
-                    {
-                        "OAuth2ProviderSecurity": []
-                    }
+                    {}
                 ]
             }
         },
@@ -1439,9 +1435,7 @@
                     {
                         "OAuth2ProviderClientBasic": []
                     },
-                    {
-                        "OAuth2ProviderSecurity": []
-                    }
+                    {}
                 ]
             }
         },
@@ -2769,11 +2763,22 @@
                         "type": "string"
                     },
                     "client_id": {
-                        "description": "Client identifier (if not using HTTP Basic auth)",
+                        "description": "Client identifier. Sent in the body with client_secret_post, and alone by a public client with PKCE enabled (which can introspect only its own tokens). Omit when using HTTP Basic auth.",
                         "type": "string"
                     },
                     "client_secret": {
-                        "description": "Client secret (if not using HTTP Basic auth)",
+                        "description": "Client secret, for client_secret_post. Omit when using HTTP Basic auth or a client assertion.",
+                        "type": "string"
+                    },
+                    "client_assertion_type": {
+                        "description": "Client assertion type, for private_key_jwt and client_secret_jwt. Sent together with client_assertion.",
+                        "type": "string",
+                        "enum": [
+                            "urn:ietf:params:oauth:client-assertion-type:jwt-bearer"
+                        ]
+                    },
+                    "client_assertion": {
+                        "description": "Signed JWT that authenticates the client (private_key_jwt or client_secret_jwt). Sent together with client_assertion_type.",
                         "type": "string"
                     }
                 },
@@ -2812,11 +2817,22 @@
                         "format": "uri"
                     },
                     "client_id": {
-                        "description": "Client identifier (if not using HTTP Basic auth)",
+                        "description": "Client identifier. Sent in the body with client_secret_post, and alone by a public client with PKCE enabled. Omit when using HTTP Basic auth.",
                         "type": "string"
                     },
                     "client_secret": {
-                        "description": "Client secret (if not using HTTP Basic auth)",
+                        "description": "Client secret, for client_secret_post. Omit when using HTTP Basic auth or a client assertion.",
+                        "type": "string"
+                    },
+                    "client_assertion_type": {
+                        "description": "Client assertion type, for private_key_jwt and client_secret_jwt. Sent together with client_assertion.",
+                        "type": "string",
+                        "enum": [
+                            "urn:ietf:params:oauth:client-assertion-type:jwt-bearer"
+                        ]
+                    },
+                    "client_assertion": {
+                        "description": "Signed JWT that authenticates the client (private_key_jwt or client_secret_jwt). Sent together with client_assertion_type.",
                         "type": "string"
                     },
                     "refresh_token": {
@@ -2874,11 +2890,22 @@
                         ]
                     },
                     "client_id": {
-                        "description": "Client identifier (if not using HTTP Basic auth)",
+                        "description": "Client identifier. Sent in the body with client_secret_post, and alone by a public client with PKCE enabled. Omit when using HTTP Basic auth.",
                         "type": "string"
                     },
                     "client_secret": {
-                        "description": "Client secret (if not using HTTP Basic auth)",
+                        "description": "Client secret, for client_secret_post. Omit when using HTTP Basic auth or a client assertion.",
+                        "type": "string"
+                    },
+                    "client_assertion_type": {
+                        "description": "Client assertion type, for private_key_jwt and client_secret_jwt. Sent together with client_assertion.",
+                        "type": "string",
+                        "enum": [
+                            "urn:ietf:params:oauth:client-assertion-type:jwt-bearer"
+                        ]
+                    },
+                    "client_assertion": {
+                        "description": "Signed JWT that authenticates the client (private_key_jwt or client_secret_jwt). Sent together with client_assertion_type.",
                         "type": "string"
                     }
                 },
@@ -3246,19 +3273,9 @@
                     }
                 }
             },
-            "OAuth2ProviderSecurity": {
-                "type": "oauth2",
-                "description": "OAuth2 client credentials authentication for protocol endpoints (token, revoke, introspection)",
-                "flows": {
-                    "clientCredentials": {
-                        "tokenUrl": "http://localhost/oauth/token",
-                        "scopes": {}
-                    }
-                }
-            },
             "OAuth2ProviderClientBasic": {
                 "type": "http",
-                "description": "HTTP Basic authentication with OAuth2 client_id:client_secret (RFC 6749 §2.3.1).",
+                "description": "client_secret_basic: HTTP Basic authentication with OAuth2 client_id:client_secret (RFC 6749 §2.3.1). The token, revocation and introspection endpoints also accept client credentials in the form body instead: client_id and client_secret (client_secret_post), client_assertion_type and client_assertion (private_key_jwt, client_secret_jwt), or client_id alone for a public client with PKCE enabled.",
                 "scheme": "basic"
             },
             "OAuth2RocketChatSSOSecurity": {
