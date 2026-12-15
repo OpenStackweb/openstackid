@@ -2773,13 +2773,6 @@
                             "type": "string"
                         }
                     },
-                    "grant_types_supported": {
-                        "description": "Supported grant types",
-                        "type": "array",
-                        "items": {
-                            "type": "string"
-                        }
-                    },
                     "subject_types_supported": {
                         "description": "Supported subject types",
                         "type": "array",
@@ -2789,13 +2782,6 @@
                     },
                     "id_token_signing_alg_values_supported": {
                         "description": "Supported ID token signing algorithms",
-                        "type": "array",
-                        "items": {
-                            "type": "string"
-                        }
-                    },
-                    "code_challenge_methods_supported": {
-                        "description": "Supported PKCE code challenge methods",
                         "type": "array",
                         "items": {
                             "type": "string"
