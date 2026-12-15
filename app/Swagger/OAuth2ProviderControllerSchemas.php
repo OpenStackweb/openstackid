@@ -171,12 +171,6 @@ class JWKSResponseSchema
             items: new OA\Items(type: 'string')
         ),
         new OA\Property(
-            property: 'grant_types_supported',
-            type: 'array',
-            description: 'Supported grant types',
-            items: new OA\Items(type: 'string')
-        ),
-        new OA\Property(
             property: 'subject_types_supported',
             type: 'array',
             description: 'Supported subject types',
@@ -186,12 +180,6 @@ class JWKSResponseSchema
             property: 'id_token_signing_alg_values_supported',
             type: 'array',
             description: 'Supported ID token signing algorithms',
-            items: new OA\Items(type: 'string')
-        ),
-        new OA\Property(
-            property: 'code_challenge_methods_supported',
-            type: 'array',
-            description: 'Supported PKCE code challenge methods',
             items: new OA\Items(type: 'string')
         ),
     ]
