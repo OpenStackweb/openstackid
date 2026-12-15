@@ -1396,7 +1396,7 @@
                     "OAuth2 / OpenID Connect"
                 ],
                 "summary": "OAuth2 Token Introspection Endpoint",
-                "description": "Validates and returns metadata about an access token per RFC 7662. Returns detailed information about the token including associated user data.",
+                "description": "Returns metadata about a valid access token: the client, scopes, audience, remaining lifetime and, for a token issued to a user, the user. Unlike RFC 7662, an expired, revoked or unknown token is answered with 400 and error=invalid_token, not with 200 and active=false.",
                 "operationId": "oauth2IntrospectToken",
                 "requestBody": {
                     "description": "Token introspection parameters",
@@ -1421,7 +1421,7 @@
                         }
                     },
                     "400": {
-                        "description": "Introspection error",
+                        "description": "The token is expired, revoked or unknown (error=invalid_token), or the request or the client authentication is invalid",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -2291,15 +2291,17 @@
             },
             "OAuth2IntrospectionResponse": {
                 "title": "OAuth2 Token Introspection Response",
-                "description": "Token introspection response per RFC 7662",
+                "description": "Metadata of a valid access token. Unlike RFC 7662 there is no \"active\" field: an expired, revoked or unknown token is answered with 400 and error=invalid_token instead of 200. The user_* fields are present only when the token was issued to a user.",
                 "required": [
-                    "active"
+                    "access_token",
+                    "client_id",
+                    "application_type",
+                    "token_type",
+                    "scope",
+                    "audience",
+                    "expires_in"
                 ],
                 "properties": {
-                    "active": {
-                        "description": "Whether the token is active",
-                        "type": "boolean"
-                    },
                     "access_token": {
                         "description": "The access token value",
                         "type": "string"
@@ -2309,12 +2311,13 @@
                         "type": "string"
                     },
                     "application_type": {
-                        "description": "Client application type",
+                        "description": "Application type of the client the token was issued to",
                         "type": "string",
                         "enum": [
-                            "WEB",
-                            "NATIVE",
-                            "JS"
+                            "WEB_APPLICATION",
+                            "JS_CLIENT",
+                            "SERVICE",
+                            "NATIVE"
                         ]
                     },
                     "token_type": {
@@ -2373,11 +2376,25 @@
                                 "id": {
                                     "type": "integer"
                                 },
-                                "title": {
+                                "created_at": {
+                                    "description": "Epoch seconds",
+                                    "type": "integer"
+                                },
+                                "updated_at": {
+                                    "description": "Epoch seconds",
+                                    "type": "integer"
+                                },
+                                "name": {
                                     "type": "string"
                                 },
-                                "description": {
+                                "slug": {
                                     "type": "string"
+                                },
+                                "active": {
+                                    "type": "boolean"
+                                },
+                                "default": {
+                                    "type": "boolean"
                                 }
                             },
                             "type": "object"
@@ -2400,11 +2417,11 @@
                         "nullable": true
                     },
                     "allowed_return_uris": {
-                        "description": "Space-delimited allowed return URIs",
+                        "description": "Space-delimited redirect URIs of the client. Omitted when the client has none.",
                         "type": "string"
                     },
                     "allowed_origins": {
-                        "description": "Space-delimited allowed origins",
+                        "description": "Space-delimited allowed origins of the client. Omitted when the client has none.",
                         "type": "string"
                     }
                 },
