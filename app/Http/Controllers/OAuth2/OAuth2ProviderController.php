@@ -251,7 +251,7 @@ final class OAuth2ProviderController extends Controller
         path: '/oauth2/token/revoke',
         operationId: 'oauth2RevokeToken',
         summary: 'OAuth2 Token Revocation Endpoint',
-        description: 'Revokes an access token or refresh token per RFC 7009. The endpoint is idempotent — revoking a non-existent token returns success.',
+        description: 'Revokes an access token or refresh token per RFC 7009. It always answers 200: a token that does not exist, an invalid request and invalid client credentials are logged and answered with 200 as well, so the response does not tell whether anything was revoked.',
         tags: ['OAuth2 / OpenID Connect'],
         security: [['OAuth2ProviderClientBasic' => []], []],
         requestBody: new OA\RequestBody(
@@ -263,8 +263,7 @@ final class OAuth2ProviderController extends Controller
             )
         ),
         responses: [
-            new OA\Response(response: HttpResponse::HTTP_OK, description: 'Token successfully revoked'),
-            new OA\Response(response: HttpResponse::HTTP_BAD_REQUEST, description: 'Revocation error', content: new OA\JsonContent(ref: '#/components/schemas/OAuth2ErrorResponse')),
+            new OA\Response(response: HttpResponse::HTTP_OK, description: 'Request processed. Returned on success and on every error.'),
         ]
     )]
     public function revoke()
