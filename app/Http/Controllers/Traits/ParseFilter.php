@@ -13,7 +13,7 @@
  * limitations under the License.
  **/
 
-use App\Http\Utils\Filters\FiltersParams;
+use utils\FiltersParams;
 use utils\Filter;
 use utils\FilterParser;
 

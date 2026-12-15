@@ -1,10 +1,13 @@
 <?php namespace OAuth2;
+
+use libs\oauth2\IBaseResourceServerContext;
+
 /**
  * Interface IResourceServerContext
  * Current Request OAUTH2 security context
  * @package OAuth2
  */
-interface IResourceServerContext {
+interface IResourceServerContext extends IBaseResourceServerContext {
 
     const UserId = 'user_id';
     const UserFirstName = 'user_first_name';

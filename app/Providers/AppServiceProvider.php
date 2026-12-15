@@ -12,7 +12,8 @@
  * limitations under the License.
  **/
 
-use App\libs\Utils\TextUtils;
+use libs\utils\TextUtils;
+use App\ModelSerializers\SerializerRegistry;
 use App\Services\TurnstileClient;
 use Illuminate\Support\Facades\App;
 use Illuminate\Support\Facades\Config;
@@ -20,6 +21,7 @@ use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\ServiceProvider;
 use Illuminate\Support\Facades\Validator;
+use Libs\ModelSerializers\ISerializerRegistry;
 use models\exceptions\ValidationException;
 use RyanChandler\LaravelCloudflareTurnstile\Contracts\ClientInterface;
 use Sokil\IsoCodes\IsoCodesFactory;
@@ -150,5 +152,8 @@ class AppServiceProvider extends ServiceProvider
         $this->app->scoped(ClientInterface::class, function ($app) {
             return new TurnstileClient($app['config']->get('services.turnstile.secret'));
         });
+
+        // utils\PagingResponse (fntechgit/base-api-utils-lv) resolves the serializer registry from the container
+        $this->app->singleton(ISerializerRegistry::class, fn() => SerializerRegistry::getInstance());
     }
 }

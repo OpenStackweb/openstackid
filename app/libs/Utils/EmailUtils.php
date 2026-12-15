@@ -13,6 +13,8 @@
  * limitations under the License.
  **/
 
+use utils\PunnyCodeHelper;
+
 /**
  * Class EmailUtils
  * @package App\libs\Utils

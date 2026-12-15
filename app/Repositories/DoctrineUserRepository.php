@@ -12,7 +12,7 @@
  * limitations under the License.
  **/
 
-use App\libs\Utils\PunnyCodeHelper;
+use utils\PunnyCodeHelper;
 use Auth\Repositories\IUserRepository;
 use Auth\User;
 use utils\DoctrineFilterMapping;

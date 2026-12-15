@@ -29,6 +29,8 @@ use App\ModelSerializers\OAuth2\RefreshTokenSerializer;
 use App\ModelSerializers\OAuth2\ResourceServerSerializer;
 use App\ModelSerializers\OAuth2\ServerPrivateKeySerializer;
 use Illuminate\Support\Facades\App;
+use Libs\ModelSerializers\IModelSerializer;
+use Libs\ModelSerializers\ISerializerRegistry;
 use OAuth2\IResourceServerContext;
 use ReflectionClass;
 use App\ModelSerializers\OAuth2\ClientPublicKeySerializer;
@@ -36,7 +38,7 @@ use App\ModelSerializers\OAuth2\ClientPublicKeySerializer;
  * Class SerializerRegistry
  * @package App\ModelSerializers
  */
-final class SerializerRegistry
+final class SerializerRegistry implements ISerializerRegistry
 {
     /**
      * @var SerializerRegistry

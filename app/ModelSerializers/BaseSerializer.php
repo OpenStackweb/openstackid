@@ -12,6 +12,8 @@
  * limitations under the License.
  **/
 
+use Libs\ModelSerializers\AbstractSerializer;
+
 /**
  * Class BaseSerializer
  * @package App\ModelSerializers

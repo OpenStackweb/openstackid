@@ -1,5 +1,5 @@
 <?php
-use App\libs\Utils\Doctrine\EscapingQuoteStrategy;
+use Libs\Utils\Doctrine\EscapingQuoteStrategy;
 
 return [
 

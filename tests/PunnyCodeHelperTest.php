@@ -12,7 +12,7 @@
  * limitations under the License.
  **/
 
-use App\libs\Utils\PunnyCodeHelper;
+use utils\PunnyCodeHelper;
 
 
 /**

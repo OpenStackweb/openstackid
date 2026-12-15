@@ -12,7 +12,7 @@
  * limitations under the License.
  **/
 use App\Http\Controllers\APICRUDController;
-use App\Http\Utils\PagingConstants;
+use utils\PagingConstants;
 use App\libs\Auth\Repositories\IGroupRepository;
 use App\ModelSerializers\SerializerRegistry;
 use App\Services\Auth\IGroupService;

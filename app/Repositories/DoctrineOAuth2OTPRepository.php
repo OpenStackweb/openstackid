@@ -12,7 +12,7 @@
  * limitations under the License.
  **/
 use App\libs\OAuth2\Repositories\IOAuth2OTPRepository;
-use App\libs\Utils\PunnyCodeHelper;
+use utils\PunnyCodeHelper;
 use Models\OAuth2\Client;
 use Models\OAuth2\OAuth2OTP;
 /**

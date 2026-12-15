@@ -173,6 +173,7 @@ final class OAuth2UserRegistrationServiceApiTest extends OAuth2ProtectedApiTestC
         $content = $response->getContent();
         $response = json_decode($content);
         $this->assertTrue($response->first_name == $new_first_name);
+        $this->assertEquals('US', $response->country);
     }
 
     protected function getScopes()

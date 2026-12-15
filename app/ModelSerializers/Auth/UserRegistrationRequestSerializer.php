@@ -24,7 +24,7 @@ final class UserRegistrationRequestSerializer extends BaseSerializer
         'Email'      => 'email:json_string',
         'FirstName'  => 'first_name:json_string',
         'LastName'   => 'last_name:json_string',
-        'Country'    => 'country:json_string',
+        'CountryIsoCode' => 'country:json_string',
         'Hash'       => 'hash:json_string',
     ];
 
