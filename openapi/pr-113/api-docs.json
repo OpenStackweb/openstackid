@@ -1441,7 +1441,7 @@
                     "OAuth2 / OpenID Connect"
                 ],
                 "summary": "OAuth2 Token Endpoint",
-                "description": "Issues access tokens. Supports authorization_code, client_credentials, password, refresh_token, and passwordless grant types.",
+                "description": "Issues access tokens. Supports the authorization_code, client_credentials, refresh_token and passwordless grant types; any other grant_type, including password, is answered with 400 and error=invalid_grant.",
                 "operationId": "oauth2Token",
                 "requestBody": {
                     "description": "Token request parameters",
@@ -3119,15 +3119,13 @@
                 ],
                 "properties": {
                     "grant_type": {
-                        "description": "OAuth2 grant type",
+                        "description": "OAuth2 grant type. The implicit and hybrid flows have no token request of their own: they get tokens from /oauth2/auth, and a hybrid flow exchanges its code here with authorization_code.",
                         "type": "string",
                         "enum": [
                             "authorization_code",
                             "client_credentials",
-                            "implicit",
                             "refresh_token",
-                            "passwordless",
-                            "hybrid"
+                            "passwordless"
                         ]
                     },
                     "code": {
