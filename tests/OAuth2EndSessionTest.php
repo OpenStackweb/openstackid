@@ -14,7 +14,6 @@
 
 use Auth\User;
 use Illuminate\Support\Facades\Auth;
-use Illuminate\Support\Facades\Config;
 use LaravelDoctrine\ORM\Facades\EntityManager;
 use Models\OAuth2\Client;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -110,7 +109,7 @@ final class OAuth2EndSessionTest extends OpenStackIDBaseTestCase
     private function idTokenClaims(Client $client, User $user): array
     {
         return [
-            'iss' => 'https://' . parse_url(Config::get('app.url'), PHP_URL_HOST),
+            'iss' => 'https://' . parse_url($this->baseUrl, PHP_URL_HOST),
             'sub' => (string)$user->getId(),
             'aud' => $client->getClientId(),
             'iat' => time(),
