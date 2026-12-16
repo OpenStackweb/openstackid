@@ -27,7 +27,9 @@ use App\Services\Auth\RecoveryCodesBatch;
 use Auth\Repositories\IUserRepository;
 use Auth\User;
 use Exception;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request as LaravelRequest;
+use Symfony\Component\HttpFoundation\Response as HttpResponse;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Cookie;
@@ -283,6 +285,30 @@ final class UserApiController extends APICRUDController
             return $this->error403();
 
         return $this->update(Auth::user()->getId());
+    }
+
+    /**
+     * Changing the signed-in user's own password rotates the session, and with it the CSRF
+     * token (UserService::update()): the page was rendered with the old one, so the new one
+     * rides along, like the login response does, for the calls that follow on the same page.
+     * @param $id
+     * @return \Illuminate\Http\JsonResponse|mixed
+     */
+    public function update($id)
+    {
+        $response = parent::update($id);
+
+        if ($response instanceof JsonResponse
+            && $response->getStatusCode() === HttpResponse::HTTP_CREATED
+            && !empty(request()->input('password'))
+            && Auth::check()
+            && intval($id) === Auth::user()->getId()) {
+            $data = $response->getData(true);
+            if (is_array($data))
+                $response->setData(array_merge($data, ['csrf_token' => csrf_token()]));
+        }
+
+        return $response;
     }
 
     /**

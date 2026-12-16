@@ -315,10 +315,11 @@ final class UserService extends AbstractService implements IUserService
     public function update(int $id, array $payload): IEntity
     {
         $password_changed = false;
+        $own_session = false;
         $two_factor_change = null;
         $acting_admin = null;
 
-        $user = $this->tx_service->transaction(function () use ($id, $payload, &$password_changed, &$two_factor_change, &$acting_admin) {
+        $user = $this->tx_service->transaction(function () use ($id, $payload, &$password_changed, &$own_session, &$two_factor_change, &$acting_admin) {
 
             $user = $this->repository->getById($id);
 
@@ -328,6 +329,9 @@ final class UserService extends AbstractService implements IUserService
             $former_email = $user->getEmail();
             $former_password = $user->getPassword();
             $current_user = !empty($this->server_ctx->getCurrentUserId()) ? $this->repository->getById($this->server_ctx->getCurrentUserId()) : Auth::user();
+            // the session to rotate on a password change is the signed-in user's own: an
+            // administrator who sets another user's password keeps (and must keep using) theirs
+            $own_session = !is_null($current_user) && $current_user->getId() == $user->getId();
             $should_ask_4_cur_password_validation = !(!is_null($current_user) &&
                     $user->getId() != $current_user->getId() && // is not the same user as current user
                     ($current_user->isAdmin() || $current_user->isSuperAdmin()) && // current user should be admin
@@ -447,7 +451,10 @@ final class UserService extends AbstractService implements IUserService
         });
 
         if ($password_changed) {
-            Session::regenerate();
+            // Session::regenerate() also rotates the CSRF token: PUT users/me returns the new
+            // one (UserApiController::update) so the page can switch to it
+            if ($own_session)
+                Session::regenerate();
             Event::dispatch(new UserPasswordResetSuccessful($user->getId()));
         }
 
