@@ -74,6 +74,11 @@ class WelcomeNewUserEmailFnViewTest extends BrowserKitTestCase
         // Step 2 — profile
         $this->assertStringContainsString('Complete your profile', $html);
         $this->assertStringContainsString('Open profile', $html);
+        // The button must point at the signed profile link, not an empty href
+        $this->assertNotEmpty($mailable->profile_link);
+        $this->assertStringContainsString('/auth/profile-link', $mailable->profile_link);
+        $this->assertStringContainsString('signature=', $mailable->profile_link);
+        $this->assertStringContainsString(sprintf('href="%s"', $mailable->profile_link), $html);
         // Disclaimer and footer
         $this->assertStringContainsString('You stay in control', $html);
         $this->assertStringContainsString(Config::get('app.help_email'), $html);
