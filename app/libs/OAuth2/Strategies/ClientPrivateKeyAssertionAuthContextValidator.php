@@ -72,7 +72,8 @@ final class ClientPrivateKeyAssertionAuthContextValidator extends ClientAssertio
                 $key->isActive() &&
                 !$key->isExpired() &&
                 $key->getUse() === JSONWebKeyPublicKeyUseValues::Signature &&
-                $key->getAlg()->getName() === $alg
+                // there is no algorithm for a key saved with "none"
+                $key->getAlg()?->getName() === $alg
             )
                 return $key->toJWK();
         }

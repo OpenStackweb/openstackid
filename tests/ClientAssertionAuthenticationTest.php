@@ -83,6 +83,22 @@ final class ClientAssertionAuthenticationTest extends BrowserKitTestCase
         $this->assertClientRejected($this->requestToken($this->assertion('key-1', $with_kid)));
     }
 
+    public static function otherAlgorithms(): array
+    {
+        return [
+            'another algorithm'             => [JSONWebSignatureAndEncryptionAlgorithms::RS512],
+            'none, the default of the form' => [JSONWebSignatureAndEncryptionAlgorithms::None],
+        ];
+    }
+
+    #[DataProvider('otherAlgorithms')]
+    public function testKeySavedWithAnotherAlgorithmIsRejected(string $alg): void
+    {
+        $this->addKey($this->privateKeyJwtClient(), 'key-1', '-1 day', '+1 day', $alg);
+
+        $this->assertClientRejected($this->requestToken($this->assertion('key-1')));
+    }
+
     public function testExpiredKeyIsRejectedWhenItsReplacementIsActive(): void
     {
         $client = $this->privateKeyJwtClient();
@@ -218,7 +234,13 @@ final class ClientAssertionAuthenticationTest extends BrowserKitTestCase
         return $client;
     }
 
-    private function addKey(Client $client, string $name, string $valid_from, string $valid_to): void
+    private function addKey(
+        Client $client,
+        string $name,
+        string $valid_from,
+        string $valid_to,
+        string $alg = JSONWebSignatureAndEncryptionAlgorithms::RS256
+    ): void
     {
         $utc = new DateTimeZone('UTC');
         $client->addPublicKey(ClientPublicKey::buildFromPEM(
@@ -226,7 +248,7 @@ final class ClientAssertionAuthenticationTest extends BrowserKitTestCase
             JSONWebKeyTypes::RSA,
             JSONWebKeyPublicKeyUseValues::Signature,
             self::$public_keys[$name],
-            JSONWebSignatureAndEncryptionAlgorithms::RS256,
+            $alg,
             true,
             new DateTime($valid_from, $utc),
             new DateTime($valid_to, $utc)
