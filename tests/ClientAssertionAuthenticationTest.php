@@ -27,7 +27,8 @@ use OAuth2\OAuth2Protocol;
 use PHPUnit\Framework\Attributes\DataProvider;
 /**
  * Client authentication at the token endpoint with a signed assertion (private_key_jwt and
- * client_secret_jwt): the validity dates of the key and the single use of each assertion.
+ * client_secret_jwt): the validity dates of the key, the single use of each assertion, and the
+ * ways in which other libraries write it.
  *
  * The assertions are signed with openssl and not with JOSE4PHP, the library that verifies them.
  *
@@ -150,6 +151,86 @@ final class ClientAssertionAuthenticationTest extends BrowserKitTestCase
         $this->assertClientRejected($this->requestToken($forged));
 
         $this->assertTokenIssued($this->requestToken($this->assertion('key-1', true, ['jti' => 'same-jti'])));
+    }
+
+    public static function waysToWriteAnAssertion(): array
+    {
+        $header = ['alg', 'typ', 'kid'];
+        $claims = ['iss', 'sub', 'aud', 'iat', 'exp', 'jti'];
+        return [
+            'jti before iat'      => [$header, ['iss', 'sub', 'aud', 'jti', 'iat', 'exp']],
+            'jti first'           => [$header, ['jti', 'exp', 'aud', 'iat', 'sub', 'iss']],
+            'kid before typ'      => [['alg', 'kid', 'typ'], $claims],
+            'without typ'         => [['alg', 'kid'], $claims],
+            'escaped slashes'     => [$header, $claims, 0],
+            'line breaks'         => [$header, $claims, JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRINT],
+        ];
+    }
+
+    /**
+     * Each library writes the header and the claims in its own order and format.
+     */
+    #[DataProvider('waysToWriteAnAssertion')]
+    public function testAssertionGetsATokenHoweverItIsWritten(
+        array $header_names,
+        array $claim_names,
+        int $json_flags = JSON_UNESCAPED_SLASHES
+    ): void
+    {
+        $this->addKey($this->privateKeyJwtClient(), 'key-1', '-1 day', '+1 day');
+
+        $header    = ['alg' => 'RS256', 'typ' => 'JWT', 'kid' => 'key-1'];
+        $claims    = $this->claims();
+        $assertion = $this->sign(self::encode(
+            array_map(fn($name) => $header[$name], array_combine($header_names, $header_names)),
+            array_map(fn($name) => $claims[$name], array_combine($claim_names, $claim_names)),
+            $json_flags
+        ), 'key-1');
+
+        $this->assertTokenIssued($this->requestToken($assertion));
+        $this->assertClientRejected($this->requestToken($assertion));
+    }
+
+    public function testAssertionChangedAfterSigningItIsRejected(): void
+    {
+        $this->addKey($this->privateKeyJwtClient(), 'key-1', '-1 day', '+1 day');
+
+        $header    = ['alg' => 'RS256', 'typ' => 'JWT', 'kid' => 'key-1'];
+        $claims    = $this->claims();
+        $assertion = $this->sign(self::encode($header, $claims), 'key-1');
+        $signature = substr($assertion, strrpos($assertion, '.'));
+
+        foreach ([
+            'another exp'               => self::encode($header, ['exp' => $claims['exp'] + 60] + $claims),
+            'same claims, other order'  => self::encode($header, array_reverse($claims, true)),
+            'one more header parameter' => self::encode($header + ['x' => 1], $claims),
+        ] as $change => $input) {
+            $response = $this->requestToken($input . $signature);
+            $this->assertObjectNotHasProperty('access_token', $response, $change);
+            $this->assertClientRejected($response);
+        }
+
+        $this->assertTokenIssued($this->requestToken($assertion));
+    }
+
+    public static function clocksAheadOfOurs(): array
+    {
+        return [
+            '10 seconds' => [10, true],
+            '60 seconds' => [60, false],
+            '10 minutes' => [600, false],
+        ];
+    }
+
+    #[DataProvider('clocksAheadOfOurs')]
+    public function testClockOfTheClientCanOnlyBeAFewSecondsAhead(int $seconds, bool $accepted): void
+    {
+        $this->addKey($this->privateKeyJwtClient(), 'key-1', '-1 day', '+1 day');
+
+        $now      = time() + $seconds;
+        $response = $this->requestToken($this->assertion('key-1', true, ['iat' => $now, 'exp' => $now + 60]));
+
+        $accepted ? $this->assertTokenIssued($response) : $this->assertClientRejected($response);
     }
 
     public static function badAssertions(): array
@@ -279,16 +360,23 @@ final class ClientAssertionAuthenticationTest extends BrowserKitTestCase
      */
     private function assertion(string $signed_with, bool $with_kid = true, array $claims = [], ?string $kid = null): string
     {
-        $input = $this->signingInput('RS256', $with_kid ? ($kid ?? $signed_with) : null, $claims);
-        openssl_sign($input, $signature, self::$private_keys[$signed_with], OPENSSL_ALGO_SHA256);
+        return $this->sign($this->signingInput('RS256', $with_kid ? ($kid ?? $signed_with) : null, $claims), $signed_with);
+    }
+
+    private function sign(string $input, string $key_name): string
+    {
+        openssl_sign($input, $signature, self::$private_keys[$key_name], OPENSSL_ALGO_SHA256);
         return $input . '.' . self::base64Url($signature);
     }
 
     private function signingInput(string $alg, ?string $kid, array $claims): string
     {
-        $header = array_filter(['alg' => $alg, 'typ' => 'JWT', 'kid' => $kid]);
-        // JOSE4PHP only verifies the claims in this order
-        $claims = array_filter(array_merge([
+        return self::encode(array_filter(['alg' => $alg, 'typ' => 'JWT', 'kid' => $kid]), $this->claims($claims));
+    }
+
+    private function claims(array $claims = []): array
+    {
+        return array_filter(array_merge([
             'iss' => self::ServiceClientId,
             'sub' => self::ServiceClientId,
             'aud' => URL::action('OAuth2\OAuth2ProviderController@token'),
@@ -296,9 +384,11 @@ final class ClientAssertionAuthenticationTest extends BrowserKitTestCase
             'exp' => time() + 60,
             'jti' => bin2hex(random_bytes(16)),
         ], $claims), fn($value) => !is_null($value));
+    }
 
-        return self::base64Url(json_encode($header, JSON_UNESCAPED_SLASHES)) . '.' .
-            self::base64Url(json_encode($claims, JSON_UNESCAPED_SLASHES));
+    private static function encode(array $header, array $claims, int $json_flags = JSON_UNESCAPED_SLASHES): string
+    {
+        return self::base64Url(json_encode($header, $json_flags)) . '.' . self::base64Url(json_encode($claims, $json_flags));
     }
 
     private static function base64Url(string $bytes): string
