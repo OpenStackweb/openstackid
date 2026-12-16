@@ -194,6 +194,68 @@ class AdminApiCsrfTest extends BrowserKitTestCase
         $this->assertNotSame($secret, EntityManager::getRepository(Client::class)->find($id)->getClientSecret());
     }
 
+    // a password change rotates the session, and with it the CSRF token
+
+    private function passwordPayload(User $user, array $extra = []): array
+    {
+        return array_merge([
+            'first_name'            => $user->getFirstName(),
+            'last_name'             => $user->getLastName(),
+            'email'                 => $user->getEmail(),
+            'password'              => 'NewP@ssw0rd!99',
+            'password_confirmation' => 'NewP@ssw0rd!99',
+        ], $extra);
+    }
+
+    public function testOwnPasswordChangeReturnsTheFreshToken(): void
+    {
+        $this->call('PUT', '/admin/api/v1/users/me', $this->passwordPayload($this->admin, ['current_password' => '1Qaz2wsx!9']), [], [], $this->csrfHeaders());
+
+        $this->assertResponseStatus(201);
+        $fresh = json_decode($this->response->getContent(), true)['csrf_token'] ?? null;
+        $this->assertNotEmpty($fresh);
+        $this->assertNotSame(self::TOKEN, $fresh);
+
+        // the token the page was rendered with is stale from here on ...
+        $this->call('DELETE', '/admin/api/v1/users/me/tokens', [], [], [], $this->csrfHeaders());
+        $this->assertResponseStatus(419);
+
+        // ... and the returned one works
+        $this->call('DELETE', '/admin/api/v1/users/me/tokens', [], [], [], ['HTTP_X-CSRF-TOKEN' => $fresh]);
+        $this->assertResponseStatus(204);
+    }
+
+    public function testUpdateMeWithoutPasswordKeepsTheToken(): void
+    {
+        $this->call('PUT', '/admin/api/v1/users/me', [
+            'first_name' => $this->admin->getFirstName(),
+            'last_name'  => $this->admin->getLastName(),
+            'email'      => $this->admin->getEmail(),
+        ], [], [], $this->csrfHeaders());
+
+        $this->assertResponseStatus(201);
+        $this->assertArrayNotHasKey('csrf_token', json_decode($this->response->getContent(), true));
+
+        $this->call('DELETE', '/admin/api/v1/users/me/tokens', [], [], [], $this->csrfHeaders());
+        $this->assertResponseStatus(204);
+    }
+
+    public function testSettingAnotherUsersPasswordKeepsTheAdminsToken(): void
+    {
+        $target = $this->targetUser();
+        $uid = $target->getId();
+
+        // the seeded target is itself an administrator, so the service asks for its current password
+        $this->call('PUT', "/admin/api/v1/users/{$uid}", $this->passwordPayload($target, ['current_password' => '1Qaz2wsx!9']), [], [], $this->csrfHeaders());
+
+        $this->assertResponseStatus(201);
+        $this->assertArrayNotHasKey('csrf_token', json_decode($this->response->getContent(), true));
+
+        // the administrator's session is not the one that changed: the page token still works
+        $this->call('PUT', "/admin/api/v1/users/{$uid}/locked", [], [], [], $this->csrfHeaders());
+        $this->assertResponseStatus(201);
+    }
+
     // reads and the public pages are not affected
 
     public function testReadsDoNotNeedAToken(): void
