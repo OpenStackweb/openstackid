@@ -35,6 +35,11 @@ final class ClientAuthContextValidatorFactoryProvider extends ServiceProvider
             (
                 App::make(\OAuth2\Services\IClientJWKSetReader::class)
             );
+
+            ClientAuthContextValidatorFactory::setCacheService
+            (
+                App::make(\Utils\Services\ICacheService::class)
+            );
         });
 
     }

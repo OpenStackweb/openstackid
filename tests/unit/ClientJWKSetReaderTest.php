@@ -45,6 +45,7 @@ use PHPUnit\Framework\TestCase;
 use Psr\Log\NullLogger;
 use Services\OAuth2\HttpIClientJWKSetReader;
 use Utils\Db\ITransactionService;
+use Utils\Services\ICacheService;
 use utils\json_types\StringOrURI;
 
 /**
@@ -335,9 +336,44 @@ class ClientJWKSetReaderTest extends TestCase
         $this->assertFalse($this->validateAssertion($this->signedAssertion(self::$sig_private_pem, self::SigKid), '/not-found'));
     }
 
-    private function validateAssertion(string $assertion, string $route): bool
+    public function testPrivateKeyJwtUsesTheJwksUriWhenTheStoredKeyIsInactive(): void
     {
-        $client = $this->clientAt($route);
+        $assertion = $this->signedAssertion(self::$sig_private_pem, self::SigKid);
+
+        $this->assertTrue($this->validateAssertion($assertion, '/json', $this->inactiveStoredKey()));
+        $this->assertFalse($this->validateAssertion($assertion, '/not-found', $this->inactiveStoredKey()));
+    }
+
+    /**
+     * an assertion is accepted until 180 seconds after its iat, its jti has to be remembered for longer
+     */
+    public function testUsedJtiOutlivesItsAssertion(): void
+    {
+        $cache_service = Mockery::mock(ICacheService::class);
+        $cache_service->shouldReceive('addSingleValue')
+            ->once()
+            ->with(Mockery::type('string'), Mockery::any(), Mockery::on(fn(int $ttl) => $ttl > 180))
+            ->andReturn(1);
+
+        $this->assertTrue($this->validateAssertion(
+            $this->signedAssertion(self::$sig_private_pem, self::SigKid), '/json', null, $cache_service
+        ));
+    }
+
+    private function validateAssertion
+    (
+        string $assertion,
+        string $route,
+        ?IClientPublicKey $stored_key = null,
+        ?ICacheService $cache_service = null
+    ): bool
+    {
+        if (is_null($cache_service)) {
+            $cache_service = Mockery::mock(ICacheService::class);
+            $cache_service->shouldReceive('addSingleValue')->andReturn(1);
+        }
+
+        $client = $this->clientAt($route, $stored_key);
         $client->shouldReceive('getTokenEndpointAuthInfo')->andReturn(new TokenEndpointAuthInfo(
             OAuth2Protocol::TokenEndpoint_AuthMethod_PrivateKeyJwt,
             DigitalSignatures_MACs_Registry::getInstance()->get('RS256')
@@ -349,6 +385,7 @@ class ClientJWKSetReaderTest extends TestCase
         $validator = new ClientPrivateKeyAssertionAuthContextValidator();
         $validator->setTokenEndpointUrl(self::TokenEndpoint);
         $validator->setJWKSetReader(new HttpIClientJWKSetReader());
+        $validator->setCacheService($cache_service);
 
         return $validator->validate($context);
     }

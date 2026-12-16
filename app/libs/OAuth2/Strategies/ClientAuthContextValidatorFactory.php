@@ -16,6 +16,7 @@ use OAuth2\Models\ClientAuthenticationContext;
 use OAuth2\OAuth2Protocol;
 use OAuth2\Services\IClientJWKSetReader;
 use Illuminate\Support\Facades\Log;
+use Utils\Services\ICacheService;
 /**
  * Class ClientAuthContextValidatorFactory
  * @package OAuth2\Strategies
@@ -33,6 +34,11 @@ final class ClientAuthContextValidatorFactory
     static private $jwks_reader;
 
     /**
+     * @var ICacheService
+     */
+    static private $cache_service;
+
+    /**
      * @param string $token_endpoint_url
      */
     static public function setTokenEndpointUrl($token_endpoint_url)
@@ -46,6 +52,14 @@ final class ClientAuthContextValidatorFactory
     static public function setJWKSetReader(IClientJWKSetReader $jwks_reader)
     {
         self::$jwks_reader = $jwks_reader;
+    }
+
+    /**
+     * @param ICacheService $cache_service
+     */
+    static public function setCacheService(ICacheService $cache_service)
+    {
+        self::$cache_service = $cache_service;
     }
 
     /**
@@ -73,6 +87,7 @@ final class ClientAuthContextValidatorFactory
             {
                 $validator =  new ClientSharedSecretAssertionAuthContextValidator;
                 $validator->setTokenEndpointUrl(self::$token_endpoint_url);
+                $validator->setCacheService(self::$cache_service);
                 return $validator;
             }
             break;
@@ -81,6 +96,7 @@ final class ClientAuthContextValidatorFactory
                 $validator = new ClientPrivateKeyAssertionAuthContextValidator;
                 $validator->setTokenEndpointUrl(self::$token_endpoint_url);
                 $validator->setJWKSetReader(self::$jwks_reader );
+                $validator->setCacheService(self::$cache_service);
                 return $validator;
             }
             break;

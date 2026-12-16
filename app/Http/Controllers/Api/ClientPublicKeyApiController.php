@@ -14,6 +14,7 @@
  **/
 
 use App\Http\Controllers\GetAllTrait;
+use Models\OAuth2\ClientPublicKey;
 use OAuth2\Services\IClientPublicKeyService;
 use utils\Filter;
 use utils\FilterElement;
@@ -79,7 +80,11 @@ final class ClientPublicKeyApiController extends AsymmetricKeyApiController
      */
     public function _update($owner_id, $public_key_id)
     {
-        return $this->update($public_key_id);
+        if(!$this->isKeyOf($owner_id, $public_key_id))
+            return $this->error404(['message' => 'public key not found.']);
+
+        // not $this->update(): it calls _update(), which is this method
+        return parent::_update($public_key_id, $this->getUpdatePayload());
     }
 
     /**
@@ -89,7 +94,22 @@ final class ClientPublicKeyApiController extends AsymmetricKeyApiController
      */
     public function _delete($owner_id, $public_key_id)
     {
+        if(!$this->isKeyOf($owner_id, $public_key_id))
+            return $this->error404(['message' => 'public key not found.']);
+
         return $this->delete($public_key_id);
+    }
+
+    /**
+     * the route middleware only checks that the user can edit the client $owner_id
+     * @param int $owner_id
+     * @param int $public_key_id
+     * @return bool
+     */
+    private function isKeyOf($owner_id, $public_key_id): bool
+    {
+        $public_key = $this->repository->getById(intval($public_key_id));
+        return $public_key instanceof ClientPublicKey && $public_key->getOwner()->getId() === intval($owner_id);
     }
 
     /**

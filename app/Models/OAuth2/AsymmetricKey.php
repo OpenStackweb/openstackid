@@ -176,12 +176,12 @@ abstract class AsymmetricKey extends BaseEntity implements IAsymmetricKey
 
     /**
      * checks validity range with now
-     * @return bool
+     * @return bool true when now is outside of the validity range, before it starts included
      */
     public function isExpired()
     {
         $now = new DateTime();
-        return ( $this->valid_from <= $now && $this->valid_to >= $now);
+        return $now < $this->valid_from || $now > $this->valid_to;
     }
 
 

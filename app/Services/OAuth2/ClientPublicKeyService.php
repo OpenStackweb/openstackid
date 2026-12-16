@@ -89,12 +89,16 @@ final class ClientPublicKeyService extends AsymmetricKeyService implements IClie
                 throw new ValidationException('public key identifier (kid) already exists!.');
             }
 
+            $valid_from = new DateTime($params['valid_from']);
+            // it is a date without time: the key can be used until the end of that day
+            $valid_to   = (new DateTime($params['valid_to']))->setTime(23, 59, 59);
+
             $old_key_active = $client->getCurrentPublicKeyByTypeUseAlgAndRange(
                 trim($params['type']),
                 trim($params['usage']),
-                trim($params['usage']),
-                new DateTime($params['valid_to']),
-                new DateTime($params['valid_from'])
+                trim($params['alg']),
+                $valid_to,
+                $valid_from
             );
 
             $public_key = ClientPublicKey::buildFromPEM
@@ -105,8 +109,8 @@ final class ClientPublicKeyService extends AsymmetricKeyService implements IClie
                 $params['pem_content'],
                 $params['alg'],
                 $old_key_active ? false : $params['active'],
-                new DateTime($params['valid_from']),
-                new DateTime($params['valid_to'])
+                $valid_from,
+                $valid_to
             );
 
             $client->addPublicKey($public_key);

@@ -1130,12 +1130,11 @@ class Client extends BaseEntity implements IClient
      * @param string $alg
      * @param $valid_from
      * @param $valid_to
-     * @return IClientPublicKey|null
+     * @return IClientPublicKey|null any of the matching keys, a client can have more than one
      */
     public function getCurrentPublicKeyByTypeUseAlgAndRange(string $type, string $use, string $alg, $valid_from, $valid_to)
     {
-        try {
-            $query = $this->createQuery("SELECT k from Models\OAuth2\ClientPublicKey k 
+        $query = $this->createQuery("SELECT k from Models\OAuth2\ClientPublicKey k 
         JOIN k.owner c 
         WHERE 
         c.id = :client_id AND 
@@ -1147,18 +1146,15 @@ class Client extends BaseEntity implements IClient
         k.valid_to >= :valid_to
         ");
 
-            return $query
-                ->setParameter('client_id', $this->getIdentifier())
-                ->setParameter('use', trim($use))
-                ->setParameter('alg', trim($alg))
-                ->setParameter('type', trim($type))
-                ->setParameter('valid_from', $valid_from)
-                ->setParameter('valid_to', $valid_to)
-                ->getSingleResult();
-        }
-        catch (Exception $ex){
-            return null;
-        }
+        return $query
+            ->setParameter('client_id', $this->getIdentifier())
+            ->setParameter('use', trim($use))
+            ->setParameter('alg', trim($alg))
+            ->setParameter('type', trim($type))
+            ->setParameter('valid_from', $valid_from)
+            ->setParameter('valid_to', $valid_to)
+            ->setMaxResults(1)
+            ->getOneOrNullResult();
     }
 
     /**
