@@ -15,6 +15,7 @@ use App\libs\Auth\Models\IGroupSlugs;
 use App\Http\Middleware\VerifyCsrfToken;
 use Auth\Group;
 use Auth\User;
+use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Session;
 use LaravelDoctrine\ORM\Facades\EntityManager;
@@ -43,6 +44,9 @@ class AdminApiCsrfTest extends BrowserKitTestCase
 
         // enforce CSRF even though the app runs as APP_ENV=testing
         $this->app->bind(VerifyCsrfToken::class, EnforcedVerifyCsrfToken::class);
+
+        // the `clients` routes sit behind the OAUTH2 Console gate, which is closed when no group is configured
+        Config::set('oauth2.console_allowed_groups', [IGroupSlugs::SuperAdminGroup]);
 
         $this->admin = EntityManager::getRepository(User::class)->findOneBy(['identifier' => 'sebastian.marcet']);
         $this->be($this->admin);
