@@ -457,6 +457,16 @@ final class UserService extends AbstractService implements IUserService
             }
         }
 
+        // The after commit work above (the drained spam re-classification and the verification email) runs
+        // transactions of its own, and DoctrineTransactionService closes and resets the entity manager on any
+        // exception, even a retryable one that succeeds on the retry. Their failures are swallowed, but $user and
+        // $acting_admin would stay bound to the old manager: the 2FA step below would then persist the stale user
+        // as a new one (or not find it) after the profile change is already committed. When the manager was not
+        // reset this returns the same managed instances.
+        $user = $this->repository->getById($user->getId());
+        if (!is_null($acting_admin))
+            $acting_admin = $this->repository->getById($acting_admin->getId());
+
         if ($password_changed) {
             // Session::regenerate() also rotates the CSRF token: PUT users/me returns the new
             // one (UserApiController::update) so the page can switch to it
