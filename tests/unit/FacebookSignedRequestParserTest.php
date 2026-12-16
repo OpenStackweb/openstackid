@@ -25,6 +25,11 @@ final class FacebookSignedRequestParserTest extends TestCase
     private function buildSignedRequest(array $payload, string $secret, string $algorithm = 'HMAC-SHA256'): string
     {
         $payload['algorithm'] = $algorithm;
+        return $this->sign($payload, $secret);
+    }
+
+    private function sign(array $payload, string $secret): string
+    {
         $encoded_payload = $this->base64UrlEncode(json_encode($payload));
         $sig = hash_hmac('sha256', $encoded_payload, $secret, true);
         $encoded_sig = $this->base64UrlEncode($sig);
@@ -105,5 +110,31 @@ final class FacebookSignedRequestParserTest extends TestCase
         $sr = $this->buildSignedRequest(['user_id' => '218471'], self::Secret);
 
         $this->assertNull(FacebookSignedRequestParser::parse($sr, ''));
+    }
+
+    public function testNonStringAlgorithmReturnsNullInsteadOfThrowing(): void
+    {
+        // the payload is decoded before the signature is checked, so this
+        // must not need a valid signature to be rejected cleanly
+        $sr = $this->sign(['user_id' => '218471', 'algorithm' => ['HMAC-SHA256']], 'not-the-app-secret');
+
+        $this->assertNull(FacebookSignedRequestParser::parse($sr, self::Secret));
+    }
+
+    public function testNonScalarUserIdReturnsNull(): void
+    {
+        $sr = $this->sign(['user_id' => ['218471'], 'algorithm' => 'HMAC-SHA256'], self::Secret);
+
+        $this->assertNull(FacebookSignedRequestParser::parse($sr, self::Secret));
+    }
+
+    public function testIntegerUserIdIsReturnedAsString(): void
+    {
+        $sr = $this->sign(['user_id' => 218471, 'algorithm' => 'HMAC-SHA256'], self::Secret);
+
+        $data = FacebookSignedRequestParser::parse($sr, self::Secret);
+
+        $this->assertIsArray($data);
+        $this->assertSame('218471', $data['user_id']);
     }
 }

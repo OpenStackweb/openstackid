@@ -383,21 +383,21 @@ class User extends BaseEntity
     private $pic;
 
     /**
-     * @var string
+     * @var string|null
      */
-    #[ORM\Column(name: 'external_id', type: 'string')]
+    #[ORM\Column(name: 'external_id', type: 'string', nullable: true)]
     private $external_id;
 
     /**
-     * @var string
+     * @var string|null
      */
-    #[ORM\Column(name: 'external_provider', type: 'string')]
+    #[ORM\Column(name: 'external_provider', type: 'string', nullable: true)]
     private $external_provider;
 
     /**
-     * @var string
+     * @var string|null
      */
-    #[ORM\Column(name: 'external_pic', type: 'string')]
+    #[ORM\Column(name: 'external_pic', type: 'string', nullable: true)]
     private $external_pic;
 
     // relations
@@ -2239,7 +2239,7 @@ SQL;
     }
 
     /**
-     * @return string
+     * @return string|null
      */
     public function getExternalProvider(): ?string
     {
@@ -2255,7 +2255,7 @@ SQL;
     }
 
     /**
-     * @return string
+     * @return string|null
      */
     public function getExternalPic(): ?string
     {

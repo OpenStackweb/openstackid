@@ -39,13 +39,22 @@ final class FacebookSignedRequestParser
         $data = json_decode(self::base64UrlDecode($payload), true);
 
         if (!is_array($data)) return null;
-        if (strtoupper($data['algorithm'] ?? '') !== 'HMAC-SHA256') return null;
-        if (empty($data['user_id'])) return null;
+
+        // the payload is attacker-controlled until the signature is checked:
+        // type-check before using string functions on it
+        $algorithm = $data['algorithm'] ?? null;
+        if (!is_string($algorithm) || strtoupper($algorithm) !== 'HMAC-SHA256') return null;
+
+        $user_id = $data['user_id'] ?? null;
+        if (!is_string($user_id) && !is_int($user_id)) return null;
+        $user_id = (string)$user_id;
+        if ($user_id === '') return null;
 
         $expected_sig = hash_hmac('sha256', $payload, $secret, true);
 
         if (!hash_equals($expected_sig, $sig)) return null;
 
+        $data['user_id'] = $user_id;
         return $data;
     }
 

@@ -56,6 +56,16 @@ final class FacebookDataDeletionController extends Controller
         }
 
         $secret = Config::get('services.facebook.client_secret');
+
+        if (!is_string($secret) || $secret === '') {
+            // server misconfiguration, not a bad request: without the app
+            // secret no signed_request can be verified
+            Log::error("FacebookDataDeletionController::handle services.facebook.client_secret is not configured");
+            return response()->json([
+                'error' => ['code' => 'server_error', 'message' => 'Unable to process the request.']
+            ], 500);
+        }
+
         $data = FacebookSignedRequestParser::parse($signed_request, $secret);
 
         if (is_null($data)) {
@@ -65,7 +75,7 @@ final class FacebookDataDeletionController extends Controller
             ], 400);
         }
 
-        $result = $this->service->processDeletionRequest((string)$data['user_id']);
+        $result = $this->service->processDeletionRequest($data['user_id']);
 
         return response()->json([
             'url' => $result['url'],

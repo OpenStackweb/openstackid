@@ -37,6 +37,7 @@ final class FacebookDataDeletionBackfillCommandTest extends BrowserKitTestCase
         $user = $user_repository->findOneBy(["identifier" => 'sebastian.marcet']);
         $user->setExternalId($asid);
         $user->setExternalProvider('facebook');
+        $user->setExternalPic('https://graph.facebook.com/pic.jpg');
         EntityManager::persist($user);
         EntityManager::flush();
         return $user;
@@ -63,6 +64,8 @@ final class FacebookDataDeletionBackfillCommandTest extends BrowserKitTestCase
 
         $reloaded = EntityManager::getRepository(User::class)->getById($user->getId());
         $this->assertNull($reloaded->getExternalId());
+        $this->assertNull($reloaded->getExternalProvider());
+        $this->assertNull($reloaded->getExternalPic());
 
         $matched_row = DB::table('facebook_deletion_requests')->where('external_id', $matched_asid)->first();
         $this->assertSame('completed', $matched_row->status);
@@ -89,13 +92,13 @@ final class FacebookDataDeletionBackfillCommandTest extends BrowserKitTestCase
 
     public function testDoesNotLogExternalId(): void
     {
-        Log::spy();
+        $log = Log::spy();
         $asid = '555000444';
         $csv_path = $this->writeCsvFixture([$asid]);
 
         Artisan::call(self::Command, ['path' => $csv_path]);
 
-        Log::shouldNotHaveReceived('debug', function (string $message) use ($asid) {
+        $log->shouldNotHaveReceived('debug', function (string $message) use ($asid) {
             return str_contains($message, $asid);
         });
 

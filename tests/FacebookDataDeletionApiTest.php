@@ -61,6 +61,8 @@ final class FacebookDataDeletionApiTest extends BrowserKitTestCase
     {
         $asid = '218471001';
         $user = $this->linkSeededUserToFacebook($asid);
+        $email = $user->getEmail();
+        $identifier = $user->getIdentifier();
         $sr = $this->buildSignedRequest($asid);
 
         $response = $this->post(self::CallbackUri, ['signed_request' => $sr]);
@@ -74,6 +76,9 @@ final class FacebookDataDeletionApiTest extends BrowserKitTestCase
         $this->assertNull($reloaded->getExternalId());
         $this->assertNull($reloaded->getExternalProvider());
         $this->assertNull($reloaded->getExternalPic());
+        // only the Facebook link is removed; the account itself survives
+        $this->assertSame($email, $reloaded->getEmail());
+        $this->assertSame($identifier, $reloaded->getIdentifier());
 
         $row = DB::table('facebook_deletion_requests')->where('external_id', $asid)->first();
         $this->assertNotNull($row);
@@ -125,9 +130,32 @@ final class FacebookDataDeletionApiTest extends BrowserKitTestCase
 
     public function testArraySignedRequestReturns400InsteadOf500(): void
     {
-        $response = $this->post(self::CallbackUri, ['signed_request' => ['a', 'b']]);
+        $this->post(self::CallbackUri, ['signed_request' => ['a', 'b']]);
 
         $this->assertResponseStatus(400);
+    }
+
+    public function testNonStringAlgorithmInUnsignedPayloadReturns400InsteadOf500(): void
+    {
+        $payload = $this->base64UrlEncode(json_encode(['algorithm' => ['HMAC-SHA256'], 'user_id' => '218471']));
+
+        $this->post(self::CallbackUri, ['signed_request' => 'AAAA.' . $payload]);
+
+        $this->assertResponseStatus(400);
+    }
+
+    public function testMissingAppSecretReturns500AndProcessesNothing(): void
+    {
+        $asid = '218471004';
+        $sr = $this->buildSignedRequest($asid);
+        Config::set('services.facebook.client_secret', null);
+
+        $response = $this->post(self::CallbackUri, ['signed_request' => $sr]);
+
+        $this->assertResponseStatus(500);
+        $json = json_decode($response->response->getContent(), true);
+        $this->assertSame('server_error', $json['error']['code']);
+        $this->assertSame(0, DB::table('facebook_deletion_requests')->where('external_id', $asid)->count());
     }
 
     public function testStatusPageForUnknownCodeReturns404(): void
@@ -140,6 +168,7 @@ final class FacebookDataDeletionApiTest extends BrowserKitTestCase
     public function testDuplicateSubmissionIsIdempotent(): void
     {
         $asid = '218471003';
+        $user = $this->linkSeededUserToFacebook($asid);
         $sr = $this->buildSignedRequest($asid);
 
         $first = $this->post(self::CallbackUri, ['signed_request' => $sr]);
@@ -151,7 +180,14 @@ final class FacebookDataDeletionApiTest extends BrowserKitTestCase
         $this->assertResponseStatus(200);
         $this->assertSame($first_json['confirmation_code'], $second_json['confirmation_code']);
 
-        $count = DB::table('facebook_deletion_requests')->where('external_id', $asid)->count();
-        $this->assertSame(1, $count);
+        $rows = DB::table('facebook_deletion_requests')->where('external_id', $asid)->get();
+        $this->assertCount(1, $rows);
+        $this->assertSame('completed', $rows[0]->status);
+        $this->assertSame($user->getId(), $rows[0]->user_id);
+
+        $reloaded = EntityManager::getRepository(User::class)->getById($user->getId());
+        $this->assertNull($reloaded->getExternalId());
+        $this->assertNull($reloaded->getExternalProvider());
+        $this->assertNull($reloaded->getExternalPic());
     }
 }
