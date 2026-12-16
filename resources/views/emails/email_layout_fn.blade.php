@@ -96,6 +96,7 @@
 <body style="word-spacing:normal;background-color:#fafbfc;">
 <div style="background-color:#fafbfc;padding:20px 12px;">
     {{-- FN layout: logo inside the card, rounded bordered card, no outer padding so footer rows sit flush with the card edge --}}
+    <!--[if mso | IE]><table align="center" border="0" cellpadding="0" cellspacing="0" role="presentation" style="width:600px;" width="600" bgcolor="#ffffff"><tr><td style="line-height:0px;font-size:0px;mso-line-height-rule:exactly;"><![endif]-->
     <div style="margin:0px auto;max-width:600px;background:#ffffff;background-color:#ffffff;border:1px solid #E5E4DE;border-radius:12px;overflow:hidden;">
         <table align="center" border="0" cellpadding="0" cellspacing="0" role="presentation" style="width:100%;">
             <tbody>
@@ -124,6 +125,7 @@
             </tbody>
         </table>
     </div>
+    <!--[if mso | IE]></td></tr></table><![endif]-->
 </div>
 </body>
 </html>
