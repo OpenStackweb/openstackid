@@ -7,16 +7,15 @@ use OpenApi\Attributes as OA;
 #[OA\Schema(
     schema: 'OAuth2TokenResponse',
     title: 'OAuth2 Token Response',
-    description: 'Successful token response per RFC 6749 §5.1',
+    description: 'Successful token response per RFC 6749 §5.1. access_token, token_type and expires_in are always present, except when a hybrid flow exchanges an authorization code obtained with response_type=code id_token: no access token is issued and the response carries id_token only.',
     type: 'object',
-    required: ['access_token', 'token_type'],
     properties: [
         new OA\Property(property: 'access_token', type: 'string', description: 'The access token issued by the authorization server'),
         new OA\Property(property: 'token_type', type: 'string', description: 'The type of the token (typically Bearer)', example: 'Bearer'),
         new OA\Property(property: 'expires_in', type: 'integer', description: 'Lifetime of the access token in seconds', example: 3600),
         new OA\Property(property: 'refresh_token', type: 'string', description: 'Refresh token. Issued when the client has refresh tokens enabled (web application, native or PKCE client) and the request asked for offline access (access_type=offline, or the offline_access scope), on the first consent or when consent was forced (approval_prompt=force or prompt=consent).', nullable: true),
         new OA\Property(property: 'scope', type: 'string', description: 'Space-delimited list of granted scopes'),
-        new OA\Property(property: 'id_token', type: 'string', description: 'ID token JWT (only for OpenID Connect flows with openid scope)', nullable: true),
+        new OA\Property(property: 'id_token', type: 'string', description: 'ID token JWT. Issued by the passwordless grant, and by the authorization_code grant when the code was obtained with the openid scope.', nullable: true),
     ]
 )]
 class OAuth2TokenResponseSchema
@@ -182,6 +181,58 @@ class JWKSResponseSchema
             description: 'Supported ID token signing algorithms',
             items: new OA\Items(type: 'string')
         ),
+        new OA\Property(property: 'end_session_endpoint', type: 'string', format: 'uri', description: 'End session (RP-initiated logout) endpoint URL'),
+        new OA\Property(property: 'check_session_iframe', type: 'string', format: 'uri', description: 'Check session iframe URL (OpenID Connect Session Management)'),
+        new OA\Property(
+            property: 'claims_supported',
+            type: 'array',
+            description: 'Claims the server can return',
+            items: new OA\Items(type: 'string')
+        ),
+        new OA\Property(
+            property: 'id_token_encryption_alg_values_supported',
+            type: 'array',
+            description: 'Supported ID token encryption algorithms (alg)',
+            items: new OA\Items(type: 'string')
+        ),
+        new OA\Property(
+            property: 'id_token_encryption_enc_values_supported',
+            type: 'array',
+            description: 'Supported ID token encryption content algorithms (enc)',
+            items: new OA\Items(type: 'string')
+        ),
+        new OA\Property(
+            property: 'userinfo_signing_alg_values_supported',
+            type: 'array',
+            description: 'Supported UserInfo signing algorithms',
+            items: new OA\Items(type: 'string')
+        ),
+        new OA\Property(
+            property: 'userinfo_encryption_alg_values_supported',
+            type: 'array',
+            description: 'Supported UserInfo encryption algorithms. The server lists the alg and the enc values together here, and sends no userinfo_encryption_enc_values_supported.',
+            items: new OA\Items(type: 'string')
+        ),
+        new OA\Property(
+            property: 'token_endpoint_auth_methods_supported',
+            type: 'array',
+            description: 'Client authentication methods accepted by the token, revocation and introspection endpoints',
+            items: new OA\Items(type: 'string')
+        ),
+        new OA\Property(
+            property: 'display_values_supported',
+            type: 'array',
+            description: 'Supported values of the display parameter',
+            items: new OA\Items(type: 'string')
+        ),
+        new OA\Property(
+            property: 'third_party_identity_providers',
+            type: 'array',
+            description: 'Third-party identity providers enabled on this server, usable as the provider parameter of /oauth2/auth. The key is absent when none is enabled.',
+            items: new OA\Items(type: 'string')
+        ),
+        new OA\Property(property: 'allows_native_auth', type: 'boolean', description: 'Server flag set by AUTH_ALLOWS_NATIVE_AUTH_CONFIG (default true)'),
+        new OA\Property(property: 'allows_otp_auth', type: 'boolean', description: 'Server flag set by AUTH_ALLOWS_OTP_AUTH (default true): whether passwordless sign-in with a one-time code is offered'),
     ]
 )]
 class OpenIDDiscoveryResponseSchema

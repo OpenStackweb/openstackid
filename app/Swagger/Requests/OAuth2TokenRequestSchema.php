@@ -21,11 +21,9 @@ use OpenApi\Attributes as OA;
         new OA\Property(property: 'client_assertion', type: 'string', description: 'Signed JWT that authenticates the client (private_key_jwt or client_secret_jwt). Sent together with client_assertion_type.'),
         new OA\Property(property: 'refresh_token', type: 'string', description: 'Refresh token (refresh_token grant)'),
         new OA\Property(property: 'scope', type: 'string', description: 'Space-delimited scopes'),
-        new OA\Property(property: 'audience', type: 'string', description: 'Target audience (client_credentials grant)'),
-        new OA\Property(property: 'connection', type: 'string', description: 'Connection type (passwordless grant)', enum: ['sms', 'email']),
+        new OA\Property(property: 'connection', type: 'string', description: 'Connection the one-time code was sent through (passwordless grant). The request validator also accepts sms, but no SMS code can be issued, so only email can be redeemed.', enum: ['email']),
         new OA\Property(property: 'otp', type: 'string', description: 'One-time password code (passwordless grant)'),
         new OA\Property(property: 'email', type: 'string', description: 'Email address (passwordless grant, connection=email)'),
-        new OA\Property(property: 'phone_number', type: 'string', description: 'Phone number (passwordless grant, connection=sms)'),
     ]
 )]
 class OAuth2TokenRequestSchema

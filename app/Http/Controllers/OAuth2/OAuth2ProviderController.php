@@ -85,16 +85,16 @@ final class OAuth2ProviderController extends Controller
         description: 'Initiates an OAuth2 authorization flow. Supports Authorization Code, Implicit, Hybrid, and OpenID Connect flows. Per RFC 6749 §3.1, GET is required.',
         tags: ['OAuth2 / OpenID Connect'],
         parameters: [
-            new OA\Parameter(name: 'response_type', in: 'query', required: true, description: 'The OAuth 2.0 specification allows for registration of space-separated response_type parameter values. If a Response Type contains one of more space characters (%20), it is compared as a space-delimited list of values in which the order of values does not matter. Possible values are: code, token, id_token, otp, none. The "none" value cannot be used with any other response type value.', schema: new OA\Schema(type: 'string')),
+            new OA\Parameter(name: 'response_type', in: 'query', required: true, description: 'The OAuth 2.0 specification allows for registration of space-separated response_type parameter values. If a Response Type contains one of more space characters (%20), it is compared as a space-delimited list of values in which the order of values does not matter. Possible values are: code, token, id_token and otp.', schema: new OA\Schema(type: 'string')),
             new OA\Parameter(name: 'client_id', in: 'query', required: true, description: 'OAuth2 client identifier', schema: new OA\Schema(type: 'string')),
-            new OA\Parameter(name: 'redirect_uri', in: 'query', required: false, description: 'Redirect URI. Required, except with response_type=otp and send=code.', schema: new OA\Schema(type: 'string', format: 'uri')),
-            new OA\Parameter(name: 'scope', in: 'query', required: false, description: 'Space-delimited scopes', schema: new OA\Schema(type: 'string')),
+            new OA\Parameter(name: 'redirect_uri', in: 'query', required: false, description: 'Redirect URI. Required, except with response_type=otp.', schema: new OA\Schema(type: 'string', format: 'uri')),
+            new OA\Parameter(name: 'scope', in: 'query', required: true, description: 'Space-delimited scopes. Required: an empty scope, or one the client is not allowed, is rejected.', schema: new OA\Schema(type: 'string')),
             new OA\Parameter(name: 'state', in: 'query', required: false, description: 'Opaque state parameter', schema: new OA\Schema(type: 'string')),
             new OA\Parameter(name: 'approval_prompt', in: 'query', required: false, description: 'Indicates whether the user should be re-prompted for consent. The default is auto, so a given user should only see the consent page for a given set of scopes the first time through the sequence. If the value is force, then the user sees a consent page even if they previously gave consent to your application for a given set of scopes.', schema: new OA\Schema(type: 'string', enum: ['auto', 'force'])),
             new OA\Parameter(name: 'access_type', in: 'query', required: false, description: 'Indicates whether your application needs to access an API when the user is not present at the browser. This parameter defaults to online. If your application needs to refresh access tokens when the user is not present at the browser, then use offline. This will result in your application obtaining a refresh token the first time your application exchanges an authorization code for a user. The OpenID Connect alternative is the offline_access scope with prompt=consent; access_type=offline together with the offline_access scope is rejected.', schema: new OA\Schema(type: 'string', enum: ['online', 'offline'])),
             new OA\Parameter(name: 'response_mode', in: 'query', required: false, description: 'OPTIONAL. Informs the Authorization Server of the mechanism to be used for returning Authorization Response parameters from the Authorization Endpoint. This use of this parameter is NOT RECOMMENDED with a value that specifies the same Response Mode as the default Response Mode for the Response Type used.\nThe default Response Mode for the OAuth 2.0 code Response Type is the query encoding. For purposes of this specification, the default Response Mode for the OAuth 2.0 token Response Type is the fragment encoding.', schema: new OA\Schema(type: 'string', enum: ['query', 'fragment', 'form_post', 'direct'])),
             new OA\Parameter(name: 'code_challenge', in: 'query', required: false, description: 'PKCE code challenge', schema: new OA\Schema(type: 'string')),
-            new OA\Parameter(name: 'code_challenge_method', in: 'query', required: false, description: 'Optional. PKCE challenge method', schema: new OA\Schema(type: 'string', enum: ['plain', 'S256'])),
+            new OA\Parameter(name: 'code_challenge_method', in: 'query', required: false, description: 'PKCE challenge method. Required when code_challenge is sent.', schema: new OA\Schema(type: 'string', enum: ['plain', 'S256'])),
             new OA\Parameter(name: 'display', in: 'query', required: false, description: 'UI display preference (OIDC)', schema: new OA\Schema(type: 'string', enum: ['page', 'popup', 'touch', 'wap', 'native'])),
             new OA\Parameter(name: 'tenant', in: 'query', required: false, description: 'Tenant identifier', schema: new OA\Schema(type: 'string')),
             new OA\Parameter(name: 'nonce', in: 'query', required: false, description: 'Value bound to the ID token to mitigate replay attacks. Required with response_type=otp, and with scope openid unless response_type is code.', schema: new OA\Schema(type: 'string')),
@@ -106,15 +106,14 @@ final class OAuth2ProviderController extends Controller
             new OA\Parameter(name: 'provider', in: 'query', required: false, description: 'OpenID Connect (scope openid). Third-party identity provider to send the user to instead of the login page. It must be enabled for the tenant (see third_party_identity_providers in the discovery document). Ignored with prompt=select_account, unless login_hint or id_token_hint names the user.', schema: new OA\Schema(type: 'string', enum: ['facebook', 'linkedin', 'apple', 'okta', 'lfid'])),
             new OA\Parameter(name: 'ui_locales', in: 'query', required: false, description: 'OpenID Connect (scope openid). Accepted for compatibility; the server does not use it.', schema: new OA\Schema(type: 'string')),
             new OA\Parameter(name: 'acr_values', in: 'query', required: false, description: 'OpenID Connect (scope openid). Accepted for compatibility; the server does not use it.', schema: new OA\Schema(type: 'string')),
-            new OA\Parameter(name: 'connection', in: 'query', required: false, description: 'Passwordless (response_type=otp), required. Where the one-time code goes: email, sms, or inline (returned in the response body; only for a resource server client allowed to act for this client, authenticated with its own credentials).', schema: new OA\Schema(type: 'string', enum: ['email', 'sms', 'inline'])),
-            new OA\Parameter(name: 'send', in: 'query', required: false, description: 'Passwordless (response_type=otp), required. code sends the one-time code; link sends a sign-in link and needs redirect_uri.', schema: new OA\Schema(type: 'string', enum: ['code', 'link'])),
+            new OA\Parameter(name: 'connection', in: 'query', required: false, description: 'Passwordless (response_type=otp), required. Where the one-time code goes: email, or inline (returned in the response body; only for a resource server client allowed to act for this client, authenticated with its own credentials). The request validator also accepts sms, but no SMS delivery exists and the request fails.', schema: new OA\Schema(type: 'string', enum: ['email', 'inline'])),
+            new OA\Parameter(name: 'send', in: 'query', required: false, description: 'Passwordless (response_type=otp), required. Only code (send the one-time code) is delivered: the request validator also accepts link, but the request fails.', schema: new OA\Schema(type: 'string', enum: ['code'])),
             new OA\Parameter(name: 'email', in: 'query', required: false, description: 'Passwordless (response_type=otp). Required with connection=email.', schema: new OA\Schema(type: 'string', format: 'email')),
-            new OA\Parameter(name: 'phone_number', in: 'query', required: false, description: 'Passwordless (response_type=otp). Required with connection=sms.', schema: new OA\Schema(type: 'string')),
         ],
         responses: [
             new OA\Response(response: HttpResponse::HTTP_OK, description: 'Authorization request processed (response in body), depends on "response_mode" param'),
             new OA\Response(response: HttpResponse::HTTP_FOUND, description: 'Redirect to client redirect_uri with authorization code, tokens, or error'),
-            new OA\Response(response: HttpResponse::HTTP_BAD_REQUEST, description: 'Bad Request', content: new OA\JsonContent(ref: '#/components/schemas/OAuth2ErrorResponse')),
+            new OA\Response(response: HttpResponse::HTTP_BAD_REQUEST, description: 'Bad Request. A browser request (GET or form POST) gets the HTML error page; a request sent with a JSON Content-Type gets the JSON error.', content: [new OA\MediaType(mediaType: 'text/html', schema: new OA\Schema(type: 'string')), new OA\JsonContent(ref: '#/components/schemas/OAuth2ErrorResponse')]),
         ]
     )]
     #[OA\Post(
@@ -134,7 +133,7 @@ final class OAuth2ProviderController extends Controller
         responses: [
             new OA\Response(response: HttpResponse::HTTP_OK, description: 'Authorization request processed (response in body), depends on "response_mode" param'),
             new OA\Response(response: HttpResponse::HTTP_FOUND, description: 'Redirect to client redirect_uri with authorization code, tokens, or error'),
-            new OA\Response(response: HttpResponse::HTTP_BAD_REQUEST, description: 'Bad Request', content: new OA\JsonContent(ref: '#/components/schemas/OAuth2ErrorResponse')),
+            new OA\Response(response: HttpResponse::HTTP_BAD_REQUEST, description: 'Bad Request. A browser request (GET or form POST) gets the HTML error page; a request sent with a JSON Content-Type gets the JSON error.', content: [new OA\MediaType(mediaType: 'text/html', schema: new OA\Schema(type: 'string')), new OA\JsonContent(ref: '#/components/schemas/OAuth2ErrorResponse')]),
         ]
     )]
     public function auth()
@@ -433,7 +432,7 @@ final class OAuth2ProviderController extends Controller
         responses: [
             new OA\Response(response: HttpResponse::HTTP_FOUND, description: 'Redirect to post_logout_redirect_uri'),
             new OA\Response(response: HttpResponse::HTTP_OK, description: 'Session ended page (HTML)'),
-            new OA\Response(response: HttpResponse::HTTP_BAD_REQUEST, description: 'Invalid logout request', content: new OA\JsonContent(ref: '#/components/schemas/OAuth2ErrorResponse')),
+            new OA\Response(response: HttpResponse::HTTP_BAD_REQUEST, description: 'Invalid logout request. A request that fails validation (for example without client_id) gets the HTML error page; an error found while processing a valid request (unknown client, post_logout_redirect_uri not allowed, invalid id_token_hint) gets the JSON error.', content: [new OA\MediaType(mediaType: 'text/html', schema: new OA\Schema(type: 'string')), new OA\JsonContent(ref: '#/components/schemas/OAuth2ErrorResponse')]),
         ]
     )]
     #[OA\Post(
@@ -453,7 +452,7 @@ final class OAuth2ProviderController extends Controller
         responses: [
             new OA\Response(response: HttpResponse::HTTP_FOUND, description: 'Redirect to post_logout_redirect_uri'),
             new OA\Response(response: HttpResponse::HTTP_OK, description: 'Session ended page (HTML)'),
-            new OA\Response(response: HttpResponse::HTTP_BAD_REQUEST, description: 'Invalid logout request', content: new OA\JsonContent(ref: '#/components/schemas/OAuth2ErrorResponse')),
+            new OA\Response(response: HttpResponse::HTTP_BAD_REQUEST, description: 'Invalid logout request. A request that fails validation (for example without client_id) gets the HTML error page; an error found while processing a valid request (unknown client, post_logout_redirect_uri not allowed, invalid id_token_hint) gets the JSON error.', content: [new OA\MediaType(mediaType: 'text/html', schema: new OA\Schema(type: 'string')), new OA\JsonContent(ref: '#/components/schemas/OAuth2ErrorResponse')]),
         ]
     )]
     public function endSession()
