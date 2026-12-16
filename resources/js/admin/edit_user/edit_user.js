@@ -50,6 +50,9 @@ const EditUserPage = ({
                           usersListURL
                       }) => {
     const [pic, setPic] = useState(null);
+    // an administrator who changes their own password rotates their session and its CSRF token:
+    // the one the page was rendered with is stale from then on
+    const [token, setToken] = useState(csrfToken);
 
     // intialize current groups
 
@@ -85,7 +88,9 @@ const EditUserPage = ({
         onSubmit: (values) => {
             setLoading(true);
             const twoFactorSubmitted = !!values.two_factor_enabled;
-            save({...values, groups: selectedGroups}, pic , csrfToken, twoFactorBaseline.current).then((user) => {
+            save({...values, groups: selectedGroups}, pic , token, twoFactorBaseline.current).then((user) => {
+                if (user?.csrf_token)
+                    setToken(user.csrf_token);
                 if (user) {
                     // the server state wins: the enforcement follows the groups just saved, so
                     // the checkbox must not keep the one the page was loaded with
@@ -116,7 +121,7 @@ const EditUserPage = ({
             confirmButtonText: 'Yes, revoke it!'
         }).then((result) => {
             if (result.value) {
-                revokeToken(value, 'access-token', csrfToken).then(() => {
+                revokeToken(value, 'access-token', token).then(() => {
                     Swal(`Access token revoked`, `The access token has been revoked successfully`, "success");
                     setAccessTokensListRefresh(!accessTokensListRefresh);
                 }).catch((err) => {
@@ -891,7 +896,7 @@ const EditUserPage = ({
                         </Grid>
                     </CardContent>
                 </Card>
-                <input type="hidden" value={csrfToken} id="_token" name="_token"/>
+                <input type="hidden" value={token} id="_token" name="_token"/>
                 <input type="hidden" name="_method" value="PUT"/>
                 <input type="hidden" id="id" name="id" value={initialValues.id}/>
             </form>
@@ -932,9 +937,15 @@ Object.assign(theme, {
     }
 })
 
-ReactDOM.render(
-    <MuiThemeProvider theme={theme}>
-        <EditUserPage {...config} />
-    </MuiThemeProvider>,
-    document.querySelector("#root")
-);
+export {EditUserPage};
+
+// `config` is the page's bootstrap global (see the blade view); absent under Jest, which imports the page component
+const root = document.querySelector("#root");
+if (root && typeof config !== "undefined") {
+    ReactDOM.render(
+        <MuiThemeProvider theme={theme}>
+            <EditUserPage {...config} />
+        </MuiThemeProvider>,
+        root
+    );
+}

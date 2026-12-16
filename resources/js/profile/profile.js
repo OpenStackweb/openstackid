@@ -60,6 +60,9 @@ const ProfilePage = ({
                          recoveryCodesWindowOpen
                      }) => {
     const [pic, setPic] = useState(null);
+    // changing the password rotates the session and its CSRF token: the one the page was
+    // rendered with is stale from then on, so every later call reads it from here
+    const [token, setToken] = useState(csrfToken);
     // follows the 2FA switch: the trusted devices section is mounted (and fetches its list)
     // only while 2FA is on, so turning it off drops the devices the server just revoked.
     // A group-enforced user is subject to 2FA whatever the stored flag says.
@@ -91,7 +94,12 @@ const ProfilePage = ({
         validationSchema: buildValidationSchema(),
         onSubmit: (values) => {
             setLoading(true);
-            save({...values}, pic, csrfToken).then((res) => {
+            save({...values}, pic, token).then((res) => {
+                if (res?.csrf_token) {
+                    setToken(res.csrf_token);
+                    // read by the 2FA and recovery code actions
+                    window.CSFR_TOKEN = res.csrf_token;
+                }
                 setLoading(false);
                 Swal("Profile saved", "Your profile has been saved successfully", "success");
             }).catch((err) => {
@@ -116,7 +124,7 @@ const ProfilePage = ({
             confirmButtonText: 'Yes, sign out all devices!'
         }).then((result) => {
             if (result.value) {
-                revokeAllTokens(csrfToken).then(() => {
+                revokeAllTokens(token).then(() => {
                     Swal('Signed out', 'All other sessions and tokens have been revoked.', 'success');
                     setAccessTokensListRefresh(!accessTokensListRefresh);
                 }).catch((err) => {
@@ -136,7 +144,7 @@ const ProfilePage = ({
             confirmButtonText: 'Yes, revoke it!'
         }).then((result) => {
             if (result.value) {
-                revokeToken(value, 'access-token', csrfToken).then(() => {
+                revokeToken(value, 'access-token', token).then(() => {
                     Swal(`Access token revoked`, `The access token has been revoked successfully`, "success");
                     setAccessTokensListRefresh(!accessTokensListRefresh);
                 }).catch((err) => {
@@ -1010,7 +1018,7 @@ const ProfilePage = ({
                         </Grid>
                     </CardContent>
                 </Card>
-                <input type="hidden" value={csrfToken} id="_token" name="_token"/>
+                <input type="hidden" value={token} id="_token" name="_token"/>
                 <input type="hidden" name="_method" value="PUT"/>
                 <input type="hidden" id="id" name="id" value={initialValues.id}/>
                 {redirectUri && (
@@ -1059,9 +1067,15 @@ Object.assign(theme, {
     }
 })
 
-ReactDOM.render(
-    <MuiThemeProvider theme={theme}>
-        <ProfilePage {...config} />
-    </MuiThemeProvider>,
-    document.querySelector("#root")
-);
+export {ProfilePage};
+
+// `config` is the page's bootstrap global (see the blade view); absent under Jest, which imports the page component
+const root = document.querySelector("#root");
+if (root && typeof config !== "undefined") {
+    ReactDOM.render(
+        <MuiThemeProvider theme={theme}>
+            <ProfilePage {...config} />
+        </MuiThemeProvider>,
+        root
+    );
+}

@@ -66,17 +66,31 @@ export const getUserActions = async (page = 1, order = 'created_at', orderDir = 
 export const getUserAccessTokens = async (page = 1, order = 'created_at', orderDir = 'desc', filters = {}, userId = null) =>
     fetchWithParams(page, order, orderDir, filters, userId, window.GET_USER_ACCESS_TOKENS_ENDPOINT);
 
+// A missing token must fail here, loudly: superagent would send `X-CSRF-TOKEN: undefined` and the
+// 419 would only show up once the route enforces csrf.
+const requireToken = (token) => {
+    if (!token) throw new Error('A CSRF token is required.');
+};
+
+/**
+ * @returns the saved user. When the password changed the server rotated the session, and with it
+ *          the CSRF token: the response then carries the new one as `csrf_token`, the caller must
+ *          use it from then on (the picture upload below already does).
+ */
 export const save = async (entity, pic, token) => {
 
-    return putRawRequest(window.SAVE_PROFILE_ENDPOINT)(normalizeEntity(entity), {}, {'X-CSRF-TOKEN': token}).then(() => {
+    return putRawRequest(window.SAVE_PROFILE_ENDPOINT)(normalizeEntity(entity), {}, {'X-CSRF-TOKEN': token}).then((res) => {
+        const response = res?.response;
         if (pic) {
-            return putFile(window.SAVE_PIC_ENDPOINT)(pic, 'pic', {}, {'X-CSRF-TOKEN': token});
+            const fresh = response?.csrf_token || token;
+            return putFile(window.SAVE_PIC_ENDPOINT)(pic, 'pic', {}, {'X-CSRF-TOKEN': fresh}).then(() => response);
         }
-        return Promise.resolve();
+        return response;
     });
 }
 
 export const revokeToken = async (value, hint, token) => {
+    requireToken(token);
     return deleteRawRequest(window.REVOKE_ACCESS_TOKENS_ENDPOINT
         .replace('@value', value)
         .replace('%40hint', hint)
@@ -84,6 +98,7 @@ export const revokeToken = async (value, hint, token) => {
 }
 
 export const revokeAllTokens = async (token) => {
+    requireToken(token);
     return deleteRawRequest(window.REVOKE_ALL_TOKENS_ENDPOINT)({'X-CSRF-TOKEN': token});
 }
 

@@ -9,6 +9,7 @@
 // of the argument order of the base_actions helpers.
 
 const mockRequests = [];
+let mockResponseBody = {};
 
 jest.mock('superagent', () => {
   const build = (method) => (url) => {
@@ -19,7 +20,7 @@ jest.mock('superagent', () => {
       send: (b) => { req.body = b; return chain; },
       field: (k, v) => { req.fields[k] = v; return chain; },
       attach: (k, f) => { req.files[k] = f; return chain; },
-      timeout: () => Promise.resolve({body: {}}),
+      timeout: () => Promise.resolve({body: mockResponseBody}),
     };
     return chain;
   };
@@ -93,6 +94,39 @@ describe('profile token revocation without window.CSFR_TOKEN (admin edit-user pa
     await run();
     expect(mockRequests).toHaveLength(1);
     expect(mockRequests[0].headers['X-CSRF-TOKEN']).toBe(TOKEN);
+  });
+});
+
+// A caller that forgets the token must fail loudly: superagent would send `X-CSRF-TOKEN: undefined`
+// and the 419 would only show up once the route enforces csrf.
+describe('profile token revocation without a token', () => {
+  it.each([
+    ['revokeToken', () => profile.revokeToken('v', 'access-token')],
+    ['revokeToken with an empty token', () => profile.revokeToken('v', 'access-token', '')],
+    ['revokeAllTokens', () => profile.revokeAllTokens()],
+  ])('%s rejects and sends nothing', async (name, run) => {
+    await expect(run()).rejects.toThrow('CSRF token is required');
+    expect(mockRequests).toHaveLength(0);
+  });
+});
+
+// PUT users/me answers with the session's new token when the password changed (the session was
+// rotated): the picture upload of the same save must already use it.
+describe('save after a password change', () => {
+  it.each([
+    ['profile', (pic) => profile.save(profileEntity(), pic, TOKEN)],
+    ['admin edit user', (pic) => editUser.save(adminUserEntity(), pic, TOKEN)],
+  ])('%s: uploads the picture with the token the server returned', async (name, run) => {
+    mockResponseBody = {csrf_token: 'fresh-token'};
+    try {
+      const response = await run(PIC);
+      expect(response.csrf_token).toBe('fresh-token');
+    } finally {
+      mockResponseBody = {};
+    }
+    expect(mockRequests).toHaveLength(2);
+    expect(mockRequests[0].headers['X-CSRF-TOKEN']).toBe(TOKEN);
+    expect(mockRequests[1].headers['X-CSRF-TOKEN']).toBe('fresh-token');
   });
 });
 
