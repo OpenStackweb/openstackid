@@ -85,6 +85,20 @@ final class UserUpdateSpamTypeTest extends OpenStackIDBaseTestCase
         return EntityManager::getRepository(User::class)->find($user->getId());
     }
 
+    /**
+     * @param string $spam_type
+     * @return User a user with a verified email whose spam type is forced to $spam_type
+     */
+    private function buildUserWithSpamType(string $spam_type): User
+    {
+        $user = $this->buildVerifiedUser();
+        DB::table('users')->where('id', $user->getId())->update(['spam_type' => $spam_type]);
+        EntityManager::clear();
+        $this->be(EntityManager::getRepository(User::class)->find($this->admin->getId()), 'web');
+        $this->assertEquals($spam_type, $this->getUserRow($user->getId())->spam_type, 'precondition: spam type forced');
+        return EntityManager::getRepository(User::class)->find($user->getId());
+    }
+
     private function getUserRow(int $id): \stdClass
     {
         $row = DB::table('users')->where('id', $id)->first();
@@ -208,6 +222,55 @@ final class UserUpdateSpamTypeTest extends OpenStackIDBaseTestCase
         $row = $this->getUserRow($user->getId());
         $this->assertEquals('Renamed', $row->first_name);
         $this->assertEquals('a non empty bio', $row->bio);
+    }
+
+    public function testAdminUpdateEmailOfSpamUserIsStored(): void
+    {
+        // spam type Spam is also different from None: same lost update as for Ham
+        $user      = $this->buildUserWithSpamType(User::SpamTypeSpam);
+        $new_email = sprintf('new.%s@test.com', strtolower(str_random(12)));
+
+        $this->put('/admin/api/v1/users/' . $user->getId(), [
+            'first_name' => 'Renamed',
+            'email'      => $new_email,
+        ])->assertResponseStatus(201);
+
+        $row = $this->getUserRow($user->getId());
+        $this->assertEquals('Renamed', $row->first_name);
+        $this->assertEquals($new_email, $row->email);
+        $this->assertEquals(0, $row->email_verified);
+        $this->assertNotNull($row->email_verified_token_hash);
+        $this->assertEquals(User::SpamTypeNone, $row->spam_type);
+
+        Mail::assertQueued(UserEmailVerificationRequest::class, 1);
+        Mail::assertQueued(UserEmailVerificationRequest::class, function (UserEmailVerificationRequest $mail) use ($new_email) {
+            return $mail->user_email === $new_email;
+        });
+
+        // the link of that email verifies the address that was stored
+        $link = Mail::queued(UserEmailVerificationRequest::class)->first()->verification_link;
+        $this->assertNotEmpty($link);
+
+        $this->get($link);
+
+        $row = $this->getUserRow($user->getId());
+        $this->assertEquals($new_email, $row->email);
+        $this->assertEquals(1, $row->email_verified);
+    }
+
+    public function testAdminUpdateBioOfSpamUserIsStored(): void
+    {
+        $user = $this->buildUserWithSpamType(User::SpamTypeSpam);
+
+        $this->put('/admin/api/v1/users/' . $user->getId(), [
+            'first_name' => 'Renamed',
+            'bio'        => 'a non empty bio',
+        ])->assertResponseStatus(201);
+
+        $row = $this->getUserRow($user->getId());
+        $this->assertEquals('Renamed', $row->first_name);
+        $this->assertEquals('a non empty bio', $row->bio);
+        $this->assertEquals(User::SpamTypeNone, $row->spam_type);
     }
 
     // -------------------------------------------------------------------------
