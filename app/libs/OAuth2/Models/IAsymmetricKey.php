@@ -43,7 +43,7 @@ interface IAsymmetricKey extends IEntity
 
     /**
      * checks validity range with now
-     * @return bool
+     * @return bool true when now is outside of the validity range, before it starts included
      */
     public function isExpired();
 

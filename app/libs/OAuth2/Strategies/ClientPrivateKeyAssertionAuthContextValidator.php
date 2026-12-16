@@ -60,23 +60,34 @@ final class ClientPrivateKeyAssertionAuthContextValidator extends ClientAssertio
 
         $jws    = $context->getAssertion();
 
+        $alg    = $jws->getJOSEHeader()->getAlgorithm()->getString();
 
         if(!is_null($kid))
         {
+            // no other stored key can verify an assertion that names its key
             $key = $client->getPublicKeyByIdentifier($kid->getValue());
-            if(!is_null($key) && $key->isActive() && !$key->isExpired()) return $key->toJWK();
+            if
+            (
+                !is_null($key) &&
+                $key->isActive() &&
+                !$key->isExpired() &&
+                $key->getUse() === JSONWebKeyPublicKeyUseValues::Signature &&
+                $key->getAlg()->getName() === $alg
+            )
+                return $key->toJWK();
         }
-        $alg =   $jws->getJOSEHeader()->getAlgorithm()->getString();
+        else
+        {
+            $key = $client->getCurrentPublicKeyByUse
+            (
+                JSONWebKeyPublicKeyUseValues::Signature,
+                $alg
+            );
 
-        $key = $client->getCurrentPublicKeyByUse
-        (
-            JSONWebKeyPublicKeyUseValues::Signature,
-            $alg
-        );
+            if(!is_null($key)) return $key->toJWK();
+        }
 
-        if(!is_null($key)) return $key->toJWK();
-
-        // no public keys set, try with jwks_url ...
+        // no usable public key set, try with jwks_url ...
         if (is_null($this->jwks_reader))
         {
             throw new InvalidClientAuthenticationContextException('jwks_reader not set!');

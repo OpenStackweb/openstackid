@@ -17,7 +17,7 @@ import {object, ref, string} from 'yup';
 import Alert from '@material-ui/lab/Alert';
 import DateRangePicker from '@wojtekmaj/react-daterange-picker'
 import moment from "moment";
-import {addPublicKey, removePublicKey, getPublicKeys} from '../actions';
+import {addPublicKey, removePublicKey, getPublicKeys, setPublicKeyActive} from '../actions';
 
 import '../../../../../styles/date_range_picker.scss';
 import 'react-calendar/dist/Calendar.css';
@@ -117,7 +117,15 @@ const PublicKeysAdmin = ({
         });
     };
 
-    const PublicKeyItem = ({publicKey, onDelete}) => (
+    const handlePKActiveChange = (id, active) => {
+        setPublicKeyActive(clientId, id, active).then(() => {
+            reloadPublicKeys();
+        }).catch((err) => {
+            handleErrorResponse(err);
+        });
+    };
+
+    const PublicKeyItem = ({publicKey, onDelete, onActiveChange}) => (
         <Grid
             item
             container
@@ -129,7 +137,7 @@ const PublicKeysAdmin = ({
                 }
                 <VpnKeyIcon/>
             </Grid>
-            <Grid item xs={10}>
+            <Grid item xs={8}>
                 <Grid item xs={12}>
                     {publicKey.kid}&nbsp;
                     <Chip label={publicKey.usage}/>&nbsp;
@@ -139,8 +147,16 @@ const PublicKeysAdmin = ({
                     {publicKey.sha_256}
                 </Grid>
             </Grid>
-            <Grid item xs={1}>
-                <IconButton onClick={() => {
+            <Grid item container xs={3} justifyContent="flex-end" alignItems="center">
+                <Button
+                    size="small"
+                    variant="outlined"
+                    aria-label={`${publicKey.active ? 'Deactivate' : 'Activate'} ${publicKey.kid}`}
+                    onClick={() => onActiveChange(publicKey.id, !publicKey.active)}
+                >
+                    {publicKey.active ? 'Deactivate' : 'Activate'}
+                </Button>
+                <IconButton aria-label={`Delete ${publicKey.kid}`} onClick={() => {
                     if (onDelete) onDelete(publicKey.id);
                 }}>
                     <DeleteIcon fontSize="small"/>
@@ -175,8 +191,18 @@ const PublicKeysAdmin = ({
 
             console.log('public_key_saved', values)
 
-            addPublicKey(clientId, values).then(() => {
+            addPublicKey(clientId, values).then(({response}) => {
                 setOpen(false);
+                reloadPublicKeys();
+                if (values.active && !response.active) {
+                    Swal(
+                        "Public key added as inactive",
+                        "It overlaps with another active key of the same type, usage and algorithm. " +
+                        "You can activate it from the list. While both keys are active, the application must send the key identifier (kid).",
+                        "warning"
+                    );
+                    return;
+                }
                 Swal("Public key added", "The public key has been added successfully", "success");
             }).catch((err) => {
                 //console.log(err);
@@ -209,7 +235,8 @@ const PublicKeysAdmin = ({
                 publicKeys?.length > 0 ?
                     <Grid container spacing={1}>
                         {publicKeys.map((publicKey) => (
-                            <PublicKeyItem key={publicKey.id} publicKey={publicKey} onDelete={handlePKDelete}/>
+                            <PublicKeyItem key={publicKey.id} publicKey={publicKey} onDelete={handlePKDelete}
+                                           onActiveChange={handlePKActiveChange}/>
                         ))}
                     </Grid>
                     :

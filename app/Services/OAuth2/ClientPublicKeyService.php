@@ -92,7 +92,7 @@ final class ClientPublicKeyService extends AsymmetricKeyService implements IClie
             $old_key_active = $client->getCurrentPublicKeyByTypeUseAlgAndRange(
                 trim($params['type']),
                 trim($params['usage']),
-                trim($params['usage']),
+                trim($params['alg']),
                 new DateTime($params['valid_to']),
                 new DateTime($params['valid_from'])
             );

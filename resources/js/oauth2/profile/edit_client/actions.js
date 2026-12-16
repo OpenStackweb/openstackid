@@ -85,6 +85,11 @@ export const getPublicKeys = async (clientId, page = 1, perPage = PAGE_SIZE) => 
     return response;
 }
 
+export const setPublicKeyActive = async (clientId, keyId, active) => {
+    return putRawRequest(window.UPDATE_PUBLIC_KEY_ENDPOINT.replace('@client_id', clientId)
+        .replace('@public_key_id', keyId))({id: keyId, active: active}, {}, {'X-CSRF-TOKEN': window.CSFR_TOKEN});
+}
+
 export const removePublicKey = async (clientId, keyId) => {
     return deleteRawRequest(window.REMOVE_PUBLIC_KEY_ENDPOINT.replace('@client_id', clientId)
         .replace('@public_key_id', keyId))({'X-CSRF-TOKEN': window.CSFR_TOKEN});
