@@ -233,6 +233,7 @@ return [
     'version'     => env('APP_VERSION', 'XX.XX.XX'),
     'app_name'    => env('APP_NAME', 'OpenStackID'),
     'tenant_name' => env('TENANT_NAME', 'Open Infrastructure'),
+    'email_check_icon_url' => env('EMAIL_CHECK_ICON_URL', '/assets/img/email-check-badge.png'),
     'logo_url'    => env('LOGO_URL', '/assets/img/openstack-logo-full.svg'),
     'email_url'    => env('EMAIL_URL', '/assets/img/openstack-logo-full.svg'),
     'email_info_icon_url' => env('EMAIL_INFO_ICON_URL', '/assets/img/email-info-circle.png'),
