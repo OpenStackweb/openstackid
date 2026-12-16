@@ -65,6 +65,7 @@ class EmailVerificationSuccessViewTest extends BrowserKitTestCase
         $this->assertStringContainsString($resetLink, $html);
         $this->assertStringContainsString('Complete your profile', $html);
         $this->assertStringContainsString('Open profile', $html);
+        $this->assertStringNotContainsString('One quick thing to finish setup', $html);
         // Footer
         $this->assertStringContainsString(Config::get('app.help_email'), $html);
 
@@ -87,11 +88,55 @@ class EmailVerificationSuccessViewTest extends BrowserKitTestCase
         $this->assertStringContainsString($email, $html);
         // No steps — intro paragraph should be absent
         $this->assertStringNotContainsString('Two quick things to finish setup', $html);
+        $this->assertStringNotContainsString('One quick thing to finish setup', $html);
         $this->assertStringNotContainsString('Set your password', $html);
         $this->assertStringNotContainsString('Complete your profile', $html);
         // Footer always present
         $this->assertStringContainsString(Config::get('app.help_email'), $html);
 
+    }
+
+    public function testVerificationSuccessWithPasswordLinkAndCompleteProfile(): void
+    {
+        $email = 'preview+verified-link-complete@example.com';
+        $resetLink = 'https://id.fntech.com/reset/abc123deadbeef';
+
+        $mailable = new UserEmailVerificationSuccess($this->makeUser($email, true), $resetLink);
+        $mailable->assertTo($email);
+
+        $html = $mailable->render();
+
+        $this->assertStringContainsString("You're verified.", $html);
+        $this->assertStringContainsString($email, $html);
+        // One step only: the password
+        $this->assertStringContainsString('One quick thing to finish setup', $html);
+        $this->assertStringNotContainsString('Two quick things to finish setup', $html);
+        $this->assertStringContainsString('Set your password', $html);
+        $this->assertStringContainsString($resetLink, $html);
+        $this->assertStringNotContainsString('Complete your profile', $html);
+        // Footer always present
+        $this->assertStringContainsString(Config::get('app.help_email'), $html);
+    }
+
+    public function testVerificationSuccessWithoutPasswordLinkAndIncompleteProfile(): void
+    {
+        $email = 'preview+verified-nolink-incomplete@example.com';
+
+        $mailable = new UserEmailVerificationSuccess($this->makeUser($email, false), null);
+        $mailable->assertTo($email);
+
+        $html = $mailable->render();
+
+        $this->assertStringContainsString("You're verified.", $html);
+        $this->assertStringContainsString($email, $html);
+        // One step only: the profile
+        $this->assertStringContainsString('One quick thing to finish setup', $html);
+        $this->assertStringNotContainsString('Two quick things to finish setup', $html);
+        $this->assertStringNotContainsString('Set your password', $html);
+        $this->assertStringContainsString('Complete your profile', $html);
+        $this->assertStringContainsString('Open profile', $html);
+        // Footer always present
+        $this->assertStringContainsString(Config::get('app.help_email'), $html);
     }
 
     public function testOtherTenantsKeepTheLegacyView(): void
