@@ -83,23 +83,39 @@ class AdminApiCsrfTest extends BrowserKitTestCase
 
     // routes
 
-    public function testEveryMutatingAdminRouteHasCsrf(): void
+    // Route::any routes of the session-authenticated group that still change state on a GET and take no
+    // token. Known gap, tracked as a follow-up: keep them listed here so it stays visible, and remove
+    // an entry when the route gets csrf (or stops answering GET).
+    private const SESSION_ROUTES_WITHOUT_CSRF = [
+        'accounts/user/logout',
+        'accounts/user/profile/trusted_site/delete/{id}',
+    ];
+
+    public function testEveryMutatingSessionAuthenticatedRouteHasCsrf(): void
     {
         $checked = 0;
         $missing = [];
+        $allowlisted = [];
         foreach (Route::getRoutes() as $route) {
-            $uri = $route->uri();
-            if (!str_starts_with($uri, 'admin/') && $uri !== 'admin') continue;
+            $middleware = array_map(fn($m) => is_string($m) ? $m : 'closure', $route->gatherMiddleware());
+            // session-authenticated: the browser cookie is what proves who is calling
+            if (!in_array('auth', $middleware, true)) continue;
             $mutating = array_intersect($route->methods(), ['POST', 'PUT', 'PATCH', 'DELETE']);
             if (empty($mutating)) continue;
+            $uri = $route->uri();
+            if (in_array($uri, self::SESSION_ROUTES_WITHOUT_CSRF, true)) {
+                $allowlisted[] = $uri;
+                continue;
+            }
             $checked++;
-            $middleware = array_map(fn($m) => is_string($m) ? $m : 'closure', $route->gatherMiddleware());
             if (!in_array('csrf', $middleware, true) && !in_array(VerifyCsrfToken::class, $middleware, true)) {
                 $missing[] = implode('|', $mutating) . ' ' . $uri;
             }
         }
-        $this->assertGreaterThan(60, $checked, 'expected the admin routes to be registered');
+        $this->assertGreaterThan(60, $checked, 'expected the session-authenticated routes to be registered');
         $this->assertSame([], $missing, "routes without csrf:\n" . implode("\n", $missing));
+        // an allowlist entry that no longer matches a route would hide a future one
+        $this->assertEqualsCanonicalizing(self::SESSION_ROUTES_WITHOUT_CSRF, $allowlisted);
     }
 
     // PUT groups/{id}/users/{user_id}
