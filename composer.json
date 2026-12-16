@@ -46,7 +46,7 @@
     "predis/predis": "^3.8",
     "ryangjchandler/laravel-cloudflare-turnstile": "~3.0.3",
     "s-ichikawa/laravel-sendgrid-driver": "^4.0",
-    "smarcet/jose4php": "3.0.0-beta.2",
+    "smarcet/jose4php": "3.0.0-beta.4",
     "socialiteproviders/apple": "^6.1",
     "socialiteproviders/auth0": "^4.2",
     "socialiteproviders/facebook": "^4.1.0",

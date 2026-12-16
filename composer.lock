@@ -4,7 +4,7 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "4feeaf9dfcc960a74cd55b415604f7ed",
+    "content-hash": "9e04aebb3c783e386542656a92576dd0",
     "packages": [
         {
             "name": "aws/aws-crt-php",
@@ -7632,21 +7632,21 @@
         },
         {
             "name": "smarcet/jose4php",
-            "version": "3.0.0-beta.2",
+            "version": "3.0.0-beta.4",
             "source": {
                 "type": "git",
                 "url": "https://github.com/smarcet/JOSE4PHP.git",
-                "reference": "dd28228d58978748e4f225716703650ad1c7e05b"
+                "reference": "a13d0b3cd2793fb4af953d0b6080e2152a034d40"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/smarcet/JOSE4PHP/zipball/dd28228d58978748e4f225716703650ad1c7e05b",
-                "reference": "dd28228d58978748e4f225716703650ad1c7e05b",
+                "url": "https://api.github.com/repos/smarcet/JOSE4PHP/zipball/a13d0b3cd2793fb4af953d0b6080e2152a034d40",
+                "reference": "a13d0b3cd2793fb4af953d0b6080e2152a034d40",
                 "shasum": ""
             },
             "require": {
                 "php": "^8.3",
-                "phpseclib/phpseclib": "^3.0.57"
+                "phpseclib/phpseclib": "^3.0.59"
             },
             "require-dev": {
                 "mockery/mockery": "^1.6",
@@ -7695,9 +7695,9 @@
             ],
             "support": {
                 "issues": "https://github.com/smarcet/JOSE4PHP/issues",
-                "source": "https://github.com/smarcet/JOSE4PHP/tree/3.0.0-beta.2"
+                "source": "https://github.com/smarcet/JOSE4PHP/tree/3.0.0-beta.4"
             },
-            "time": "2026-11-02T16:49:48+00:00"
+            "time": "2026-12-16T19:00:44+00:00"
         },
         {
             "name": "socialiteproviders/apple",
