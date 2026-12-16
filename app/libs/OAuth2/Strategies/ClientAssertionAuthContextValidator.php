@@ -44,6 +44,11 @@ abstract class ClientAssertionAuthContextValidator implements IClientAuthContext
     private $token_endpoint_url;
 
     /**
+     * @var string
+     */
+    private $issuer;
+
+    /**
      * @var ICacheService
      */
     private $cache_service;
@@ -55,6 +60,16 @@ abstract class ClientAssertionAuthContextValidator implements IClientAuthContext
     public function setTokenEndpointUrl($token_endpoint_url)
     {
         $this->token_endpoint_url = $token_endpoint_url;
+        return $this;
+    }
+
+    /**
+     * @param string $issuer
+     * @return $this
+     */
+    public function setIssuer($issuer)
+    {
+        $this->issuer = $issuer;
         return $this;
     }
 
@@ -89,6 +104,9 @@ abstract class ClientAssertionAuthContextValidator implements IClientAuthContext
         if(empty($this->token_endpoint_url))
             throw new InvalidClientAuthenticationContextException('token_endpoint_url not set!');
 
+        if(empty($this->issuer))
+            throw new InvalidClientAuthenticationContextException('issuer not set!');
+
         if(is_null($this->cache_service))
             throw new InvalidClientAuthenticationContextException('cache_service not set!');
 
@@ -117,17 +135,28 @@ abstract class ClientAssertionAuthContextValidator implements IClientAuthContext
 
         if(!$verified) return false;
 
-        $iss = $jws->getClaimSet()->getIssuer()->getString();
-        $aud = $jws->getClaimSet()->getAudience()->getString();
-        $sub = $jws->getClaimSet()->getSubject()->getString();
-        $jti = $jws->getClaimSet()->getJWTID();
+        $claim_set = $jws->getClaimSet();
+        $jti       = $claim_set->getJWTID();
 
-        if(empty($jti)) return false;
+        // RFC 7523 makes iat optional, but without it AssertionMaxAge cannot be checked, and the assertion could be
+        // used again once its jti is forgotten
+        if
+        (
+            is_null($claim_set->getSubject()) ||
+            is_null($claim_set->getIssuedAt()) ||
+            is_null($claim_set->getExpirationTime()) ||
+            is_null($jti)
+        )
+            return false;
 
-        if($iss !== $sub)
+        $iss = $claim_set->getIssuer()->getString();
+
+        if($iss !== $claim_set->getSubject()->getString())
             throw new InvalidClientAuthenticationContextException('iss not match with sub!');
 
-        if($aud !== $this->token_endpoint_url)
+        $audience = $context->getAudience();
+
+        if(!in_array($this->token_endpoint_url, $audience, true) && !in_array($this->issuer, $audience, true))
             return false;
 
         if($jws->isExpired(self::AssertionMaxAge)) return false;

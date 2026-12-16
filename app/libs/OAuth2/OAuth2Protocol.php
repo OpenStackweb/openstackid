@@ -17,11 +17,14 @@ use App\Jobs\RevokeUserGrantsOnExplicitLogout;
 use Exception;
 use Illuminate\Support\Facades\Log;
 use jwa\JSONWebSignatureAndEncryptionAlgorithms;
+use jwe\IJWE;
 use jwk\impl\JWKSet;
 use jwk\impl\RSAJWKFactory;
 use jwk\impl\RSAJWKPEMPrivateKeySpecification;
 use jwk\JSONWebKeyVisibility;
-use jwt\IJWT;
+use jws\IJWS;
+use jwt\IJWTClaimSet;
+use jwt\impl\UnsecuredJWT;
 use OAuth2\Discovery\DiscoveryDocumentBuilder;
 use OAuth2\Discovery\IOpenIDProviderConfigurationService;
 use OAuth2\Endpoints\AuthorizationEndpoint;
@@ -42,6 +45,8 @@ use OAuth2\GrantTypes\HybridGrantType;
 use OAuth2\GrantTypes\ImplicitGrantType;
 use OAuth2\GrantTypes\PasswordlessGrantType;
 use OAuth2\GrantTypes\RefreshBearerTokenGrantType;
+use OAuth2\Heuristics\ServerEncryptionKeyFinder;
+use OAuth2\Heuristics\ServerSigningKeyFinder;
 use OAuth2\Models\IClient;
 use OAuth2\Repositories\IClientRepository;
 use OAuth2\Services\ITokenService;
@@ -1498,43 +1503,16 @@ final class OAuth2Protocol implements IOAuth2Protocol
             $user_id = null;
             $user = null;
 
-            if (!empty($id_token_hint)) {
-                $jwt = BasicJWTFactory::build($id_token_hint);
-
-                if ((!$jwt instanceof IJWT)) {
-                    $this->log_service->debug_msg("OAuth2Protocol::endSession invalid id_token_hint!");
-                    throw new InvalidOAuth2Request('invalid id_token_hint!');
-                }
-
-
-                $jwt_client_id = $jwt->getClaimSet()->getAudience()->getString();
-                $jwt_issuer = $jwt->getClaimSet()->getIssuer()->getString();
-                $current_issuer = $this->configuration_service->getSiteUrl();
-
-                if($jwt_issuer != $current_issuer){
-                    throw new InvalidOAuth2Request(sprintf("issuer provided on id_token_hint (%s) differs from current one %s",
-                        $jwt_issuer, $current_issuer));
-                }
-                $user_id = $jwt->getClaimSet()->getSubject();
-
-                if (!empty($client_id) && $client_id != $jwt_client_id) {
-                        throw new InvalidOAuth2Request(sprintf("client id provided on id_token_hint (%s) differs from current one %s",
-                            $jwt_client_id, $client_id));
-                }
-
-                $client_id = $jwt_client_id;
-            }
-
-            if (is_null($client_id)) {
-                $this->log_service->debug_msg("OAuth2Protocol::endSession client_id can not be inferred.");
-                throw new InvalidClientException('client_id can not be inferred.');
-            }
-
+            // client_id is mandatory, see OAuth2LogoutRequest::isValid
             $client = $this->client_repository->getClientById($client_id);
 
             if (is_null($client)) {
                 $this->log_service->debug_msg(sprintf("OAuth2Protocol::endSession client %s not found.", $client_id));
                 throw new InvalidClientException('Client not found.');
+            }
+
+            if (!empty($id_token_hint)) {
+                $user_id = $this->validateIdTokenHint($id_token_hint, $client)->getSubject();
             }
 
             $redirect_logout_uri = $this->last_request->getPostLogoutRedirectUri();
@@ -1604,6 +1582,76 @@ final class OAuth2Protocol implements IOAuth2Protocol
                 $ex->getMessage()
             );
         }
+    }
+
+    /**
+     * Checks that this server issued the hint for the client. An expired hint is accepted: users also sign out
+     * after their ID token expired.
+     * @see https://openid.net/specs/openid-connect-rpinitiated-1_0.html#ValidationAndErrorHandling
+     * @param string $id_token_hint
+     * @param IClient $client
+     * @return IJWTClaimSet
+     * @throws InvalidOAuth2Request
+     */
+    private function validateIdTokenHint($id_token_hint, IClient $client): IJWTClaimSet
+    {
+        // the algorithms come from the client and not from the hint, that could say "none"
+        $info     = $client->getIdTokenResponseInfo();
+        $sig_alg  = $info->getSigningAlgorithm();
+        $enc_alg  = $info->getEncryptionKeyAlgorithm();
+        $issuer   = null;
+        $audience = null;
+
+        try {
+            $jwt = BasicJWTFactory::build($id_token_hint);
+
+            if ($jwt instanceof IJWE && !is_null($enc_alg)) {
+                $heuristic = new ServerEncryptionKeyFinder($this->server_private_keys_repository);
+                $jwt->setRecipientKey($heuristic->find($client, $enc_alg));
+                $jwt = BasicJWTFactory::build($jwt->getPlainText());
+            }
+
+            if (is_null($sig_alg)) {
+                $verified = $jwt instanceof UnsecuredJWT;
+            } else if ($jwt instanceof IJWS) {
+                // by its kid first: ServerSigningKeyFinder skips the keys that are not active, and the hint could
+                // have been signed before a key rotation
+                $kid       = $jwt->getJOSEHeader()->getKeyID();
+                $key       = is_null($kid) ? null : $this->server_private_keys_repository->getByKeyIdentifier((string)$kid->getValue());
+                $heuristic = new ServerSigningKeyFinder($this->server_private_keys_repository);
+                $jwt->setKey(is_null($key) ? $heuristic->find($client, $sig_alg) : $key->toJWK());
+                $verified  = $jwt->verify($sig_alg->getName());
+            } else {
+                $verified = false;
+            }
+
+            if ($verified) {
+                // the claim set is null when typ says that the content is not a JWT
+                $issuer   = $jwt->getClaimSet()?->getIssuer()?->getString();
+                $audience = $jwt->getClaimSet()?->getAudience()?->getString();
+            }
+        } catch (Exception $ex) {
+            $this->log_service->warning($ex);
+        }
+
+        if (is_null($issuer) || is_null($audience)) {
+            $this->log_service->debug_msg("OAuth2Protocol::validateIdTokenHint invalid id_token_hint!");
+            throw new InvalidOAuth2Request('invalid id_token_hint!');
+        }
+
+        $current_issuer = $this->configuration_service->getSiteUrl();
+
+        if ($issuer != $current_issuer) {
+            throw new InvalidOAuth2Request(sprintf("issuer provided on id_token_hint (%s) differs from current one %s",
+                $issuer, $current_issuer));
+        }
+
+        if ($audience != $client->getClientId()) {
+            throw new InvalidOAuth2Request(sprintf("client id provided on id_token_hint (%s) differs from current one %s",
+                $audience, $client->getClientId()));
+        }
+
+        return $jwt->getClaimSet();
     }
 
     /**

@@ -11,6 +11,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  **/
+use Illuminate\Support\Facades\App;
 use jwa\cryptographic_algorithms\ICryptoAlgorithm;
 use jwa\cryptographic_algorithms\key_management\modes\DirectEncryption;
 use jwk\exceptions\InvalidJWKAlgorithm;
@@ -24,6 +25,7 @@ use OAuth2\Exceptions\InvalidClientType;
 use OAuth2\Exceptions\ServerKeyNotFoundException;
 use OAuth2\Models\IClient;
 use OAuth2\Repositories\IServerPrivateKeyRepository;
+use Utils\Db\ITransactionService;
 /**
  * Class ServerEncryptionKeyFinder
  * @package OAuth2\Heuristics
@@ -36,11 +38,18 @@ final class ServerEncryptionKeyFinder implements IKeyFinder
     private $server_private_key_repository;
 
     /**
+     * @var ITransactionService
+     */
+    private $tx_service;
+
+    /**
      * @param IServerPrivateKeyRepository $server_private_key_repository
      */
     public function __construct(IServerPrivateKeyRepository $server_private_key_repository)
     {
         $this->server_private_key_repository = $server_private_key_repository;
+        // @todo Refactor IOC
+        $this->tx_service = App::make(ITransactionService::class);
     }
 
     /**
@@ -55,62 +64,63 @@ final class ServerEncryptionKeyFinder implements IKeyFinder
      */
     public function find(IClient $client, ICryptoAlgorithm $alg, ?string $kid_hint = null)
     {
-        if($alg instanceof DirectEncryption)
-        {
-            // use secret
-            if($client->getClientType() !== IClient::ClientType_Confidential)
-                throw new InvalidClientType;
+        return $this->tx_service->transaction(function() use($client, $alg, $kid_hint){
+            if($alg instanceof DirectEncryption)
+            {
+                // use secret
+                if($client->getClientType() !== IClient::ClientType_Confidential)
+                    throw new InvalidClientType;
 
-            $jwk = OctetSequenceJWKFactory::build
-            (
-                new OctetSequenceJWKSpecification
+                $jwk = OctetSequenceJWKFactory::build
                 (
-                    $client->getClientSecret(),
-                    $alg->getName()
-                )
-            );
+                    new OctetSequenceJWKSpecification
+                    (
+                        $client->getClientSecret(),
+                        $alg->getName()
+                    )
+                );
 
-            $jwk->setId('shared_secret');
+                $jwk->setId('shared_secret');
+
+                return $jwk;
+            }
+
+            $key = null;
+
+            if(!is_null($kid_hint))
+            {
+                $key = $this->server_private_key_repository->getByKeyIdentifier($kid_hint);
+                if (!is_null($key) && !$key->isActive())
+                {
+                    $key = null;
+                }
+                if (!is_null($key) && $key->getAlg()->getName() !== $alg->getName())
+                {
+                    $key = null;
+                }
+            }
+
+            if(is_null($key))
+            {
+                $key = $this->server_private_key_repository->getActiveByCriteria
+                (
+                    JSONWebKeyTypes::RSA,
+                    JSONWebKeyPublicKeyUseValues::Encryption,
+                    $alg->getName()
+                );
+            }
+
+            if(is_null($key))
+                throw new ServerKeyNotFoundException
+                (
+                    sprintf('enc key not found  - client id %s - requested alg %s', $client->getClientId(), $alg->getName())
+                );
+
+            $jwk = $key->toJWK();
+
+            $key->markAsUsed();
 
             return $jwk;
-        }
-
-        $key = null;
-
-        if(!is_null($kid_hint))
-        {
-            $key = $this->server_private_key_repository->getByKeyIdentifier($kid_hint);
-            if (!is_null($key) && !$key->isActive())
-            {
-                $key = null;
-            }
-            if (!is_null($key) && $key->getAlg()->getName() !== $alg->getName())
-            {
-                $key = null;
-            }
-        }
-
-        if(is_null($key))
-        {
-            $key = $this->server_private_key_repository->getActiveByCriteria
-            (
-                JSONWebKeyTypes::RSA,
-                JSONWebKeyPublicKeyUseValues::Encryption,
-                $alg->getName()
-            );
-        }
-
-        if(is_null($key))
-            throw new ServerKeyNotFoundException
-            (
-                sprintf('enc key not found  - client id %s - requested alg %s', $client->getClientId(), $alg->getName())
-            );
-
-        $jwk = $key->toJWK();
-
-        $key->markAsUsed();
-        $key->save();
-
-        return $jwk;
+        });
     }
 }

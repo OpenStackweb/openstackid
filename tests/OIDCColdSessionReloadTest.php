@@ -20,16 +20,20 @@ use Illuminate\Support\Facades\Session;
 use Illuminate\Support\Str;
 use jwa\JSONWebSignatureAndEncryptionAlgorithms;
 use jwe\IJWE;
+use jwe\impl\JWEFactory;
+use jwe\impl\specs\JWE_ParamsSpecification;
 use jwk\impl\OctetSequenceJWKFactory;
 use jwk\impl\OctetSequenceJWKSpecification;
 use jwk\impl\RSAJWKFactory;
 use jwk\impl\RSAJWKPEMPrivateKeySpecification;
 use jwk\JSONWebKeyPublicKeyUseValues;
+use jwk\JSONWebKeyTypes;
 use jws\IJWS;
 use jws\impl\specs\JWS_ParamsSpecification;
 use jws\JWSFactory;
 use jwt\impl\JWTClaimSet;
 use LaravelDoctrine\ORM\Facades\EntityManager;
+use Models\OAuth2\ServerPrivateKey;
 use OAuth2\OAuth2Protocol;
 use OAuth2\Services\IPrincipalService;
 use utils\factories\BasicJWTFactory;
@@ -709,6 +713,43 @@ final class OIDCColdSessionReloadTest extends OpenStackIDBaseTestCase
         $this->assertTrue(str_contains($response->getTargetUrl(), '/auth/login'),
             sprintf('an id_token_hint minted before logout must require login, got %s', $response->getTargetUrl()));
         $this->assertFalse(Auth::check(), 'an id_token_hint minted before logout must not authenticate anyone');
+    }
+
+    /**
+     * A client with encrypted ID tokens can also send the hint encrypted, with the public key of this server
+     * (OpenID Connect Core 3.1.2.1).
+     */
+    public function testEncryptedIdTokenHintIsRestored()
+    {
+        $utc = new \DateTimeZone('UTC');
+        openssl_pkey_export(openssl_pkey_new(['private_key_type' => OPENSSL_KEYTYPE_RSA, 'private_key_bits' => 2048]), $pem);
+        $server_key = ServerPrivateKey::build
+        (
+            'server-encryption-key',
+            new \DateTime('-1 day', $utc),
+            new \DateTime('+30 days', $utc),
+            JSONWebKeyTypes::RSA,
+            JSONWebKeyPublicKeyUseValues::Encryption,
+            JSONWebSignatureAndEncryptionAlgorithms::RSA_OAEP_256,
+            true,
+            $pem
+        );
+        EntityManager::persist($server_key);
+        EntityManager::flush();
+
+        $encrypted_hint = JWEFactory::build(new JWE_ParamsSpecification
+        (
+            $server_key->toJWK(),
+            new StringOrURI(JSONWebSignatureAndEncryptionAlgorithms::RSA_OAEP_256),
+            new StringOrURI(JSONWebSignatureAndEncryptionAlgorithms::A256CBC_HS512),
+            $this->mintIdTokenHint()
+        ))->toCompactSerialization();
+
+        $url = $this->authorizeWithHintFromColdSession($encrypted_hint);
+
+        $this->assertStringStartsWith(self::RedirectUri, $url);
+        $this->assertStringContainsString('code=', $url);
+        $this->assertTrue(Auth::check());
     }
 
     private function userLoggedOutAt(): ?string

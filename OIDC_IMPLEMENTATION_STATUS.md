@@ -94,6 +94,8 @@ All standard OIDC claims are implemented in `app/libs/OAuth2/StandardClaims.php`
 | `private_key_jwt` | Implemented |
 | `client_secret_jwt` | Implemented |
 
+The assertion of `private_key_jwt` and `client_secret_jwt` must have `iss`, `sub`, `aud`, `iat`, `exp` and `jti`. `aud` is the token endpoint or the issuer, as a string or inside a list. RFC 7523 makes `iat` optional, but it is required here: an assertion is accepted for 180 seconds after it.
+
 ### Not Implemented / Not Confirmed
 
 - **Request Object** (`request` / `request_uri` parameters, Section 6) - Not confirmed present
@@ -337,8 +339,8 @@ Advertised in discovery document as `end_session_endpoint`.
 
 | Spec Parameter | Status | Implementation |
 |----------------|--------|----------------|
-| `id_token_hint` | Implemented | Parsed as JWT, validates `iss`, extracts `aud` and `sub` |
-| `client_id` | Implemented | Explicit parameter or extracted from `id_token_hint` |
+| `id_token_hint` | Implemented | Decrypted if needed, verifies that this IDP signed it, validates `iss` and `aud`. Expired hints are accepted |
+| `client_id` | Implemented | Mandatory, see the deviation below |
 | `post_logout_redirect_uri` | Implemented | Validated against client's registered URIs (HTTPS required) |
 | `state` | Implemented | Passed through to `OAuth2LogoutResponse` |
 | `ui_locales` | **Not implemented** | |
@@ -346,9 +348,9 @@ Advertised in discovery document as `end_session_endpoint`.
 ### Logout Flow (`OAuth2Protocol::endSession()`)
 
 1. Validates the request via `OAuth2LogoutRequest`
-2. If `id_token_hint` is present: parses JWT, verifies `iss` matches current issuer, extracts `aud` (client_id) and `sub` (user_id)
-3. If both `client_id` param and `id_token_hint` are present, verifies they match
-4. Looks up the client, validates `post_logout_redirect_uri` against registered URIs
+2. Looks up the client of `client_id`
+3. If `id_token_hint` is present: verifies it with the algorithms that the client has configured for its ID tokens (an unsigned hint is only accepted from a client with `none`), that `iss` is the current issuer and that `aud` is the client, and extracts `sub` (user_id). If any of this fails it returns `invalid_request` and keeps the session
+4. Validates `post_logout_redirect_uri` against registered URIs
 5. Enforces HTTPS for `post_logout_redirect_uri`
 6. Compares user from `id_token_hint` against currently logged-in user (logs warning on mismatch, proceeds)
 7. Calls `auth_service->logout()` to terminate session
@@ -357,7 +359,7 @@ Advertised in discovery document as `end_session_endpoint`.
 
 ### Deviation from Spec
 
-The implementation **requires `client_id`** as a mandatory request parameter (`OAuth2LogoutRequest::isValid()` returns false if `client_id` is empty). The spec states `client_id` SHOULD be provided but is not mandatory when `id_token_hint` is present. Although the code can extract `client_id` from `id_token_hint`'s `aud` claim, the validation rejects the request before reaching that logic.
+The implementation **requires `client_id`** as a mandatory request parameter (`OAuth2LogoutRequest::isValid()` returns false if `client_id` is empty). The spec states `client_id` SHOULD be provided but is not mandatory when `id_token_hint` is present.
 
 ### Relying Party Tracking
 
