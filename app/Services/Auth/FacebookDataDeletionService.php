@@ -11,11 +11,15 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  **/
+use App\Jobs\PublishUserUpdated;
+use App\libs\Auth\SocialLoginProviders;
 use App\Models\Utils\BaseEntity;
 use App\Services\AbstractService;
 use Auth\Repositories\IUserRepository;
 use Doctrine\DBAL\Exception\UniqueConstraintViolationException;
 use Doctrine\ORM\EntityManagerInterface;
+use Illuminate\Support\Facades\Config;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\URL;
 use LaravelDoctrine\ORM\Facades\Registry;
 use models\utils\RandomGenerator;
@@ -28,10 +32,6 @@ use Utils\Db\ITransactionService;
 final class FacebookDataDeletionService extends AbstractService implements IFacebookDataDeletionService
 {
     const Table = 'facebook_deletion_requests';
-
-    const StatusCompleted = 'completed';
-
-    const StatusNotFound = 'not_found';
 
     /**
      * @var IUserRepository
@@ -65,27 +65,34 @@ final class FacebookDataDeletionService extends AbstractService implements IFace
     /**
      * @inheritDoc
      */
-    public function processDeletionRequest(string $external_id, string $provider = 'facebook'): array
+    public function processDeletionRequest(string $external_id, string $provider = SocialLoginProviders::Facebook): array
     {
-        return $this->tx_service->transaction(function () use ($external_id, $provider) {
+        [$result, $unlinked_users] = $this->tx_service->transaction(function () use ($external_id, $provider) {
 
-            $existing = $this->findRequest($provider, $external_id);
-            if (!is_null($existing)) {
-                return $this->toResult($existing);
-            }
-
-            $user = $this->user_repository->getByExternalId($provider, $external_id);
-
-            $status = self::StatusNotFound;
-            $user_id = null;
-
-            if (!is_null($user)) {
+            // always unlink, even on a repeat: the same external identity can be
+            // on more than one account, or be linked again to a new account after
+            // an earlier request was handled (social login finds accounts by
+            // email only). Unlinking is idempotent; only the audit row and its
+            // confirmation code are de-duplicated.
+            $users = $this->user_repository->getAllByExternalId($provider, $external_id);
+            foreach ($users as $user) {
                 $user->setExternalId(null);
                 $user->setExternalProvider(null);
                 $user->setExternalPic(null);
-                $user_id = $user->getId();
-                $status = self::StatusCompleted;
             }
+
+            if (count($users) > 1) {
+                Log::warning(sprintf("FacebookDataDeletionService::processDeletionRequest unlinked %s accounts sharing one external id (user ids %s)", count($users), implode(',', array_map(fn($u) => $u->getId(), $users))));
+            }
+
+            $user_id = count($users) > 0 ? $users[0]->getId() : null;
+
+            $existing = $this->findRequest($provider, $external_id);
+            if (!is_null($existing)) {
+                return [$this->toResult($this->markCompletedIfUnlinked($existing, $user_id)), $users];
+            }
+
+            $status = is_null($user_id) ? self::StatusNotFound : self::StatusCompleted;
 
             $confirmation_code = (new RandomGenerator())->randomToken('sha256');
 
@@ -112,16 +119,53 @@ final class FacebookDataDeletionService extends AbstractService implements IFace
                 // Treat this as the idempotent path instead of failing the request.
                 $existing = $this->findRequest($provider, $external_id);
                 if (!is_null($existing)) {
-                    return $this->toResult($existing);
+                    return [$this->toResult($this->markCompletedIfUnlinked($existing, $user_id)), $users];
                 }
                 throw $ex;
             }
 
-            return $this->toResult((object)[
+            return [$this->toResult((object)[
                 'confirmation_code' => $confirmation_code,
                 'status' => $status,
-            ]);
+            ]), $users];
         });
+
+        // after the commit: the consumers (summit-api) read the user back from
+        // the IDP when they handle the message, so it has to see the unlink
+        foreach ($unlinked_users as $user) {
+            try {
+                if (Config::get("queue.enable_message_broker", false) == true)
+                    PublishUserUpdated::dispatch($user)->onConnection('message_broker');
+            } catch (\Exception $ex) {
+                Log::warning($ex);
+            }
+        }
+
+        return $result;
+    }
+
+    /**
+     * A request recorded as not_found that unlinks an account on a repeat
+     * (the identity was linked after the first request) becomes completed.
+     * @param object $row
+     * @param int|null $user_id
+     * @return object
+     */
+    private function markCompletedIfUnlinked(object $row, ?int $user_id): object
+    {
+        if (is_null($user_id) || $row->status === self::StatusCompleted) {
+            return $row;
+        }
+
+        $this->getEntityManager()->getConnection()->update(self::Table, [
+            'status' => self::StatusCompleted,
+            'user_id' => $user_id,
+            'updated_at' => now()->format('Y-m-d H:i:s'),
+        ], ['id' => $row->id]);
+
+        $row->status = self::StatusCompleted;
+        $row->user_id = $user_id;
+        return $row;
     }
 
     /**

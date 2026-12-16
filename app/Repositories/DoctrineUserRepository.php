@@ -144,9 +144,9 @@ final class DoctrineUserRepository
     /**
      * @param string $provider
      * @param string $external_id
-     * @return User|null
+     * @return User[]
      */
-    public function getByExternalId(string $provider, string $external_id): ?User
+    public function getAllByExternalId(string $provider, string $external_id): array
     {
         return $this->getEntityManager()
             ->createQueryBuilder()
@@ -156,6 +156,6 @@ final class DoctrineUserRepository
             ->setParameter("provider", $provider)
             ->setParameter("external_id", $external_id)
             ->getQuery()
-            ->getOneOrNullResult();
+            ->getResult();
     }
 }

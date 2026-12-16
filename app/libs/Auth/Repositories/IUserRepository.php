@@ -47,9 +47,12 @@ interface IUserRepository extends IBaseRepository
     public function getByIdWithGroups(int $id): ?User;
 
     /**
+     * Nothing makes (external_provider, external_id) unique: social login
+     * finds accounts by email, so one external identity can end up on more
+     * than one account.
      * @param string $provider
      * @param string $external_id
-     * @return User|null
+     * @return User[]
      */
-    public function getByExternalId(string $provider, string $external_id): ?User;
+    public function getAllByExternalId(string $provider, string $external_id): array;
 } 

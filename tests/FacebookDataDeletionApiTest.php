@@ -11,9 +11,11 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  **/
+use App\Jobs\PublishUserUpdated;
 use Auth\User;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Queue;
 use LaravelDoctrine\ORM\Facades\EntityManager;
 
 /**
@@ -45,10 +47,10 @@ final class FacebookDataDeletionApiTest extends BrowserKitTestCase
         return rtrim(strtr(base64_encode($input), '+/', '-_'), '=');
     }
 
-    private function linkSeededUserToFacebook(string $asid): User
+    private function linkSeededUserToFacebook(string $asid, string $identifier = 'sebastian.marcet'): User
     {
         $user_repository = EntityManager::getRepository(User::class);
-        $user = $user_repository->findOneBy(["identifier" => 'sebastian.marcet']);
+        $user = $user_repository->findOneBy(["identifier" => $identifier]);
         $user->setExternalId($asid);
         $user->setExternalProvider('facebook');
         $user->setExternalPic('https://graph.facebook.com/pic.jpg');
@@ -163,6 +165,120 @@ final class FacebookDataDeletionApiTest extends BrowserKitTestCase
         $this->get(self::CallbackUri . '/status/does-not-exist');
 
         $this->assertResponseStatus(404);
+    }
+
+    private function assertUnlinked(User $user): void
+    {
+        EntityManager::clear();
+        $reloaded = EntityManager::getRepository(User::class)->getById($user->getId());
+        $this->assertNull($reloaded->getExternalId());
+        $this->assertNull($reloaded->getExternalProvider());
+        $this->assertNull($reloaded->getExternalPic());
+    }
+
+    public function testTwoAccountsWithTheSameFacebookIdAreBothUnlinked(): void
+    {
+        // social login finds accounts by email only, so a Facebook user whose
+        // email changed (here or on Facebook) gets a second account with the
+        // same app-scoped id
+        $asid = '218471005';
+        $first = $this->linkSeededUserToFacebook($asid);
+        $second = $this->linkSeededUserToFacebook($asid, '2');
+
+        $this->post(self::CallbackUri, ['signed_request' => $this->buildSignedRequest($asid)]);
+
+        $this->assertResponseStatus(200);
+        $this->assertUnlinked($first);
+        $this->assertUnlinked($second);
+
+        $rows = DB::table('facebook_deletion_requests')->where('external_id', $asid)->get();
+        $this->assertCount(1, $rows);
+        $this->assertSame('completed', $rows[0]->status);
+        $this->assertContains($rows[0]->user_id, [$first->getId(), $second->getId()]);
+    }
+
+    public function testRepeatUnlinksAnAccountLinkedAgainAfterTheFirstRequest(): void
+    {
+        $asid = '218471006';
+        $sr = $this->buildSignedRequest($asid);
+        $this->linkSeededUserToFacebook($asid);
+        $first = $this->post(self::CallbackUri, ['signed_request' => $sr]);
+        $first_json = json_decode($first->response->getContent(), true);
+
+        $relinked = $this->linkSeededUserToFacebook($asid, '2');
+        $second = $this->post(self::CallbackUri, ['signed_request' => $sr]);
+        $second_json = json_decode($second->response->getContent(), true);
+
+        $this->assertResponseStatus(200);
+        $this->assertSame($first_json['confirmation_code'], $second_json['confirmation_code']);
+        $this->assertUnlinked($relinked);
+        $this->assertSame(1, DB::table('facebook_deletion_requests')->where('external_id', $asid)->count());
+    }
+
+    public function testRepeatAfterNotFoundUnlinksAndMarksTheRequestCompleted(): void
+    {
+        $asid = '218471007';
+        $sr = $this->buildSignedRequest($asid);
+        $this->post(self::CallbackUri, ['signed_request' => $sr]);
+        $this->assertSame('not_found', DB::table('facebook_deletion_requests')->where('external_id', $asid)->first()->status);
+
+        $user = $this->linkSeededUserToFacebook($asid);
+        $this->post(self::CallbackUri, ['signed_request' => $sr]);
+
+        $this->assertResponseStatus(200);
+        $this->assertUnlinked($user);
+        $row = DB::table('facebook_deletion_requests')->where('external_id', $asid)->first();
+        $this->assertSame('completed', $row->status);
+        $this->assertSame($user->getId(), $row->user_id);
+    }
+
+    public function testUnlinkPublishesTheUserUpdateToTheMessageBroker(): void
+    {
+        Config::set('queue.enable_message_broker', true);
+        $asid = '218471008';
+        $user = $this->linkSeededUserToFacebook($asid);
+
+        $this->post(self::CallbackUri, ['signed_request' => $this->buildSignedRequest($asid)]);
+
+        $this->assertResponseStatus(200);
+        Queue::assertPushed(PublishUserUpdated::class, function (PublishUserUpdated $job) use ($user) {
+            return $job->user_id === $user->getId() && $job->connection === 'message_broker';
+        });
+    }
+
+    public function testNotFoundPublishesNothing(): void
+    {
+        Config::set('queue.enable_message_broker', true);
+
+        $this->post(self::CallbackUri, ['signed_request' => $this->buildSignedRequest('no-such-user-888888')]);
+
+        $this->assertResponseStatus(200);
+        Queue::assertNotPushed(PublishUserUpdated::class);
+    }
+
+    public function testStatusPageSaysWhatWasRemovedAndWhatWasKept(): void
+    {
+        $asid = '218471009';
+        $this->linkSeededUserToFacebook($asid);
+        $response = $this->post(self::CallbackUri, ['signed_request' => $this->buildSignedRequest($asid)]);
+        $code = json_decode($response->response->getContent(), true)['confirmation_code'];
+
+        $page = $this->get(self::CallbackUri . '/status/' . $code);
+
+        $this->assertResponseStatus(200);
+        $page->see('profile picture we received from Facebook have been removed');
+        $page->see('Your account itself was not deleted');
+    }
+
+    public function testStatusPageForNotFoundSaysThereWasNothingToRemove(): void
+    {
+        $response = $this->post(self::CallbackUri, ['signed_request' => $this->buildSignedRequest('no-such-user-777777')]);
+        $code = json_decode($response->response->getContent(), true)['confirmation_code'];
+
+        $page = $this->get(self::CallbackUri . '/status/' . $code);
+
+        $this->assertResponseStatus(200);
+        $page->see('No account linked to this Facebook identifier was found');
     }
 
     public function testDuplicateSubmissionIsIdempotent(): void

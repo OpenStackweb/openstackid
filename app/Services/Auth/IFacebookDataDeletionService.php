@@ -11,6 +11,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  **/
+use App\libs\Auth\SocialLoginProviders;
 
 /**
  * Interface IFacebookDataDeletionService
@@ -18,16 +19,20 @@
  */
 interface IFacebookDataDeletionService
 {
+    const StatusCompleted = 'completed';
+
+    const StatusNotFound = 'not_found';
+
     /**
-     * Idempotently unlinks the Facebook identity from the matching user (if any)
+     * Idempotently unlinks the Facebook identity from every matching user (if any)
      * and returns a confirmation code + status URL, per Facebook's Data Deletion
-     * Request Callback contract.
+     * Request Callback contract. A repeat returns the first confirmation code.
      *
      * @param string $external_id
      * @param string $provider
      * @return array{confirmation_code: string, status: string, url: string}
      */
-    public function processDeletionRequest(string $external_id, string $provider = 'facebook'): array;
+    public function processDeletionRequest(string $external_id, string $provider = SocialLoginProviders::Facebook): array;
 
     /**
      * @param string $confirmation_code

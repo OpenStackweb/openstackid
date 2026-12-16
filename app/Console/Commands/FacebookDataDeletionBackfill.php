@@ -11,6 +11,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  **/
+use App\libs\Utils\CSVReader;
 use App\Services\Auth\IFacebookDataDeletionService;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Log;
@@ -75,24 +76,45 @@ final class FacebookDataDeletionBackfill extends Command
         $matched = 0;
         $not_found = 0;
         $skipped = 0;
+        $invalid = 0;
+        $failed = 0;
+        $line_number = 0;
 
-        $handle = @fopen($path, 'r');
-        if ($handle === false) {
+        try {
+            $reader = new CSVReader($path);
+        } catch (\Exception $ex) {
             $this->error(sprintf("Unable to open file %s.", $path));
             return 1;
         }
 
-        while (($line = fgets($handle)) !== false) {
-            $external_id = trim($line, " \t\n\r\0\x0B\"'");
+        // the file has no header: one id per line, possibly followed by other columns
+        while (($columns = $reader->getLine()) !== false) {
+            $line_number++;
+            $external_id = trim((string)($columns[0] ?? ''), " \t\n\r\0\x0B\"'");
 
             if ($external_id === '') {
                 $skipped++;
                 continue;
             }
 
-            $result = $this->service->processDeletionRequest($external_id);
+            // app-scoped ids are numeric: anything else (a header row, a stray
+            // value) is reported instead of being recorded as a request
+            if (!ctype_digit($external_id)) {
+                $invalid++;
+                Log::warning(sprintf("FacebookDataDeletionBackfill::handle line %s is not a numeric id", $line_number));
+                continue;
+            }
 
-            if ($result['status'] === 'completed') {
+            try {
+                $result = $this->service->processDeletionRequest($external_id);
+            } catch (\Exception $ex) {
+                // keep going: a re-run skips the ids already processed and retries this one
+                $failed++;
+                Log::error(sprintf("FacebookDataDeletionBackfill::handle line %s failed: %s", $line_number, $ex->getMessage()));
+                continue;
+            }
+
+            if ($result['status'] === IFacebookDataDeletionService::StatusCompleted) {
                 $matched++;
             } else {
                 $not_found++;
@@ -100,9 +122,19 @@ final class FacebookDataDeletionBackfill extends Command
 
             Log::debug(sprintf("FacebookDataDeletionBackfill::handle processed request with status %s", $result['status']));
         }
-        fclose($handle);
 
-        $this->info(sprintf("Processed CSV: %d matched, %d not found, %d skipped blank lines.", $matched, $not_found, $skipped));
+        $summary = sprintf
+        (
+            "Processed CSV: %d matched, %d not found, %d skipped blank lines, %d invalid, %d failed.",
+            $matched, $not_found, $skipped, $invalid, $failed
+        );
+
+        if ($invalid > 0 || $failed > 0) {
+            $this->error($summary . " See the log for the line numbers; re-running the command is safe.");
+            return 1;
+        }
+
+        $this->info($summary);
         return 0;
     }
 }

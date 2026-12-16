@@ -11,7 +11,11 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  **/
+use App\Console\Commands\FacebookDataDeletionBackfill;
+use App\Services\Auth\IFacebookDataDeletionService;
 use Auth\User;
+use Symfony\Component\Console\Input\ArrayInput;
+use Symfony\Component\Console\Output\BufferedOutput;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -31,10 +35,10 @@ final class FacebookDataDeletionBackfillCommandTest extends BrowserKitTestCase
         DB::table('facebook_deletion_requests')->delete();
     }
 
-    private function linkSeededUserToFacebook(string $asid): User
+    private function linkSeededUserToFacebook(string $asid, string $identifier = 'sebastian.marcet'): User
     {
         $user_repository = EntityManager::getRepository(User::class);
-        $user = $user_repository->findOneBy(["identifier" => 'sebastian.marcet']);
+        $user = $user_repository->findOneBy(["identifier" => $identifier]);
         $user->setExternalId($asid);
         $user->setExternalProvider('facebook');
         $user->setExternalPic('https://graph.facebook.com/pic.jpg');
@@ -101,6 +105,68 @@ final class FacebookDataDeletionBackfillCommandTest extends BrowserKitTestCase
         $log->shouldNotHaveReceived('debug', function (string $message) use ($asid) {
             return str_contains($message, $asid);
         });
+
+        unlink($csv_path);
+    }
+
+    public function testTwoAccountsWithTheSameFacebookIdDoNotStopTheBackfill(): void
+    {
+        $asid = '555000555';
+        $later_asid = '555000556';
+        $first = $this->linkSeededUserToFacebook($asid);
+        $second = $this->linkSeededUserToFacebook($asid, '2');
+        $csv_path = $this->writeCsvFixture([$asid, $later_asid]);
+
+        $exit_code = Artisan::call(self::Command, ['path' => $csv_path]);
+
+        $this->assertSame(0, $exit_code);
+        EntityManager::clear();
+        $repository = EntityManager::getRepository(User::class);
+        $this->assertNull($repository->getById($first->getId())->getExternalId());
+        $this->assertNull($repository->getById($second->getId())->getExternalId());
+        $this->assertSame(1, DB::table('facebook_deletion_requests')->where('external_id', $later_asid)->count());
+
+        unlink($csv_path);
+    }
+
+    public function testNonNumericLinesAreReportedAndNotRecorded(): void
+    {
+        // a header row, a stray value and an id with extra columns
+        $csv_path = $this->writeCsvFixture(['user_id', '555000666', 'abc', '"555000667","2026-01-01"']);
+
+        $exit_code = Artisan::call(self::Command, ['path' => $csv_path]);
+        $output = Artisan::output();
+
+        $this->assertNotSame(0, $exit_code);
+        $this->assertStringContainsString('2 invalid', $output);
+        $this->assertSame(1, DB::table('facebook_deletion_requests')->where('external_id', '555000666')->count());
+        $this->assertSame(1, DB::table('facebook_deletion_requests')->where('external_id', '555000667')->count());
+        $this->assertSame(0, DB::table('facebook_deletion_requests')->whereIn('external_id', ['user_id', 'abc'])->count());
+
+        unlink($csv_path);
+    }
+
+    public function testFailingIdIsReportedAndTheRestStillRun(): void
+    {
+        $service = $this->createMock(IFacebookDataDeletionService::class);
+        $processed = [];
+        $service->method('processDeletionRequest')->willReturnCallback(function (string $external_id) use (&$processed) {
+            if ($external_id === '555000771') throw new \RuntimeException('db is down');
+            $processed[] = $external_id;
+            return ['status' => 'completed', 'confirmation_code' => 'x', 'url' => 'x'];
+        });
+        $csv_path = $this->writeCsvFixture(['555000771', '555000772']);
+
+        // built by hand: the console kernel already resolved the registered
+        // command with the real service while the test was being set up
+        $command = new FacebookDataDeletionBackfill($service);
+        $command->setLaravel($this->app);
+        $output = new BufferedOutput();
+        $exit_code = $command->run(new ArrayInput(['path' => $csv_path]), $output);
+
+        $this->assertNotSame(0, $exit_code);
+        $this->assertSame(['555000772'], $processed);
+        $this->assertStringContainsString('1 failed', $output->fetch());
 
         unlink($csv_path);
     }

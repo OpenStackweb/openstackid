@@ -34,7 +34,7 @@ final class FacebookDataDeletionServiceRaceTest extends TestCase
     public function testConcurrentInsertCollisionReturnsExistingRowInsteadOfThrowing(): void
     {
         $user_repository = $this->createMock(IUserRepository::class);
-        $user_repository->method('getByExternalId')->willReturn(null);
+        $user_repository->method('getAllByExternalId')->willReturn([]);
 
         $connection = $this->createMock(Connection::class);
 

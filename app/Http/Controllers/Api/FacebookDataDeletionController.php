@@ -13,6 +13,7 @@
  **/
 use App\Http\Controllers\Controller;
 use App\libs\Auth\FacebookSignedRequestParser;
+use App\libs\Auth\SocialLoginProviders;
 use App\Services\Auth\IFacebookDataDeletionService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Config;
@@ -55,7 +56,7 @@ final class FacebookDataDeletionController extends Controller
             ], 400);
         }
 
-        $secret = Config::get('services.facebook.client_secret');
+        $secret = Config::get(sprintf("services.%s.client_secret", SocialLoginProviders::Facebook));
 
         if (!is_string($secret) || $secret === '') {
             // server misconfiguration, not a bad request: without the app
