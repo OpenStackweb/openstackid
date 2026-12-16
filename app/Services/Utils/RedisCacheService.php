@@ -135,11 +135,11 @@ final class RedisCacheService implements ICacheService {
     }
 
     public function addSingleValue($key, $value, $ttl = 0){
+        // in a single command, so the key can not be left without its expiration
+        if($ttl>0)
+            return $this->redis->set($key, $value, 'EX', intval($ttl), 'NX') ? 1 : 0;
         //http://redis.io/commands/setnx
-        $res = $this->redis->setnx($key , $value);
-        if($res && $ttl>0)
-            $this->redis->expire($key,$ttl);
-        return $res;
+        return $this->redis->setnx($key , $value);
     }
 
     public function setKeyExpiration($key, $ttl){

@@ -71,6 +71,33 @@ describe('PublicKeysAdmin', () => {
         expect(screen.getByRole('button', {name: 'Activate key-1'})).toBeInTheDocument();
     });
 
+    it('says that the key was changed when only the refresh of the list fails', async () => {
+        replyWith('get', {data: [publicKey(1, true)]});
+        replyWith('put', publicKey(1, false));
+        http.get.mockReturnValueOnce(request(() => Promise.reject({status: 500})));
+
+        renderKeys();
+        fireEvent.click(await screen.findByRole('button', {name: 'Deactivate key-1'}));
+
+        await waitFor(() => expect(Swal).toHaveBeenCalledWith(
+            'Public key deactivated', expect.stringContaining('could not be refreshed'), 'warning'));
+        expect(Swal).toHaveBeenCalledTimes(1);
+    });
+
+    it('says that the key was added when only the refresh of the list fails', async () => {
+        replyWith('get', {data: []});
+        replyWith('post', publicKey(2, true));
+        http.get.mockReturnValueOnce(request(() => Promise.reject({status: 500})));
+
+        renderKeys();
+        fireEvent.click(await screen.findByRole('button', {name: 'Add Public Key'}));
+        fireEvent.click(screen.getByRole('button', {name: 'Save changes'}));
+
+        await waitFor(() => expect(Swal).toHaveBeenCalledWith(
+            'Public key added', expect.stringContaining('could not be refreshed'), 'warning'));
+        expect(Swal).toHaveBeenCalledTimes(1);
+    });
+
     it.each([
         ['says so when the key was saved as inactive', false, 'Public key added as inactive', 'warning'],
         ['confirms when the key was saved as active', true, 'Public key added', 'success'],

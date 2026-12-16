@@ -79,11 +79,14 @@ const PublicKeysAdmin = ({
         reloadPublicKeys();
     }, []);
 
-    const reloadPublicKeys = () => {
-        getPublicKeys(clientId, 1, 100).then((res) => {
-            setPublicKeys([...res.data]);
-        });
-    }
+    const reloadPublicKeys = () => getPublicKeys(clientId, 1, 100).then((res) => {
+        setPublicKeys([...res.data]);
+    });
+
+    // title says what was saved, so it is not taken for a failure of the change itself
+    const reloadPublicKeysAfter = (title, onReload = () => {}) => reloadPublicKeys().then(onReload, () => {
+        Swal(title, "The list could not be refreshed. Reload the page to see the current state of the keys.", "warning");
+    });
 
     const handleClickOpen = () => {
         setOpen(true);
@@ -109,7 +112,7 @@ const PublicKeysAdmin = ({
             if (result.value) {
                 removePublicKey(clientId, id).then(() => {
                     Swal("Public key deleted", "The public key has been deleted successfully", "success");
-                    reloadPublicKeys();
+                    reloadPublicKeysAfter("Public key deleted");
                 }).catch((err) => {
                     handleErrorResponse(err);
                 });
@@ -119,7 +122,7 @@ const PublicKeysAdmin = ({
 
     const handlePKActiveChange = (id, active) => {
         setPublicKeyActive(clientId, id, active).then(() => {
-            reloadPublicKeys();
+            reloadPublicKeysAfter(active ? "Public key activated" : "Public key deactivated");
         }).catch((err) => {
             handleErrorResponse(err);
         });
@@ -193,17 +196,17 @@ const PublicKeysAdmin = ({
 
             addPublicKey(clientId, values).then(({response}) => {
                 setOpen(false);
-                reloadPublicKeys();
                 if (values.active && !response.active) {
-                    Swal(
+                    reloadPublicKeysAfter("Public key added as inactive", () => Swal(
                         "Public key added as inactive",
                         "It overlaps with another active key of the same type, usage and algorithm. " +
                         "You can activate it from the list. While both keys are active, the application must send the key identifier (kid).",
                         "warning"
-                    );
+                    ));
                     return;
                 }
-                Swal("Public key added", "The public key has been added successfully", "success");
+                reloadPublicKeysAfter("Public key added", () =>
+                    Swal("Public key added", "The public key has been added successfully", "success"));
             }).catch((err) => {
                 //console.log(err);
                 setOpen(false);
