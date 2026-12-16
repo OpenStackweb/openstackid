@@ -18,6 +18,7 @@ use Auth\User;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Facades\URL;
 use Tests\BrowserKitTestCase;
 
 class EmailVerificationSuccessViewTest extends BrowserKitTestCase
@@ -137,6 +138,21 @@ class EmailVerificationSuccessViewTest extends BrowserKitTestCase
         $this->assertStringContainsString('Open profile', $html);
         // Footer always present
         $this->assertStringContainsString(Config::get('app.help_email'), $html);
+    }
+
+    public function testOpenProfileButtonUsesTheSignedProfileLink(): void
+    {
+        $email = 'preview+verified-profile-link@example.com';
+
+        $mailable = new UserEmailVerificationSuccess($this->makeUser($email, false), null);
+
+        $this->assertStringContainsString('signature=', $mailable->profile_link);
+
+        $html = $mailable->render();
+
+        // the button must point at the signed profile link, not at the plain login URL
+        $this->assertStringContainsString(sprintf('href="%s"', $mailable->profile_link), $html);
+        $this->assertStringNotContainsString(sprintf('href="%s"', URL::action('UserController@getLogin')), $html);
     }
 
     public function testOtherTenantsKeepTheLegacyView(): void
