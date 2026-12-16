@@ -1110,7 +1110,7 @@
                     {
                         "name": "response_type",
                         "in": "query",
-                        "description": "The OAuth 2.0 specification allows for registration of space-separated response_type parameter values. If a Response Type contains one of more space characters (%20), it is compared as a space-delimited list of values in which the order of values does not matter. Possible values are: code, token, id_token, otp, none. The \"none\" value cannot be used with any other response type value.",
+                        "description": "The OAuth 2.0 specification allows for registration of space-separated response_type parameter values. If a Response Type contains one of more space characters (%20), it is compared as a space-delimited list of values in which the order of values does not matter. Possible values are: code, token, id_token and otp.",
                         "required": true,
                         "schema": {
                             "type": "string"
@@ -1128,7 +1128,7 @@
                     {
                         "name": "redirect_uri",
                         "in": "query",
-                        "description": "Redirect URI. Required, except with response_type=otp and send=code.",
+                        "description": "Redirect URI. Required, except with response_type=otp.",
                         "required": false,
                         "schema": {
                             "type": "string",
@@ -1138,8 +1138,8 @@
                     {
                         "name": "scope",
                         "in": "query",
-                        "description": "Space-delimited scopes",
-                        "required": false,
+                        "description": "Space-delimited scopes. Required: an empty scope, or one the client is not allowed, is rejected.",
+                        "required": true,
                         "schema": {
                             "type": "string"
                         }
@@ -1206,7 +1206,7 @@
                     {
                         "name": "code_challenge_method",
                         "in": "query",
-                        "description": "Optional. PKCE challenge method",
+                        "description": "PKCE challenge method. Required when code_challenge is sent.",
                         "required": false,
                         "schema": {
                             "type": "string",
@@ -1334,13 +1334,12 @@
                     {
                         "name": "connection",
                         "in": "query",
-                        "description": "Passwordless (response_type=otp), required. Where the one-time code goes: email, sms, or inline (returned in the response body; only for a resource server client allowed to act for this client, authenticated with its own credentials).",
+                        "description": "Passwordless (response_type=otp), required. Where the one-time code goes: email, or inline (returned in the response body; only for a resource server client allowed to act for this client, authenticated with its own credentials). The request validator also accepts sms, but no SMS delivery exists and the request fails.",
                         "required": false,
                         "schema": {
                             "type": "string",
                             "enum": [
                                 "email",
-                                "sms",
                                 "inline"
                             ]
                         }
@@ -1348,13 +1347,12 @@
                     {
                         "name": "send",
                         "in": "query",
-                        "description": "Passwordless (response_type=otp), required. code sends the one-time code; link sends a sign-in link and needs redirect_uri.",
+                        "description": "Passwordless (response_type=otp), required. Only code (send the one-time code) is delivered: the request validator also accepts link, but the request fails.",
                         "required": false,
                         "schema": {
                             "type": "string",
                             "enum": [
-                                "code",
-                                "link"
+                                "code"
                             ]
                         }
                     },
@@ -1367,15 +1365,6 @@
                             "type": "string",
                             "format": "email"
                         }
-                    },
-                    {
-                        "name": "phone_number",
-                        "in": "query",
-                        "description": "Passwordless (response_type=otp). Required with connection=sms.",
-                        "required": false,
-                        "schema": {
-                            "type": "string"
-                        }
                     }
                 ],
                 "responses": {
@@ -1386,8 +1375,13 @@
                         "description": "Redirect to client redirect_uri with authorization code, tokens, or error"
                     },
                     "400": {
-                        "description": "Bad Request",
+                        "description": "Bad Request. A browser request (GET or form POST) gets the HTML error page; a request sent with a JSON Content-Type gets the JSON error.",
                         "content": {
+                            "text/html": {
+                                "schema": {
+                                    "type": "string"
+                                }
+                            },
                             "application/json": {
                                 "schema": {
                                     "$ref": "#/components/schemas/OAuth2ErrorResponse"
@@ -1423,8 +1417,13 @@
                         "description": "Redirect to client redirect_uri with authorization code, tokens, or error"
                     },
                     "400": {
-                        "description": "Bad Request",
+                        "description": "Bad Request. A browser request (GET or form POST) gets the HTML error page; a request sent with a JSON Content-Type gets the JSON error.",
                         "content": {
+                            "text/html": {
+                                "schema": {
+                                    "type": "string"
+                                }
+                            },
                             "application/json": {
                                 "schema": {
                                     "$ref": "#/components/schemas/OAuth2ErrorResponse"
@@ -1704,8 +1703,13 @@
                         "description": "Session ended page (HTML)"
                     },
                     "400": {
-                        "description": "Invalid logout request",
+                        "description": "Invalid logout request. A request that fails validation (for example without client_id) gets the HTML error page; an error found while processing a valid request (unknown client, post_logout_redirect_uri not allowed, invalid id_token_hint) gets the JSON error.",
                         "content": {
+                            "text/html": {
+                                "schema": {
+                                    "type": "string"
+                                }
+                            },
                             "application/json": {
                                 "schema": {
                                     "$ref": "#/components/schemas/OAuth2ErrorResponse"
@@ -1741,8 +1745,13 @@
                         "description": "Session ended page (HTML)"
                     },
                     "400": {
-                        "description": "Invalid logout request",
+                        "description": "Invalid logout request. A request that fails validation (for example without client_id) gets the HTML error page; an error found while processing a valid request (unknown client, post_logout_redirect_uri not allowed, invalid id_token_hint) gets the JSON error.",
                         "content": {
+                            "text/html": {
+                                "schema": {
+                                    "type": "string"
+                                }
+                            },
                             "application/json": {
                                 "schema": {
                                     "$ref": "#/components/schemas/OAuth2ErrorResponse"
@@ -2359,11 +2368,7 @@
             },
             "OAuth2TokenResponse": {
                 "title": "OAuth2 Token Response",
-                "description": "Successful token response per RFC 6749 §5.1",
-                "required": [
-                    "access_token",
-                    "token_type"
-                ],
+                "description": "Successful token response per RFC 6749 §5.1. access_token, token_type and expires_in are always present, except when a hybrid flow exchanges an authorization code obtained with response_type=code id_token: no access token is issued and the response carries id_token only.",
                 "properties": {
                     "access_token": {
                         "description": "The access token issued by the authorization server",
@@ -2389,7 +2394,7 @@
                         "type": "string"
                     },
                     "id_token": {
-                        "description": "ID token JWT (only for OpenID Connect flows with openid scope)",
+                        "description": "ID token JWT. Issued by the passwordless grant, and by the authorization_code grant when the code was obtained with the openid scope.",
                         "type": "string",
                         "nullable": true
                     }
@@ -2786,6 +2791,80 @@
                         "items": {
                             "type": "string"
                         }
+                    },
+                    "end_session_endpoint": {
+                        "description": "End session (RP-initiated logout) endpoint URL",
+                        "type": "string",
+                        "format": "uri"
+                    },
+                    "check_session_iframe": {
+                        "description": "Check session iframe URL (OpenID Connect Session Management)",
+                        "type": "string",
+                        "format": "uri"
+                    },
+                    "claims_supported": {
+                        "description": "Claims the server can return",
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    "id_token_encryption_alg_values_supported": {
+                        "description": "Supported ID token encryption algorithms (alg)",
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    "id_token_encryption_enc_values_supported": {
+                        "description": "Supported ID token encryption content algorithms (enc)",
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    "userinfo_signing_alg_values_supported": {
+                        "description": "Supported UserInfo signing algorithms",
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    "userinfo_encryption_alg_values_supported": {
+                        "description": "Supported UserInfo encryption algorithms. The server lists the alg and the enc values together here, and sends no userinfo_encryption_enc_values_supported.",
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    "token_endpoint_auth_methods_supported": {
+                        "description": "Client authentication methods accepted by the token, revocation and introspection endpoints",
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    "display_values_supported": {
+                        "description": "Supported values of the display parameter",
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    "third_party_identity_providers": {
+                        "description": "Third-party identity providers enabled on this server, usable as the provider parameter of /oauth2/auth. The key is absent when none is enabled.",
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    "allows_native_auth": {
+                        "description": "Server flag set by AUTH_ALLOWS_NATIVE_AUTH_CONFIG (default true)",
+                        "type": "boolean"
+                    },
+                    "allows_otp_auth": {
+                        "description": "Server flag set by AUTH_ALLOWS_OTP_AUTH (default true): whether passwordless sign-in with a one-time code is offered",
+                        "type": "boolean"
                     }
                 },
                 "type": "object"
@@ -2876,11 +2955,12 @@
                 "description": "Authorization request parameters per RFC 6749 §4.1.1 and OpenID Connect Core §3.1.2.1, plus the passwordless (response_type=otp) parameters",
                 "required": [
                     "response_type",
-                    "client_id"
+                    "client_id",
+                    "scope"
                 ],
                 "properties": {
                     "response_type": {
-                        "description": "The OAuth 2.0 specification allows for registration of space-separated response_type parameter values. If a Response Type contains one of more space characters (%20), it is compared as a space-delimited list of values in which the order of values does not matter. Possible values are: code, token, id_token, otp, none. The \"none\" value cannot be used with any other response type value.",
+                        "description": "The OAuth 2.0 specification allows for registration of space-separated response_type parameter values. If a Response Type contains one of more space characters (%20), it is compared as a space-delimited list of values in which the order of values does not matter. Possible values are: code, token, id_token and otp.",
                         "type": "string"
                     },
                     "client_id": {
@@ -2888,12 +2968,12 @@
                         "type": "string"
                     },
                     "redirect_uri": {
-                        "description": "Redirect URI. Required, except with response_type=otp and send=code.",
+                        "description": "Redirect URI. Required, except with response_type=otp.",
                         "type": "string",
                         "format": "uri"
                     },
                     "scope": {
-                        "description": "Space-delimited scopes",
+                        "description": "Space-delimited scopes. Required: an empty scope, or one the client is not allowed, is rejected.",
                         "type": "string"
                     },
                     "state": {
@@ -2931,7 +3011,7 @@
                         "type": "string"
                     },
                     "code_challenge_method": {
-                        "description": "Optional. PKCE challenge method",
+                        "description": "PKCE challenge method. Required when code_challenge is sent.",
                         "type": "string",
                         "enum": [
                             "plain",
@@ -2999,30 +3079,24 @@
                         "type": "string"
                     },
                     "connection": {
-                        "description": "Passwordless (response_type=otp), required. Where the one-time code goes: email, sms, or inline (returned in the response body; only for a resource server client allowed to act for this client, authenticated with its own credentials).",
+                        "description": "Passwordless (response_type=otp), required. Where the one-time code goes: email, or inline (returned in the response body; only for a resource server client allowed to act for this client, authenticated with its own credentials). The request validator also accepts sms, but no SMS delivery exists and the request fails.",
                         "type": "string",
                         "enum": [
                             "email",
-                            "sms",
                             "inline"
                         ]
                     },
                     "send": {
-                        "description": "Passwordless (response_type=otp), required. code sends the one-time code; link sends a sign-in link and needs redirect_uri.",
+                        "description": "Passwordless (response_type=otp), required. Only code (send the one-time code) is delivered: the request validator also accepts link, but the request fails.",
                         "type": "string",
                         "enum": [
-                            "code",
-                            "link"
+                            "code"
                         ]
                     },
                     "email": {
                         "description": "Passwordless (response_type=otp). Required with connection=email.",
                         "type": "string",
                         "format": "email"
-                    },
-                    "phone_number": {
-                        "description": "Passwordless (response_type=otp). Required with connection=sms.",
-                        "type": "string"
                     }
                 },
                 "type": "object"
@@ -3144,15 +3218,10 @@
                         "description": "Space-delimited scopes",
                         "type": "string"
                     },
-                    "audience": {
-                        "description": "Target audience (client_credentials grant)",
-                        "type": "string"
-                    },
                     "connection": {
-                        "description": "Connection type (passwordless grant)",
+                        "description": "Connection the one-time code was sent through (passwordless grant). The request validator also accepts sms, but no SMS code can be issued, so only email can be redeemed.",
                         "type": "string",
                         "enum": [
-                            "sms",
                             "email"
                         ]
                     },
@@ -3162,10 +3231,6 @@
                     },
                     "email": {
                         "description": "Email address (passwordless grant, connection=email)",
-                        "type": "string"
-                    },
-                    "phone_number": {
-                        "description": "Phone number (passwordless grant, connection=sms)",
                         "type": "string"
                     }
                 },
