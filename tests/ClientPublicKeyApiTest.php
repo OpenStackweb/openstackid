@@ -154,6 +154,14 @@ class ClientPublicKeyApiTest extends BrowserKitTestCase {
         $this->assertTrue($this->createSigningKey('old key', JSONWebSignatureAndEncryptionAlgorithms::RS256, '-30 days', '-10 days')->expired);
     }
 
+    public function testKeyCanBeUsedUntilTheEndOfItsLastDay(): void
+    {
+        $key = $this->createSigningKey('last day key', JSONWebSignatureAndEncryptionAlgorithms::RS256, '-10 days', 'today');
+
+        $this->assertEquals((new DateTime('today 23:59:59'))->getTimestamp(), $key->valid_to);
+        $this->assertFalse($key->expired);
+    }
+
     private function client(): Client
     {
         return EntityManager::getRepository(Client::class)->findOneBy(['client_id' => '.-_~87D8/Vcvr6fvQbH4HyNgwTlfSyQ3x.openstack.client']);
