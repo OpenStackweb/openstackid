@@ -58,6 +58,7 @@ use utils\json_types\StringOrURI;
  */
 class ClientJWKSetReaderTest extends TestCase
 {
+    private const Issuer        = 'https://idp.example.com';
     private const TokenEndpoint = 'https://idp.example.com/oauth2/token';
     private const ClientId      = 'jwks-client';
     private const SigKid        = 'sig-1';
@@ -384,6 +385,7 @@ class ClientJWKSetReaderTest extends TestCase
 
         $validator = new ClientPrivateKeyAssertionAuthContextValidator();
         $validator->setTokenEndpointUrl(self::TokenEndpoint);
+        $validator->setIssuer(self::Issuer);
         $validator->setJWKSetReader(new HttpIClientJWKSetReader());
         $validator->setCacheService($cache_service);
 
