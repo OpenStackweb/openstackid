@@ -1,6 +1,6 @@
 import React from "react";
 import {renderToStaticMarkup} from "react-dom/server";
-import {AppName, RedirectNotice, safeWebsiteUrl} from "./consent_components";
+import {AppName, RedirectNotice, safeWebsiteUrl} from "oauth2/consent_components";
 
 const NATIVE_REDIRECT = 'com.fntech.ftnattendee://callback';
 
