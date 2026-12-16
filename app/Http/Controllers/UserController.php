@@ -24,6 +24,7 @@ use App\ModelSerializers\SerializerRegistry;
 use App\Services\Auth\IDeviceTrustService;
 use App\Services\Auth\IRecoveryCodeService;
 use App\Services\Auth\IAccountChooserService;
+use App\Services\Auth\ILoginCaptchaGateService;
 use App\Services\Auth\ITwoFactorAuditService;
 use App\Services\Auth\ITwoFactorChallengeService;
 use App\Services\Auth\IUserService as AuthUserService;
@@ -172,6 +173,11 @@ final class UserController extends OpenIdController
     private $account_chooser_service;
 
     /**
+     * @var ILoginCaptchaGateService
+     */
+    private $login_captcha_gate_service;
+
+    /**
      * @param IMementoOpenIdSerializerService $openid_memento_service
      * @param IMementoOAuth2SerializerService $oauth2_memento_service
      * @param IAuthService $auth_service
@@ -212,6 +218,7 @@ final class UserController extends OpenIdController
         IRecoveryCodeService $recovery_code_service,
         ITwoFactorChallengeService $two_factor_challenge_service,
         IAccountChooserService $account_chooser_service,
+        ILoginCaptchaGateService $login_captcha_gate_service,
     )
     {
         $this->openid_memento_service = $openid_memento_service;
@@ -234,6 +241,7 @@ final class UserController extends OpenIdController
         $this->recovery_code_service = $recovery_code_service;
         $this->two_factor_challenge_service = $two_factor_challenge_service;
         $this->account_chooser_service = $account_chooser_service;
+        $this->login_captcha_gate_service = $login_captcha_gate_service;
 
         $this->middleware(function ($request, $next) use($login_hint_process_strategy){
 
@@ -300,6 +308,17 @@ final class UserController extends OpenIdController
         $params = [];
         if ($this->account_chooser_service->shouldOfferChooser(Request::has(OAuth2Protocol::OAuth2Protocol_LoginHint)))
             $params[ILoginStrategy::AccountChooserUrlParam] = URL::action('UserController@getSelectAccount', $this->explicitTenantQuery());
+
+        // After a failed POST, errorLogin() flashes the counters. On any other visit the form
+        // still has to show the captcha when this session or this client IP is already at the
+        // threshold, or the next submit would fail for a captcha the user was never shown.
+        if (!Session::has(ILoginCaptchaGateService::CaptchaAttemptsSessionKey)) {
+            $captcha_attempts = $this->login_captcha_gate_service->getFailedAttempts(null);
+            if ($captcha_attempts > 0) {
+                Session::now(ILoginCaptchaGateService::CaptchaAttemptsSessionKey, $captcha_attempts);
+                Session::now('max_login_attempts_2_show_captcha', $this->server_configuration_service->getConfigValue("MaxFailed.LoginAttempts.2ShowCaptcha"));
+            }
+        }
 
         return $this->login_strategy->getLogin($params);
     }
@@ -608,7 +627,13 @@ final class UserController extends OpenIdController
     {
         $max_login_attempts_2_show_captcha = $this->server_configuration_service->getConfigValue("MaxFailed.LoginAttempts.2ShowCaptcha");
         $max_login_failed_attempts = intval($this->server_configuration_service->getConfigValue("MaxFailed.Login.Attempts"));
+        // the account's failed logins, for the lockout warning on the login form
         $login_attempts                    = 0;
+        // the failed logins that decide the captcha (ILoginCaptchaGateService)
+        $captcha_attempts                  = 0;
+        // the username this attempt is counted for, and whether it is still to be ended
+        $captcha_username                  = null;
+        $captcha_attempt_open              = false;
         $username                          = '';
         $user = null;
 
@@ -623,7 +648,13 @@ final class UserController extends OpenIdController
             if (isset($data['password']))
                 $data['password'] = trim($data['password']);
 
-            $login_attempts = intval(Request::input('login_attempts'));
+            // Only server-side counters decide the captcha: a counter sent in the request
+            // body could be left out or set to zero by the client. The attempt is counted
+            // before the credentials are checked, so logins that run at the same time from
+            // other sessions do not all get the count from before them.
+            $captcha_username = is_string($data['username'] ?? null) ? $data['username'] : null;
+            $captcha_attempts = $this->login_captcha_gate_service->reserveAttempt($captcha_username);
+            $captcha_attempt_open = true;
             // Build the validation constraint set.
             $rules = [
                 'username' => 'required|email',
@@ -632,7 +663,7 @@ final class UserController extends OpenIdController
                 'connection' => 'sometimes|string|in:sms,email',
             ];
 
-            if ($login_attempts >= $max_login_attempts_2_show_captcha) {
+            if ($captcha_attempts >= $max_login_attempts_2_show_captcha) {
                 $rules['cf-turnstile-response'] = ['required', new Turnstile()];
             }
             // Create a new validator instance.
@@ -652,6 +683,9 @@ final class UserController extends OpenIdController
                         // Validate credentials WITHOUT establishing a session, so the
                         // MFA gate can run before the user is authenticated.
                         $user = $this->auth_service->validateCredentials($username, $password);
+                        // the password is proven: the 2FA challenge has its own rate limits
+                        $this->login_captcha_gate_service->registerSuccessfulLogin($captcha_username);
+                        $captcha_attempt_open = false;
 
                         $cookieToken = $this->getCookieToken();
 
@@ -686,6 +720,8 @@ final class UserController extends OpenIdController
 
                         $otpClaim = OAuth2OTP::fromParams($username, $connection, $password);
                         $this->auth_service->loginWithOTP($otpClaim, $client);
+                        $this->login_captcha_gate_service->registerSuccessfulLogin($captcha_username);
+                        $captcha_attempt_open = false;
                         // this runs in the user's browser, unlike grant_type=passwordless at the token endpoint
                         $this->auth_service->registerBrowserSignIn($this->auth_service->getCurrentUser());
                         // A completed login must not leave the OTP screen restorable
@@ -696,7 +732,9 @@ final class UserController extends OpenIdController
                     }
                 } catch (AuthenticationException $ex) {
                     // failed login attempt...
-
+                    // counted the same way for every username, whether the account exists or not
+                    $captcha_attempts = $this->login_captcha_gate_service->registerFailedAttempt($captcha_username);
+                    $captcha_attempt_open = false;
                     $user = $this->auth_service->getUserByUsername($username);
                     if (!is_null($user)) {
                         $login_attempts = $user->getLoginFailedAttempt();
@@ -708,6 +746,7 @@ final class UserController extends OpenIdController
                             'max_login_attempts_2_show_captcha' => $max_login_attempts_2_show_captcha,
                             'max_login_failed_attempts' => $max_login_failed_attempts,
                             'login_attempts' => $login_attempts,
+                            ILoginCaptchaGateService::CaptchaAttemptsSessionKey => $captcha_attempts,
                             'error_message' => $ex->getMessage(),
                             'user_fullname' => !is_null($user) ? $user->getFullName() : "",
                             'user_pic' => !is_null($user) ? $user->getPic(): "",
@@ -726,6 +765,7 @@ final class UserController extends OpenIdController
                 'max_login_attempts_2_show_captcha' => $max_login_attempts_2_show_captcha,
                 'max_login_failed_attempts'         => $max_login_failed_attempts,
                 'login_attempts'                    => $login_attempts,
+                ILoginCaptchaGateService::CaptchaAttemptsSessionKey => $captcha_attempts,
                 'validator'                         => $validator,
             ];
 
@@ -734,6 +774,7 @@ final class UserController extends OpenIdController
             }
 
             if(!is_null($user)){
+                $response_data['login_attempts'] = $user->getLoginFailedAttempt();
                 // keeps the login on this user: without it the account chooser gate would
                 // take a guest with remembered accounts away from the error
                 $response_data['username'] = $user->getEmail();
@@ -751,12 +792,15 @@ final class UserController extends OpenIdController
         } catch (UnverifiedEmailMemberException $ex1) {
             Log::warning($ex1);
 
+            $captcha_attempts = $this->login_captcha_gate_service->registerFailedAttempt($captcha_username);
+            $captcha_attempt_open = false;
             $user = $this->auth_service->getUserByUsername($username);
 
             $response_data =    [
                 'max_login_attempts_2_show_captcha' => $max_login_attempts_2_show_captcha,
                 'max_login_failed_attempts'         => $max_login_failed_attempts,
                 'login_attempts'                    => $login_attempts,
+                ILoginCaptchaGateService::CaptchaAttemptsSessionKey => $captcha_attempts,
                 'username'                          => $username,
                 'error_message'                     => $ex1->getMessage(),
             ];
@@ -782,6 +826,11 @@ final class UserController extends OpenIdController
         } catch (Exception $ex) {
             Log::error($ex);
             return Redirect::action('UserController@getLogin');
+        } finally {
+            // a validation error or an error before the credential check: not a failed login
+            if ($captcha_attempt_open) {
+                $this->login_captcha_gate_service->releaseAttempt($captcha_username);
+            }
         }
     }
 

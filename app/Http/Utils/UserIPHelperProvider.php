@@ -13,6 +13,7 @@
  **/
 
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Request;
 /**
  * Class UserIPHelperProvider
  * @package App\Http\Utils
@@ -30,5 +31,31 @@ final class UserIPHelperProvider implements IUserIPHelperProvider
         $ip = $_SERVER['HTTP_CLIENT_IP'] ?? ($_SERVER['HTTP_X_FORWARDED_FOR'] ?? ($_SERVER['REMOTE_ADDR'] ?? ''));
         Log::debug(sprintf("UserIPHelperProvider::getCurrentUserIpAddress ip %s", $ip));
         return $ip;
+    }
+
+    public function getEdgeClientIpAddress(): string
+    {
+        $remote_addr = trim((string)Request::server('REMOTE_ADDR'));
+
+        if (!self::isPrivateAddress($remote_addr)) {
+            return $remote_addr;
+        }
+
+        $entries = explode(',', (string)Request::header('X-Forwarded-For'));
+        $last = trim(end($entries));
+
+        return filter_var($last, FILTER_VALIDATE_IP) !== false ? $last : $remote_addr;
+    }
+
+    /**
+     * Private (10/8, 172.16/12, 192.168/16, fc00::/7) or reserved (127/8, ::1, ...) addresses:
+     * the proxies in front of the app.
+     * @param string $ip
+     * @return bool
+     */
+    private static function isPrivateAddress(string $ip): bool
+    {
+        return filter_var($ip, FILTER_VALIDATE_IP) !== false
+            && filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE) === false;
     }
 }

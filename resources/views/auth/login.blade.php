@@ -73,6 +73,10 @@
             config.loginAttempts = {{Session::get("login_attempts")}};
         @endif
 
+        @if(Session::has(\App\Services\Auth\ILoginCaptchaGateService::CaptchaAttemptsSessionKey))
+            config.captchaAttempts = {{ (int)Session::get(\App\Services\Auth\ILoginCaptchaGateService::CaptchaAttemptsSessionKey) }};
+        @endif
+
         @if(Session::has('user_is_active'))
             config.user_is_active = {{Session::get("user_is_active")}};
         @endif

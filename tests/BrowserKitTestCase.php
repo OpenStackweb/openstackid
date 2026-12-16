@@ -12,6 +12,7 @@
  * limitations under the License.
  **/
 use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Redis;
@@ -38,6 +39,10 @@ abstract class BrowserKitTestCase extends BaseTestCase
         parent::setUp(); // Don't forget this!
         $this->redis = Redis::connection();
         $this->redis->flushall();
+        // the cache store is the file one unless CACHE_DRIVER says otherwise, which flushall()
+        // does not reach: rate limiter counters (e.g. the login captcha's, keyed by the client IP
+        // every test shares) would leak from one test into the next
+        Cache::flush();
         $this->prepareForTests();
     }
 

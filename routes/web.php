@@ -59,7 +59,8 @@ Route::group(array('middleware' => ['ssl']), function () {
                 Route::post('recovery', ['middleware' => ['csrf', '2fa.rate:recovery'], 'uses' => 'UserController@verify2FARecovery']);
                 Route::post('resend',   ['middleware' => ['csrf', '2fa.rate:resend'],   'uses' => 'UserController@resend2FA']);
             });
-            Route::post('', ['middleware' => 'csrf', 'uses' => 'UserController@postLogin']);
+            // one login at a time per session: the session's captcha counter is read, then written
+            Route::post('', ['middleware' => 'csrf', 'uses' => 'UserController@postLogin'])->block();
             Route::get('cancel', "UserController@cancelLogin");
             Route::post('reset', ['middleware' => 'csrf', 'uses' => 'UserController@resetLogin']);
             Route::group(array('prefix' => '{provider}'), function () {
