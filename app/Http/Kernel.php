@@ -29,6 +29,8 @@ class Kernel extends HttpKernel
      * @var array
      */
     protected $middleware = [
+        // first, so every other middleware sees the client address
+        \App\Http\Middleware\TrustProxies::class,
         \Illuminate\Foundation\Http\Middleware\CheckForMaintenanceMode::class,
         \App\Http\Middleware\TrackRequestMiddleware::class,
         \App\Http\Middleware\SingleAccessPoint::class,
