@@ -349,30 +349,51 @@ final class ClientService extends AbstractService implements IClientService
     }
 
     /**
-     * A finite refresh token lifetime shorter than the access token lifetime makes still-valid access
-     * tokens fail introspection (invalid_grant) as soon as their refresh token expires, because the
-     * linked refresh token is reloaded on every access token lookup and an expired one is rejected the
-     * same way a revoked one is. Until expiry and invalidation are told apart, 0 (never expires) or a
-     * value >= OAuth2.AccessToken.Lifetime are the only safe overrides.
-     * Only checked when the payload carries the field, so unrelated edits of a client holding an older
-     * value are not blocked.
-     * @param Client $client
+     * Validates a per client refresh token lifetime override. Only checked when the payload carries the
+     * field AND it changes the stored value: the console resends the current value on every save, and an
+     * unrelated edit must not be blocked because of a value that was stored earlier (or by someone else).
+     *
+     * - A finite value shorter than the access token lifetime makes still-valid access tokens fail
+     *   introspection (invalid_grant) as soon as their refresh token expires, because the linked refresh
+     *   token is reloaded on every access token lookup and an expired one is rejected the same way a
+     *   revoked one is. Until expiry and invalidation are told apart, 0 (never expires) or a value >=
+     *   OAuth2.AccessToken.Lifetime are the only safe overrides.
+     * - The global OAuth2.RefreshToken.Lifetime is a server admin policy. When it is finite, a user that
+     *   is not a server admin can only choose a value in (0, global]: 0 (never expires) and longer
+     *   lifetimes would let a client owner opt out of it. null (inherit the global) is always allowed.
+     * @param Client $client client already holding the new value
      * @param array $payload
+     * @param int|null $previous_value value stored before this request (null on create)
+     * @param User|null $user user making the change
      * @throws ValidationException
      */
-    private function assertRefreshTokenLifetimeCoversAccessToken(Client $client, array $payload): void
+    private function assertRefreshTokenLifetimeAllowed(Client $client, array $payload, ?int $previous_value, ?User $user): void
     {
         if (!array_key_exists('refresh_token_lifetime', $payload)) return;
-        $refresh_token_lifetime = $client->getRefreshTokenLifetime();
-        if (is_null($refresh_token_lifetime) || $refresh_token_lifetime === 0) return;
+        $value = $client->getRefreshTokenLifetime();
+        if (is_null($value) || $value === $previous_value) return;
+
         $access_token_lifetime = intval($this->configuration_service->getConfigValue('OAuth2.AccessToken.Lifetime'));
-        if ($refresh_token_lifetime < $access_token_lifetime)
+        if ($value !== 0 && $value < $access_token_lifetime)
             throw new ValidationException
             (
                 sprintf
                 (
                     'refresh_token_lifetime must be 0 (never expires) or at least the access token lifetime (%s seconds).',
                     $access_token_lifetime
+                )
+            );
+
+        if (!is_null($user) && $user->isOpenIdServerAdmin()) return;
+
+        $global_lifetime = intval($this->configuration_service->getConfigValue('OAuth2.RefreshToken.Lifetime'));
+        if ($global_lifetime > 0 && ($value === 0 || $value > $global_lifetime))
+            throw new ValidationException
+            (
+                sprintf
+                (
+                    'refresh_token_lifetime can not exceed the server refresh token lifetime (%s seconds); only server administrators can set 0 (never expires) or a longer value.',
+                    $global_lifetime
                 )
             );
     }
@@ -402,7 +423,7 @@ final class ClientService extends AbstractService implements IClientService
                 }
 
                 $client = ClientFactory::build($payload);
-                $this->assertRefreshTokenLifetimeCoversAccessToken($client, $payload);
+                $this->assertRefreshTokenLifetimeAllowed($client, $payload, null, $current_user);
                 $client = $this->client_credential_generator->generate($client);
 
                 if(isset($payload['admin_users']) && is_array($payload['admin_users'])) {
@@ -464,8 +485,9 @@ final class ClientService extends AbstractService implements IClientService
                     throw new ValidationException('application type does not match.');
                 }
 
+                $previous_refresh_token_lifetime = $client->getRefreshTokenLifetime();
                 ClientFactory::populate($client, $payload);
-                $this->assertRefreshTokenLifetimeCoversAccessToken($client, $payload);
+                $this->assertRefreshTokenLifetimeAllowed($client, $payload, $previous_refresh_token_lifetime, $editing_user);
 
                 // validate uris
                 switch($client->getApplicationType()) {
