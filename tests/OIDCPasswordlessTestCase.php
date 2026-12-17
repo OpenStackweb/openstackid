@@ -16,6 +16,7 @@ use App\Mail\OAuth2PasswordlessOTPMail;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Mail;
 use jwe\IJWE;
+use PHPUnit\Framework\Attributes\DataProvider;
 use jwk\impl\RSAJWKFactory;
 use jwk\JSONWebKeyPublicKeyUseValues;
 use jws\IJWS;
@@ -449,6 +450,67 @@ class OIDCPasswordlessTestCase extends OpenStackIDBaseTestCase
         $this->assertTrue(!empty($access_token));
         $this->assertTrue(!empty($refresh_token));
         $this->assertTrue(!empty($id_token));
+    }
+
+    /**
+     * Regression: a per-client refresh token lifetime override skips the getConfigValue() transaction
+     * that used to flush the freshly persisted access token, so createAccessTokenFromOTP() must flush it
+     * itself before createRefreshToken() looks it up.
+     */
+    #[DataProvider('clientRefreshTokenLifetimeProvider')]
+    public function testCodeEmailFlowWithClientRefreshTokenLifetimeOverride(int $override) {
+
+        self::$client->setRefreshTokenLifetime($override);
+        EntityManager::persist(self::$client);
+        EntityManager::flush();
+
+        $scope = sprintf('%s profile email address %s',
+            OAuth2Protocol::OpenIdConnect_Scope,
+            OAuth2Protocol::OfflineAccess_Scope
+        );
+
+        $response = $this->action("POST", "OAuth2\\OAuth2ProviderController@auth", [
+            'client_id' => self::$client->getClientId(),
+            'scope' => $scope,
+            OAuth2Protocol::OAuth2Protocol_Nonce => '123456',
+            OAuth2Protocol::OAuth2Protocol_ResponseType => OAuth2Protocol::OAuth2Protocol_ResponseType_OTP,
+            OAuth2Protocol::OAuth2PasswordlessConnection => OAuth2Protocol::OAuth2PasswordlessConnectionEmail,
+            OAuth2Protocol::OAuth2PasswordlessSend => OAuth2Protocol::OAuth2PasswordlessSendCode,
+            OAuth2Protocol::OAuth2PasswordlessEmail => "test@test.com",
+        ], [], [], []);
+
+        $this->assertResponseStatus(200);
+        $otp = null;
+        Mail::assertNotQueued(OAuth2PasswordlessOTPMail::class, function(OAuth2PasswordlessOTPMail $email) use(&$otp){
+            $otp = $email->otp;
+        });
+
+        $response = $this->action("POST", "OAuth2\\OAuth2ProviderController@token", [
+            'grant_type' => OAuth2Protocol::OAuth2Protocol_GrantType_Passwordless,
+            OAuth2Protocol::OAuth2PasswordlessConnection => OAuth2Protocol::OAuth2PasswordlessConnectionEmail,
+            OAuth2Protocol::OAuth2PasswordlessEmail => "test@test.com",
+            OAuth2Protocol::OAuth2Protocol_ResponseType_OTP => $otp,
+            OAuth2Protocol::OAuth2Protocol_Scope => $scope
+        ], [], [], [],
+            ["HTTP_Authorization" => " Basic " . base64_encode(self::$client->getClientId() . ':' . self::$client->getClientSecret())]);
+
+        $this->assertResponseStatus(200);
+        $json = json_decode($response->getContent());
+        $this->assertNotEmpty($json->refresh_token);
+
+        $row = \Illuminate\Support\Facades\DB::table('oauth2_refresh_token')
+            ->where('value', \Laminas\Crypt\Hash::compute('sha256', $json->refresh_token))
+            ->first();
+        $this->assertNotNull($row);
+        $this->assertSame($override, intval($row->lifetime));
+    }
+
+    public static function clientRefreshTokenLifetimeProvider(): array
+    {
+        return [
+            'never expires' => [0],
+            'one hour' => [3600],
+        ];
     }
 
     public function testCodeInlineFlow()
