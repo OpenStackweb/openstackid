@@ -13,10 +13,13 @@
  **/
 
 use App\Http\Controllers\Controller;
+use App\Http\Middleware\Authenticate;
 use Exception;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Request;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Response;
+use Illuminate\Support\Facades\Session;
 use OpenId\Exceptions\InvalidOpenIdMessageException;
 use OpenId\Exceptions\OpenIdBaseException;
 use OpenId\Helpers\OpenIdErrorMessages;
@@ -70,6 +73,10 @@ class OpenIdProviderController extends Controller
 
             //get response and manage it taking in consideration its type (direct or indirect)
             $response = $this->openid_protocol->handleOpenIdMessage($msg);
+
+            // this sign-in belongs to the application: forget the page the user asked for as a guest
+            if (Auth::check())
+                Session::forget(Authenticate::BackurlSessionKey);
 
             if ($response instanceof OpenIdResponse) {
                 $strategy = OpenIdResponseStrategyFactoryMethod::buildStrategy($response);

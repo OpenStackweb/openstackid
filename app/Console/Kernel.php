@@ -34,6 +34,8 @@ class Kernel extends ConsoleKernel
         Commands\CreateRawUser::class,
         Commands\CreateOAuth2TestClient::class,
         Commands\GetLatestOtp::class,
+        Commands\FacebookDataDeletionBackfill::class,
+        Commands\FacebookDataDeletionPurge::class,
         Commands\SpammerProcess\RebuildUserSpammerEstimator::class,
         Commands\SpammerProcess\UserSpammerProcessor::class,
     ];
@@ -51,5 +53,7 @@ class Kernel extends ConsoleKernel
         // user spammer
         $schedule->command('user-spam:rebuild')->dailyAt("02:30")->withoutOverlapping()->onOneServer();
         $schedule->command('user-spam:process')->dailyAt("03:30")->withoutOverlapping()->onOneServer();
+        // Facebook data deletion requests past their retention period
+        $schedule->command('idp:facebook-data-deletion-purge')->dailyAt("04:30")->withoutOverlapping()->onOneServer();
     }
 }

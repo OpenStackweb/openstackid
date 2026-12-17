@@ -16,6 +16,7 @@ use App\Http\Controllers\OpenId\DiscoveryController;
 use App\Http\Controllers\OpenId\OpenIdController;
 use App\Http\Controllers\Traits\JsonResponses;
 use App\Http\Controllers\Traits\MFACookieManager;
+use App\Http\Middleware\Authenticate;
 use App\Http\Utils\CountryList;
 use App\libs\Auth\Models\TwoFactorAuditLog;
 use App\libs\Auth\SocialLoginProviders;
@@ -412,7 +413,7 @@ final class UserController extends OpenIdController
         // Land on the profile editor once authenticated: postLogin() would otherwise
         // fall back to the OpenID identity page. Set after logout(), which flushes the
         // session; "backurl" is the post-login destination getIdentity() consumes.
-        Session::put('backurl', action("UserController@getProfile"));
+        Session::put(Authenticate::BackurlSessionKey, action("UserController@getProfile"));
         Session::save();
         $user = $this->auth_service->getUserById($user_id);
         $hint = $user ? $user->getEmail() : null;
@@ -1354,9 +1355,9 @@ final class UserController extends OpenIdController
                 return $this->discovery->user($identifier);
             }
 
-            $redirect = Session::get('backurl');
+            $redirect = Session::get(Authenticate::BackurlSessionKey);
             if (!empty($redirect)) {
-                Session::forget('backurl');
+                Session::forget(Authenticate::BackurlSessionKey);
                 Session::save();
                 return Redirect::to($redirect);
             }
