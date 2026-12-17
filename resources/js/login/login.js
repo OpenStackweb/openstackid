@@ -295,6 +295,9 @@ class LoginPage extends React.Component {
         ...this.state,
         user_name: value,
         invalid_email_format: false,
+        // the format error replaces any previous account lookup result
+        account_not_found: false,
+        account_verify_error: null,
         errors: { ...this.state.errors, email: "" },
       });
       return;
@@ -781,6 +784,9 @@ class LoginPage extends React.Component {
       this.setState({
         ...this.state,
         invalid_email_format: true,
+        // the format error replaces any previous account lookup result
+        account_not_found: false,
+        account_verify_error: null,
         errors: { ...this.state.errors, email: "Please enter a valid email address." },
       });
       return false;
