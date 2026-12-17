@@ -468,7 +468,9 @@ final class ClientService extends AbstractService implements IClientService
                         break;
                 }
 
-                if(isset($payload['admin_users']) && is_array($payload['admin_users'])) {
+                // admin users are managed by the application owner only; delegated admins resend the
+                // unchanged list on every save, so silently ignore it instead of failing the request
+                if(isset($payload['admin_users']) && is_array($payload['admin_users']) && $client->isOwner($editing_user)) {
                     $admin_users = $payload['admin_users'];
                     //add admin users
                     $client->removeAllAdminUsers();
