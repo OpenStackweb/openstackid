@@ -15,10 +15,13 @@
 use Auth\User;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Session;
 use Laminas\Crypt\Hash;
 use LaravelDoctrine\ORM\Facades\EntityManager;
 use Models\OAuth2\Client;
+use OAuth2\OAuth2Protocol;
 use OAuth2\Services\ITokenService;
+use Utils\Services\IAuthService;
 use Utils\Services\UtilsServiceCatalog;
 
 /**
@@ -122,5 +125,65 @@ final class OAuth2RefreshTokenLifetimeTest extends OpenStackIDBaseTestCase
         $this->setClientLifetime($this->client_a, null);
         [$lifetime] = $this->issueRefreshToken($this->client_a);
         $this->assertSame(0, $lifetime);
+    }
+
+    /**
+     * Runs the real authorization_code grant (auth endpoint + token endpoint) for $client_a and returns
+     * the persisted lifetime of the refresh token issued on the code exchange.
+     * Regression: with an override, createAccessToken() must flush the access token before
+     * createRefreshToken() looks it up (no getConfigValue() transaction flushes it anymore).
+     */
+    private function authCodeGrantRefreshTokenLifetime(): int
+    {
+        $client_id = $this->client_a->getClientId();
+        $client_secret = $this->client_a->getClientSecret();
+        Session::start();
+        $this->be($this->user);
+        Session::put("openid.authorization.response", IAuthService::AuthorizationResponse_AllowOnce);
+
+        $response = $this->action("POST", "OAuth2\\OAuth2ProviderController@auth", [
+            OAuth2Protocol::OAuth2Protocol_ClientId => $client_id,
+            OAuth2Protocol::OAuth2Protocol_RedirectUri => 'https://www.test.com/oauth2',
+            OAuth2Protocol::OAuth2Protocol_ResponseType => OAuth2Protocol::OAuth2Protocol_ResponseType_Code,
+            OAuth2Protocol::OAuth2Protocol_Scope => sprintf('%s/resource-server/read', Config::get('app.url')),
+            OAuth2Protocol::OAuth2Protocol_AccessType => OAuth2Protocol::OAuth2Protocol_AccessType_Offline
+        ], [], [], []);
+
+        $output = [];
+        parse_str(@parse_url($response->getTargetUrl())['query'], $output);
+
+        $response = $this->action("POST", "OAuth2\\OAuth2ProviderController@token", [
+            'code' => $output['code'],
+            'redirect_uri' => 'https://www.test.com/oauth2',
+            'grant_type' => OAuth2Protocol::OAuth2Protocol_GrantType_AuthCode,
+        ], [], [], [],
+            ["HTTP_Authorization" => " Basic " . base64_encode($client_id . ':' . $client_secret)]);
+
+        $this->assertResponseStatus(200);
+        $json = json_decode($response->getContent());
+        $this->assertNotEmpty($json->refresh_token);
+        $row = DB::table('oauth2_refresh_token')
+            ->where('value', Hash::compute('sha256', $json->refresh_token))
+            ->first();
+        $this->assertNotNull($row);
+        return intval($row->lifetime);
+    }
+
+    public function testAuthCodeGrantWithClientOverrideZero(): void
+    {
+        $this->setClientLifetime($this->client_a, 0);
+        $this->assertSame(0, $this->authCodeGrantRefreshTokenLifetime());
+    }
+
+    public function testAuthCodeGrantWithClientOverride(): void
+    {
+        $this->setClientLifetime($this->client_a, 3600);
+        $this->assertSame(3600, $this->authCodeGrantRefreshTokenLifetime());
+    }
+
+    public function testAuthCodeGrantWithoutOverrideUsesGlobalLifetime(): void
+    {
+        $this->setClientLifetime($this->client_a, null);
+        $this->assertSame(self::GLOBAL_LIFETIME, $this->authCodeGrantRefreshTokenLifetime());
     }
 }

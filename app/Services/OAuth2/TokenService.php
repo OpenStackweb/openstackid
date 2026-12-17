@@ -437,7 +437,7 @@ final class TokenService extends AbstractService implements ITokenService
             $access_token_db->setClient($client);
             $access_token_db->setOwner($user);
 
-            $this->access_token_repository->add($access_token_db);
+            $this->access_token_repository->add($access_token_db, true);
 
             //check if use refresh tokens...
             Log::debug
@@ -1925,7 +1925,7 @@ final class TokenService extends AbstractService implements ITokenService
                 $access_token_db->setClient($client);
                 $access_token_db->setOwner($this->auth_service->getCurrentUser());
 
-                $this->access_token_repository->add($access_token_db);
+                $this->access_token_repository->add($access_token_db, true);
 
                 //check if use refresh tokens...
 
