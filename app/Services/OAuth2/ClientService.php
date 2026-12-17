@@ -44,6 +44,7 @@ use Utils\Exceptions\UnacquiredLockException;
 use Utils\Http\HttpUtils;
 use Utils\Services\IAuthService;
 use Utils\Services\ILockManagerService;
+use Utils\Services\IServerConfigurationService;
 use Closure;
 /**
  * Class ClientService
@@ -107,6 +108,11 @@ final class ClientService extends AbstractService implements IClientService
     private $lock_manager_service;
 
     /**
+     * @var IServerConfigurationService
+     */
+    private $configuration_service;
+
+    /**
      * ClientService constructor.
      * @param IUserRepository $user_repository
      * @param IClientRepository $client_repository
@@ -116,6 +122,7 @@ final class ClientService extends AbstractService implements IClientService
      * @param IApiScopeRepository $scope_repository
      * @param ITransactionService $tx_service
      * @param ILockManagerService $lock_manager_service
+     * @param IServerConfigurationService $configuration_service
      */
     public function __construct
     (
@@ -126,10 +133,12 @@ final class ClientService extends AbstractService implements IClientService
         IClientCredentialGenerator  $client_credential_generator,
         IApiScopeRepository         $scope_repository,
         ITransactionService         $tx_service,
-        ILockManagerService         $lock_manager_service
+        ILockManagerService         $lock_manager_service,
+        IServerConfigurationService $configuration_service
     )
     {
         parent::__construct($tx_service);
+        $this->configuration_service       = $configuration_service;
         $this->auth_service                = $auth_service;
         $this->user_repository             = $user_repository;
         $this->scope_service               = $scope_service;
@@ -340,6 +349,35 @@ final class ClientService extends AbstractService implements IClientService
     }
 
     /**
+     * A finite refresh token lifetime shorter than the access token lifetime makes still-valid access
+     * tokens fail introspection (invalid_grant) as soon as their refresh token expires, because the
+     * linked refresh token is reloaded on every access token lookup and an expired one is rejected the
+     * same way a revoked one is. Until expiry and invalidation are told apart, 0 (never expires) or a
+     * value >= OAuth2.AccessToken.Lifetime are the only safe overrides.
+     * Only checked when the payload carries the field, so unrelated edits of a client holding an older
+     * value are not blocked.
+     * @param Client $client
+     * @param array $payload
+     * @throws ValidationException
+     */
+    private function assertRefreshTokenLifetimeCoversAccessToken(Client $client, array $payload): void
+    {
+        if (!array_key_exists('refresh_token_lifetime', $payload)) return;
+        $refresh_token_lifetime = $client->getRefreshTokenLifetime();
+        if (is_null($refresh_token_lifetime) || $refresh_token_lifetime === 0) return;
+        $access_token_lifetime = intval($this->configuration_service->getConfigValue('OAuth2.AccessToken.Lifetime'));
+        if ($refresh_token_lifetime < $access_token_lifetime)
+            throw new ValidationException
+            (
+                sprintf
+                (
+                    'refresh_token_lifetime must be 0 (never expires) or at least the access token lifetime (%s seconds).',
+                    $access_token_lifetime
+                )
+            );
+    }
+
+    /**
      * @param array $payload
      * @return IEntity
      * @throws \Exception
@@ -364,6 +402,7 @@ final class ClientService extends AbstractService implements IClientService
                 }
 
                 $client = ClientFactory::build($payload);
+                $this->assertRefreshTokenLifetimeCoversAccessToken($client, $payload);
                 $client = $this->client_credential_generator->generate($client);
 
                 if(isset($payload['admin_users']) && is_array($payload['admin_users'])) {
@@ -426,6 +465,7 @@ final class ClientService extends AbstractService implements IClientService
                 }
 
                 ClientFactory::populate($client, $payload);
+                $this->assertRefreshTokenLifetimeCoversAccessToken($client, $payload);
 
                 // validate uris
                 switch($client->getApplicationType()) {
