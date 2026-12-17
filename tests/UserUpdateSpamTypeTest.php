@@ -106,6 +106,29 @@ final class UserUpdateSpamTypeTest extends OpenStackIDBaseTestCase
         return $row;
     }
 
+    /**
+     * Puts a Ham row for the user's email in the spam estimator feed, the way a previous classification left it.
+     */
+    private function seedHamFeedRow(User $user): void
+    {
+        DB::table('users_spam_estimator_feed')->where('email', $user->getEmail())->delete();
+        DB::table('users_spam_estimator_feed')->insert([
+            'created_at' => gmdate('Y-m-d H:i:s'),
+            'updated_at' => gmdate('Y-m-d H:i:s'),
+            'first_name' => $user->getFirstName(),
+            'last_name'  => $user->getLastName(),
+            'email'      => $user->getEmail(),
+            'bio'        => null,
+            'spam_type'  => User::SpamTypeHam,
+        ]);
+        $this->assertEquals(1, $this->countFeedRows($user->getEmail()), 'precondition: feed row seeded');
+    }
+
+    private function countFeedRows(string $email): int
+    {
+        return DB::table('users_spam_estimator_feed')->where('email', $email)->count();
+    }
+
     private function assertNoVerificationEmailQueued(): void
     {
         Mail::assertNotQueued(UserEmailVerificationRequest::class);
@@ -129,13 +152,16 @@ final class UserUpdateSpamTypeTest extends OpenStackIDBaseTestCase
         $this->assertEquals('Renamed', $row->first_name);
         $this->assertEquals($new_email, $row->email);
         $this->assertEquals(0, $row->email_verified);
-        // the re classification still happens
+        // preUpdate resets the spam type (the feed itself is asserted in the bio test, an email change
+        // deletes the rows of the new address, not of the old one)
         $this->assertEquals(User::SpamTypeNone, $row->spam_type);
     }
 
     public function testAdminUpdateFirstNameAndBioIsStored(): void
     {
-        $user = $this->buildVerifiedUser();
+        $user  = $this->buildVerifiedUser();
+        $email = $user->getEmail();
+        $this->seedHamFeedRow($user);
 
         $this->put('/admin/api/v1/users/' . $user->getId(), [
             'first_name' => 'Renamed',
@@ -145,7 +171,11 @@ final class UserUpdateSpamTypeTest extends OpenStackIDBaseTestCase
         $row = $this->getUserRow($user->getId());
         $this->assertEquals('Renamed', $row->first_name);
         $this->assertEquals('a non empty bio', $row->bio);
+        // preUpdate resets the spam type ...
         $this->assertEquals(User::SpamTypeNone, $row->spam_type);
+        // ... and the after commit re classification really ran: it dropped the stale Ham row of the
+        // email and, being None now, did not add a new one
+        $this->assertEquals(0, $this->countFeedRows($email));
     }
 
     public function testAdminUpdateWithoutSpamTypeTriggerKeepsSpamType(): void
