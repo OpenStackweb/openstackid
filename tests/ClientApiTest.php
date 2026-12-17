@@ -613,6 +613,72 @@ class ClientApiTest extends BrowserKitTestCase {
         $this->assertTrue(EntityManager::getRepository(Client::class)->find($id)->isLocked());
     }
 
+    public function testUpdateCannotDeactivateClient(){
+
+        $client = EntityManager::getRepository(Client::class)->findOneBy(['app_name' => 'oauth2_test_app']);
+        $id = $client->id;
+        $this->assertTrue($client->isActive());
+
+        $this->action("PUT", "Api\\ClientApiController@update",
+            [
+                'id'               => $id,
+                'application_type' => $client->getApplicationType(),
+                'active'           => 0,
+            ],
+            [], [], []);
+
+        $this->assertResponseStatus(201);
+
+        EntityManager::clear();
+        $this->assertTrue(EntityManager::getRepository(Client::class)->find($id)->isActive());
+    }
+
+    private function putClientJson(int $id, array $payload): void
+    {
+        $this->call('PUT', sprintf('/admin/api/v1/clients/%s', $id), [], [], [],
+            ['CONTENT_TYPE' => 'application/json'], json_encode($payload));
+    }
+
+    public function testUpdateAdminUsersIgnoredForNonOwner(){
+
+        $client = EntityManager::getRepository(Client::class)->findOneBy(['app_name' => 'oauth2_test_app']);
+        $id       = $client->id;
+        $owner_id = $client->getOwner()->getId();
+
+        $others = array_values(array_filter(
+            EntityManager::getRepository(User::class)->findAll(),
+            fn($u) => $u->getId() !== $owner_id
+        ));
+        $this->assertGreaterThanOrEqual(2, count($others));
+        $delegated = $others[0];
+        $target    = $others[1];
+
+        // the owner delegates edition to $delegated
+        $this->putClientJson($id, [
+            'application_type' => $client->getApplicationType(),
+            'admin_users'      => [$delegated->getId()],
+        ]);
+        $this->assertResponseStatus(201);
+
+        // the delegated admin tries to add another user
+        EntityManager::clear();
+        $this->be(EntityManager::getRepository(User::class)->find($delegated->getId()));
+        $client = EntityManager::getRepository(Client::class)->find($id);
+
+        $this->putClientJson($id, [
+            'application_type' => $client->getApplicationType(),
+            'admin_users'      => [$delegated->getId(), $target->getId()],
+        ]);
+        $this->assertResponseStatus(201);
+
+        EntityManager::clear();
+        $admin_ids = array_map(
+            fn($u) => $u->getId(),
+            EntityManager::getRepository(Client::class)->find($id)->getAdminUsers()->toArray()
+        );
+        $this->assertEquals([$delegated->getId()], $admin_ids);
+    }
+
     public function testRegenerateClientSecretStillRotatesAndDispatchesEvent(){
 
         $client = EntityManager::getRepository(Client::class)->findOneBy(['app_name' => 'oauth2_test_app']);
