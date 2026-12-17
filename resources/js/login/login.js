@@ -22,6 +22,13 @@ import { emailValidator } from "../validator";
 import CustomSnackbar from "../components/custom_snackbar";
 import Banner from "../components/banner/banner";
 import { handleErrorResponse } from "../utils";
+import {
+  classifyAccountVerifyError,
+  isSessionExpired,
+  ACCOUNT_NOT_FOUND,
+  SESSION_EXPIRED,
+  SESSION_EXPIRED_MESSAGE,
+} from "./error_handling";
 
 import EmailInputForm from "./components/email_input_form";
 import PasswordInputForm from "./components/password_input_form";
@@ -64,6 +71,8 @@ class LoginPage extends React.Component {
       user_active: props.user_active ?? null,
       email_verified: props.email_verified ?? null,
       invalid_email_format: false,
+      account_not_found: false,
+      account_verify_error: null,
       errors: {
         email: "",
         otp: props.authError ?? "",
@@ -198,6 +207,8 @@ class LoginPage extends React.Component {
             password: "",
           },
           user_verified: true,
+          account_not_found: false,
+          account_verify_error: null,
           user_fullname: user_fullname,
           // A fresh code was just issued: seed/reset its expiry countdown.
           passwordlessLifetime: response?.otp_lifetime ?? null,
@@ -221,6 +232,10 @@ class LoginPage extends React.Component {
               ? response.body.error_message
               : "Too many attempts. Please try again later.";
           this.showAlert(msg, "warning");
+          return;
+        }
+        if (isSessionExpired(error)) {
+          this.showAlert(SESSION_EXPIRED_MESSAGE, "error");
           return;
         }
         this.showAlert("Oops... Something went wrong!", "error");
@@ -814,6 +829,8 @@ class LoginPage extends React.Component {
             user_pic: response.pic,
             user_fullname: response.full_name,
             user_verified: true,
+            account_not_found: false,
+            account_verify_error: null,
             user_active: response.is_active,
             email_verified: response.is_verified,
             authFlow: response.has_password_set ? FLOW.PASSWORD : FLOW.OTP,
@@ -836,20 +853,21 @@ class LoginPage extends React.Component {
       (error) => {
         let { response, status, message } = error;
 
+        const { type, message: errorMessage } =
+          classifyAccountVerifyError(status);
+
         let newErrors = {};
 
         newErrors["password"] = "";
-        newErrors["email"] = " ";
-
-        if (status == HTTP_CODES.TOO_MANY_REQUESTS) {
-          newErrors["email"] = "Too many requests. Try it later.";
-        }
+        newErrors["email"] = errorMessage;
 
         this.setState({
           ...this.state,
           user_pic: null,
           user_fullname: null,
           user_verified: false,
+          account_not_found: type === ACCOUNT_NOT_FOUND,
+          account_verify_error: type === ACCOUNT_NOT_FOUND ? null : type,
           errors: newErrors,
           disableInput: false,
         });
@@ -879,6 +897,10 @@ class LoginPage extends React.Component {
         );
       },
       (error) => {
+        if (isSessionExpired(error)) {
+          this.showAlert(SESSION_EXPIRED_MESSAGE, "error");
+          return;
+        }
         handleErrorResponse(error, (title, messageLines, type) => {
           const message = (messageLines ?? []).join(", ");
           this.showAlert(`${title}: ${message}`, type);
@@ -902,6 +924,8 @@ class LoginPage extends React.Component {
       user_pic: null,
       user_fullname: null,
       user_verified: false,
+      account_not_found: false,
+      account_verify_error: null,
       user_active: null,
       email_verified: null,
       authFlow: "password",
@@ -939,9 +963,9 @@ class LoginPage extends React.Component {
   }
 
   getSignUpSignInTitle() {
-    const { errors, user_active } = this.state;
+    const { account_not_found } = this.state;
 
-    if (errors.email && !this.state.invalid_email_format && this.existingUserCanContinue()) {
+    if (account_not_found && !this.state.invalid_email_format && this.existingUserCanContinue()) {
       return "Create an account for:";
     }
     return "Sign in";
@@ -1180,7 +1204,33 @@ class LoginPage extends React.Component {
                   // we already had an interaction and got an user error...
                   this.state.errors.email !== "" && (
                     <>
-                      {this.existingUserCanContinue() && !this.state.invalid_email_format && (
+                      {this.state.account_verify_error === SESSION_EXPIRED && (
+                        <Button
+                          variant="contained"
+                          color="primary"
+                          title="Reload page"
+                          className={styles.apply_button}
+                          onClick={() => window.location.reload()}
+                        >
+                          Reload page
+                        </Button>
+                      )}
+                      {this.state.account_verify_error !== null &&
+                        this.state.account_verify_error !== SESSION_EXPIRED && (
+                          <Button
+                            variant="contained"
+                            color="primary"
+                            title="Try again"
+                            className={styles.apply_button}
+                            disabled={this.state.disableInput}
+                            onClick={this.onValidateEmail}
+                          >
+                            Try again
+                          </Button>
+                        )}
+                      {this.state.account_not_found &&
+                        !this.state.invalid_email_format &&
+                        this.existingUserCanContinue() && (
                         <EmailErrorActions
                           disableInput={this.state.disableInput}
                           createAccountAction={createAccountAction}
