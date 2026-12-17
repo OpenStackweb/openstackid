@@ -65,7 +65,7 @@ final class UserUpdateSpamTypeTest extends OpenStackIDBaseTestCase
             'first_name'     => 'Ham',
             'last_name'      => 'User',
             'email'          => sprintf('ham.%s@test.com', $suffix),
-            'password'       => '1Qaz2wsx!',
+            'password'       => '1Qaz2wsx!9',
             'active'         => true,
             'email_verified' => true,
             'identifier'     => 'ham.' . $suffix,
@@ -336,8 +336,8 @@ final class UserUpdateSpamTypeTest extends OpenStackIDBaseTestCase
 
         $this->put('/admin/api/v1/users/' . $user->getId(), [
             'email'    => $new_email,
-            'password'              => '2Wsx3edc!',
-            'password_confirmation' => '2Wsx3edc!',
+            'password'              => '2Wsx3edc!0',
+            'password_confirmation' => '2Wsx3edc!0',
         ])->assertResponseStatus(201);
 
         $row = $this->getUserRow($user->getId());

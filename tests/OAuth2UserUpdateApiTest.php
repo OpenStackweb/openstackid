@@ -188,7 +188,7 @@ final class OAuth2UserUpdateApiTest extends OAuth2ProtectedApiTestCase
             'first_name'     => 'Ham',
             'last_name'      => 'User',
             'email'          => sprintf('ham.%s@test.com', $suffix),
-            'password'       => '1Qaz2wsx!',
+            'password'       => '1Qaz2wsx!9',
             'active'         => true,
             'email_verified' => true,
             'identifier'     => 'ham.' . $suffix,
