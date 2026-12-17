@@ -25,6 +25,11 @@ use Illuminate\Support\Facades\URL;
 class Authenticate
 {
     /**
+     * Session key of the page a guest asked for, to return to it after login.
+     */
+    const BackurlSessionKey = 'backurl';
+
+    /**
      * Handle an incoming request.
      *
      * @param  \Illuminate\Http\Request  $request
@@ -35,7 +40,7 @@ class Authenticate
     public function handle($request, Closure $next, $guard = null)
     {
        if (Auth::guard($guard)->guest()) {
-            Session::put('backurl', URL::full());
+            Session::put(self::BackurlSessionKey, URL::full());
             Session::save();
             return Redirect::action('UserController@getLogin');
         }
@@ -65,9 +70,9 @@ class Authenticate
             return $next($request);
         }
 
-        $redirect = Session::get('backurl');
+        $redirect = Session::get(self::BackurlSessionKey);
         if (!empty($redirect)) {
-            Session::forget('backurl');
+            Session::forget(self::BackurlSessionKey);
             Session::save();
             Log::debug
             (
