@@ -17,7 +17,7 @@ import {object, ref, string} from 'yup';
 import Alert from '@material-ui/lab/Alert';
 import DateRangePicker from '@wojtekmaj/react-daterange-picker'
 import moment from "moment";
-import {addPublicKey, removePublicKey, getPublicKeys} from '../actions';
+import {addPublicKey, removePublicKey, getPublicKeys, setPublicKeyActive} from '../actions';
 
 import '../../../../../styles/date_range_picker.scss';
 import 'react-calendar/dist/Calendar.css';
@@ -79,11 +79,14 @@ const PublicKeysAdmin = ({
         reloadPublicKeys();
     }, []);
 
-    const reloadPublicKeys = () => {
-        getPublicKeys(clientId, 1, 100).then((res) => {
-            setPublicKeys([...res.data]);
-        });
-    }
+    const reloadPublicKeys = () => getPublicKeys(clientId, 1, 100).then((res) => {
+        setPublicKeys([...res.data]);
+    });
+
+    // title says what was saved, so it is not taken for a failure of the change itself
+    const reloadPublicKeysAfter = (title, onReload = () => {}) => reloadPublicKeys().then(onReload, () => {
+        Swal(title, "The list could not be refreshed. Reload the page to see the current state of the keys.", "warning");
+    });
 
     const handleClickOpen = () => {
         setOpen(true);
@@ -109,7 +112,7 @@ const PublicKeysAdmin = ({
             if (result.value) {
                 removePublicKey(clientId, id).then(() => {
                     Swal("Public key deleted", "The public key has been deleted successfully", "success");
-                    reloadPublicKeys();
+                    reloadPublicKeysAfter("Public key deleted");
                 }).catch((err) => {
                     handleErrorResponse(err);
                 });
@@ -117,7 +120,15 @@ const PublicKeysAdmin = ({
         });
     };
 
-    const PublicKeyItem = ({publicKey, onDelete}) => (
+    const handlePKActiveChange = (id, active) => {
+        setPublicKeyActive(clientId, id, active).then(() => {
+            reloadPublicKeysAfter(active ? "Public key activated" : "Public key deactivated");
+        }).catch((err) => {
+            handleErrorResponse(err);
+        });
+    };
+
+    const PublicKeyItem = ({publicKey, onDelete, onActiveChange}) => (
         <Grid
             item
             container
@@ -129,7 +140,7 @@ const PublicKeysAdmin = ({
                 }
                 <VpnKeyIcon/>
             </Grid>
-            <Grid item xs={10}>
+            <Grid item xs={8}>
                 <Grid item xs={12}>
                     {publicKey.kid}&nbsp;
                     <Chip label={publicKey.usage}/>&nbsp;
@@ -139,8 +150,16 @@ const PublicKeysAdmin = ({
                     {publicKey.sha_256}
                 </Grid>
             </Grid>
-            <Grid item xs={1}>
-                <IconButton onClick={() => {
+            <Grid item container xs={3} justifyContent="flex-end" alignItems="center">
+                <Button
+                    size="small"
+                    variant="outlined"
+                    aria-label={`${publicKey.active ? 'Deactivate' : 'Activate'} ${publicKey.kid}`}
+                    onClick={() => onActiveChange(publicKey.id, !publicKey.active)}
+                >
+                    {publicKey.active ? 'Deactivate' : 'Activate'}
+                </Button>
+                <IconButton aria-label={`Delete ${publicKey.kid}`} onClick={() => {
                     if (onDelete) onDelete(publicKey.id);
                 }}>
                     <DeleteIcon fontSize="small"/>
@@ -175,9 +194,19 @@ const PublicKeysAdmin = ({
 
             console.log('public_key_saved', values)
 
-            addPublicKey(clientId, values).then(() => {
+            addPublicKey(clientId, values).then(({response}) => {
                 setOpen(false);
-                Swal("Public key added", "The public key has been added successfully", "success");
+                if (values.active && !response.active) {
+                    reloadPublicKeysAfter("Public key added as inactive", () => Swal(
+                        "Public key added as inactive",
+                        "It overlaps with another active key of the same type, usage and algorithm. " +
+                        "You can activate it from the list. While both keys are active, the application must send the key identifier (kid).",
+                        "warning"
+                    ));
+                    return;
+                }
+                reloadPublicKeysAfter("Public key added", () =>
+                    Swal("Public key added", "The public key has been added successfully", "success"));
             }).catch((err) => {
                 //console.log(err);
                 setOpen(false);
@@ -209,7 +238,8 @@ const PublicKeysAdmin = ({
                 publicKeys?.length > 0 ?
                     <Grid container spacing={1}>
                         {publicKeys.map((publicKey) => (
-                            <PublicKeyItem key={publicKey.id} publicKey={publicKey} onDelete={handlePKDelete}/>
+                            <PublicKeyItem key={publicKey.id} publicKey={publicKey} onDelete={handlePKDelete}
+                                           onActiveChange={handlePKActiveChange}/>
                         ))}
                     </Grid>
                     :

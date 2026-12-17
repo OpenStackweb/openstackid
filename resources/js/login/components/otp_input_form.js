@@ -21,7 +21,6 @@ const OTPInputForm = ({
   shouldShowCaptcha,
   captchaPublicKey,
   onReset,
-  loginAttempts,
 }) => {
   // The captcha only applies once the failed-attempts threshold is reached.
   const captcha = useTurnstileCaptcha(shouldShowCaptcha() ? captchaPublicKey : "");
@@ -90,12 +89,6 @@ const OTPInputForm = ({
       <input type="hidden" value="otp" id="flow" name="flow" />
       <input type="hidden" value={otpCode} id="password" name="password" />
       <input type="hidden" value="email" id="connection" name="connection" />
-      <input
-        type="hidden"
-        value={loginAttempts}
-        id="login_attempts"
-        name="login_attempts"
-      />
       <TurnstileCaptcha
         captcha={captcha}
         className={styles.turnstile}

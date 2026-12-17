@@ -59,7 +59,8 @@ Route::group(array('middleware' => ['ssl']), function () {
                 Route::post('recovery', ['middleware' => ['csrf', '2fa.rate:recovery'], 'uses' => 'UserController@verify2FARecovery']);
                 Route::post('resend',   ['middleware' => ['csrf', '2fa.rate:resend'],   'uses' => 'UserController@resend2FA']);
             });
-            Route::post('', ['middleware' => 'csrf', 'uses' => 'UserController@postLogin']);
+            // one login at a time per session: the session's captcha counter is read, then written
+            Route::post('', ['middleware' => 'csrf', 'uses' => 'UserController@postLogin'])->block();
             Route::get('cancel', "UserController@cancelLogin");
             Route::post('reset', ['middleware' => 'csrf', 'uses' => 'UserController@resetLogin']);
             Route::group(array('prefix' => '{provider}'), function () {
@@ -79,6 +80,8 @@ Route::group(array('middleware' => ['ssl']), function () {
             Route::get('{token}', 'Auth\EmailVerificationController@verify')->name("verification_verify");
             Route::post('', ['middleware' => 'csrf', 'uses' => 'Auth\EmailVerificationController@resend']);
         });
+
+        Route::get('profile-link', 'UserController@getProfileLink')->name('auth.profile-link');
 
         // password reset routes
 
@@ -145,7 +148,8 @@ Route::group(array('middleware' => ['ssl', 'auth']), function () {
     Route::any("/accounts/user/profile/trusted_site/delete/{id}", "UserController@deleteTrustedSite");
 });
 
-Route::group(['prefix' => 'admin', 'middleware' => ['ssl', 'auth']], function () {
+// state-changing admin routes authenticate with the browser session, so they need CSRF protection
+Route::group(['prefix' => 'admin', 'middleware' => ['ssl', 'auth', 'csrf']], function () {
     //client admin UI
     Route::group(['middleware' => ['oauth2.console.access']], function () {
         Route::get('clients/edit/{id}', ['middleware' => ['oauth2.currentuser.allow.client.edition'], 'uses' => 'AdminController@editRegisteredClient']);
@@ -195,7 +199,7 @@ Route::group(['prefix' => 'admin', 'middleware' => ['ssl', 'auth']], function ()
 Route::group([
     'namespace' => 'Api',
     'prefix' => 'admin/api/v1',
-    'middleware' => ['ssl', 'auth']], function () {
+    'middleware' => ['ssl', 'auth', 'csrf']], function () {
 
     Route::group(['prefix' => 'users'], function () {
 

@@ -12,7 +12,7 @@
  * limitations under the License.
  **/
 
-use App\libs\Utils\PunnyCodeHelper;
+use utils\PunnyCodeHelper;
 use Auth\Repositories\IUserRepository;
 use Auth\User;
 use utils\DoctrineFilterMapping;
@@ -139,5 +139,23 @@ final class DoctrineUserRepository
             ->setParameter('id', $id);
 
         return $qb->getQuery()->getOneOrNullResult();
+    }
+
+    /**
+     * @param string $provider
+     * @param string $external_id
+     * @return User[]
+     */
+    public function getAllByExternalId(string $provider, string $external_id): array
+    {
+        return $this->getEntityManager()
+            ->createQueryBuilder()
+            ->select("e")
+            ->from($this->getBaseEntity(), "e")
+            ->Where("e.external_provider = :provider AND e.external_id = :external_id")
+            ->setParameter("provider", $provider)
+            ->setParameter("external_id", $external_id)
+            ->getQuery()
+            ->getResult();
     }
 }

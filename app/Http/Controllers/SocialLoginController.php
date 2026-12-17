@@ -15,7 +15,7 @@
 use App\Http\Controllers\Traits\MFACookieManager;
 use App\libs\Auth\SocialLoginProviders;
 use App\libs\Utils\EmailUtils;
-use App\libs\Utils\PunnyCodeHelper;
+use utils\PunnyCodeHelper;
 use App\Services\Auth\IRememberedAccountsService;
 use App\Services\Auth\ITwoFactorChallengeService;
 use App\Services\Auth\IUserService;

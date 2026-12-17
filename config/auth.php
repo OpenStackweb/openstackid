@@ -114,6 +114,11 @@ return [
         'length'         => env('MFA_RECOVERY_CODE_LENGTH', 8),
         'low_threshold'  => env('MFA_RECOVERY_CODES_LOW_THRESHOLD', 3),
     ],
+    // failed logins per client IP and per submitted username count toward the login captcha
+    // threshold (MaxFailed.LoginAttempts.2ShowCaptcha) for this many minutes after the first one
+    'login_captcha' => [
+        'window_minutes' => env('AUTH_LOGIN_CAPTCHA_WINDOW_MINUTES', 15),
+    ],
     'allows_native_on_config' => env('AUTH_ALLOWS_NATIVE_AUTH_CONFIG', 1),
     'allows_opt_auth' => env('AUTH_ALLOWS_OTP_AUTH', 1),
 ];

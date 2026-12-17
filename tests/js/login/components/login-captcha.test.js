@@ -18,7 +18,6 @@ const COMMON = {
   userNameValue: 'ada@example.com',
   csrfToken: 'csrf-token',
   captchaPublicKey: 'site-key',
-  loginAttempts: 3,
 };
 
 const FORMS = [
@@ -36,6 +35,7 @@ const FORMS = [
       handleMouseDownPassword: jest.fn(),
       handleEmitOtpAction: jest.fn(),
       forgotPasswordAction: '/auth/password/reset',
+      loginAttempts: 3,
       maxLoginFailedAttempts: 10,
       userIsActive: true,
       helpAction: '/help',
@@ -121,5 +121,16 @@ describe.each(FORMS)('$name captcha gate', ({ Form, props, submitLabel }) => {
     expect(screen.queryByTestId('turnstile')).not.toBeInTheDocument();
     clickSubmit();
     expect(onAuthenticate).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe.each(FORMS)('$name posts no failed-attempts counter', ({ Form, props }) => {
+  // the server keeps the counters: a value posted by the form would be the client's to choose
+  it('has no login_attempts field', () => {
+    const { container } = render(
+      <Form {...props} onAuthenticate={jest.fn()} shouldShowCaptcha={() => false} />
+    );
+
+    expect(container.querySelector('input[name="login_attempts"]')).toBeNull();
   });
 });

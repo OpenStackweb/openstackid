@@ -18,6 +18,7 @@ use OAuth2\Exceptions\InvalidClientAuthenticationContextException;
 use OAuth2\Models\ClientAssertionAuthenticationContext;
 use OAuth2\Models\ClientAuthenticationContext;
 use utils\json_types\JsonValue;
+use Utils\Services\ICacheService;
 
 /**
  * Class ClientAssertionAuthContextValidator
@@ -25,11 +26,27 @@ use utils\json_types\JsonValue;
  */
 abstract class ClientAssertionAuthContextValidator implements IClientAuthContextValidator
 {
+    /**
+     * seconds since its iat during which an assertion is accepted
+     */
+    const AssertionMaxAge = 180;
+
+    /**
+     * extra seconds to remember a used jti, so it is never forgotten while its assertion is still accepted
+     */
+    const UsedJTIExtraLifetime = 60;
+
+    const UsedJTICachePrefix = 'oauth2.client_assertion.jti:';
 
     /**
      * @var string
      */
     private $token_endpoint_url;
+
+    /**
+     * @var ICacheService
+     */
+    private $cache_service;
 
     /**
      * @param string $token_endpoint_url
@@ -38,6 +55,16 @@ abstract class ClientAssertionAuthContextValidator implements IClientAuthContext
     public function setTokenEndpointUrl($token_endpoint_url)
     {
         $this->token_endpoint_url = $token_endpoint_url;
+        return $this;
+    }
+
+    /**
+     * @param ICacheService $cache_service
+     * @return $this
+     */
+    public function setCacheService(ICacheService $cache_service)
+    {
+        $this->cache_service = $cache_service;
         return $this;
     }
 
@@ -61,6 +88,9 @@ abstract class ClientAssertionAuthContextValidator implements IClientAuthContext
 
         if(empty($this->token_endpoint_url))
             throw new InvalidClientAuthenticationContextException('token_endpoint_url not set!');
+
+        if(is_null($this->cache_service))
+            throw new InvalidClientAuthenticationContextException('cache_service not set!');
 
         if( $context->getClient()->getTokenEndpointAuthInfo()->getAuthenticationMethod() !== $context->getAuthType())
             return false;
@@ -92,7 +122,6 @@ abstract class ClientAssertionAuthContextValidator implements IClientAuthContext
         $sub = $jws->getClaimSet()->getSubject()->getString();
         $jti = $jws->getClaimSet()->getJWTID();
 
-        //todo: prevent reuse of the token
         if(empty($jti)) return false;
 
         if($iss !== $sub)
@@ -101,9 +130,25 @@ abstract class ClientAssertionAuthContextValidator implements IClientAuthContext
         if($aud !== $this->token_endpoint_url)
             return false;
 
-        if($jws->isExpired(180)) return false;
+        if($jws->isExpired(self::AssertionMaxAge)) return false;
 
-        return true;
+        // must be the last check: an assertion that is rejected does not use up its jti
+        return $this->markAsUsed($iss, $jti);
 
+    }
+
+    /**
+     * @param string $client_id
+     * @param JsonValue $jti
+     * @return bool false when the client already used this jti
+     */
+    private function markAsUsed(string $client_id, JsonValue $jti): bool
+    {
+        return (bool)$this->cache_service->addSingleValue
+        (
+            self::UsedJTICachePrefix . hash('sha256', json_encode([$client_id, $jti->getValue()])),
+            '1',
+            self::AssertionMaxAge + self::UsedJTIExtraLifetime
+        );
     }
 }

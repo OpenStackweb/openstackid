@@ -19,8 +19,8 @@ use App\Jobs\AddUserAction;
 use App\Jobs\NotifyMonitoredSecurityGroupActivity;
 use App\libs\Auth\Models\IGroupSlugs;
 use App\libs\Auth\Models\UserRegistrationRequest;
-use App\libs\Utils\PunnyCodeHelper;
-use App\libs\Utils\TextUtils;
+use utils\PunnyCodeHelper;
+use libs\utils\TextUtils;
 use Doctrine\ORM\Event\PreUpdateEventArgs;
 use GuzzleHttp\Exception\RequestException;
 use Illuminate\Support\Facades\Auth;
@@ -383,21 +383,21 @@ class User extends BaseEntity
     private $pic;
 
     /**
-     * @var string
+     * @var string|null
      */
-    #[ORM\Column(name: 'external_id', type: 'string')]
+    #[ORM\Column(name: 'external_id', type: 'string', nullable: true)]
     private $external_id;
 
     /**
-     * @var string
+     * @var string|null
      */
-    #[ORM\Column(name: 'external_provider', type: 'string')]
+    #[ORM\Column(name: 'external_provider', type: 'string', nullable: true)]
     private $external_provider;
 
     /**
-     * @var string
+     * @var string|null
      */
-    #[ORM\Column(name: 'external_pic', type: 'string')]
+    #[ORM\Column(name: 'external_pic', type: 'string', nullable: true)]
     private $external_pic;
 
     // relations
@@ -2239,7 +2239,7 @@ SQL;
     }
 
     /**
-     * @return string
+     * @return string|null
      */
     public function getExternalProvider(): ?string
     {
@@ -2247,15 +2247,15 @@ SQL;
     }
 
     /**
-     * @param string $external_provider
+     * @param string|null $external_provider
      */
-    public function setExternalProvider(string $external_provider): void
+    public function setExternalProvider(?string $external_provider): void
     {
         $this->external_provider = $external_provider;
     }
 
     /**
-     * @return string
+     * @return string|null
      */
     public function getExternalPic(): ?string
     {
@@ -2263,25 +2263,25 @@ SQL;
     }
 
     /**
-     * @param string $external_pic
+     * @param string|null $external_pic
      */
-    public function setExternalPic(string $external_pic): void
+    public function setExternalPic(?string $external_pic): void
     {
         $this->external_pic = $external_pic;
     }
 
     /**
-     * @return string
+     * @return string|null
      */
-    public function getExternalId(): string
+    public function getExternalId(): ?string
     {
         return $this->external_id;
     }
 
     /**
-     * @param string $external_id
+     * @param string|null $external_id
      */
-    public function setExternalId(string $external_id): void
+    public function setExternalId(?string $external_id): void
     {
         $this->external_id = $external_id;
     }

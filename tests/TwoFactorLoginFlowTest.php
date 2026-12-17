@@ -12,6 +12,7 @@
  * limitations under the License.
  **/
 
+use RyanChandler\LaravelCloudflareTurnstile\Facades\Turnstile;
 use App\libs\Auth\Factories\UserFactory;
 use App\libs\Auth\Models\TwoFactorAuditLog;
 use App\libs\Auth\Models\UserRecoveryCode;
@@ -332,7 +333,10 @@ final class TwoFactorLoginFlowTest extends OpenStackIDBaseTestCase
             $this->postLoginOTP(self::ADMIN_EMAIL, 'wrong' . $i);
         }
         Session::forget('flash_notice');
-        $this->postLoginOTP(self::ADMIN_EMAIL, $code);
+        // three failed logins also reach the login captcha threshold: solve it, so the
+        // rejection comes from the dead code and not from a missing captcha
+        Turnstile::fake();
+        $this->postLoginOTP(self::ADMIN_EMAIL, $code, ['cf-turnstile-response' => 'dummy-token-accepted-by-mock']);
 
         $this->assertFalse(Auth::check(), 'a code guessed at three times must be dead');
         $this->assertStringContainsString('not valid', (string) Session::get('flash_notice'));
@@ -384,13 +388,19 @@ final class TwoFactorLoginFlowTest extends OpenStackIDBaseTestCase
         $fresh = $this->newestOtpCode(self::ADMIN_EMAIL);
         $this->assertNotSame($spent, $fresh);
 
+        // three failed logins also reach the login captcha threshold: solve it, so the
+        // following posts reach the code check
+        Turnstile::fake();
+        $captcha = ['cf-turnstile-response' => 'dummy-token-accepted-by-mock'];
         // the spent code still matches by value: those guesses must not be free
         for ($i = 0; $i < 3; $i++) {
-            $this->postLoginOTP(self::ADMIN_EMAIL, $spent);
+            $this->postLoginOTP(self::ADMIN_EMAIL, $spent, $captcha);
         }
-        $this->postLoginOTP(self::ADMIN_EMAIL, $fresh);
+        Session::forget('flash_notice');
+        $this->postLoginOTP(self::ADMIN_EMAIL, $fresh, $captcha);
 
         $this->assertFalse(Auth::check(), 'guesses that matched a spent code must count against the fresh one');
+        $this->assertStringContainsString('not valid', (string) Session::get('flash_notice'));
     }
 
     public function testAGuessWithNoClientCannotHitACodeIssuedToAClient(): void
@@ -2534,15 +2544,15 @@ final class TwoFactorLoginFlowTest extends OpenStackIDBaseTestCase
         ]);
     }
 
-    private function postLoginOTP(string $username, string $code)
+    private function postLoginOTP(string $username, string $code, array $extra = [])
     {
-        return $this->action('POST', 'UserController@postLogin', [
+        return $this->action('POST', 'UserController@postLogin', array_merge([
             'username'   => $username,
             'password'   => $code,
             'connection' => 'email',
             'flow'       => 'otp',
             '_token'     => Session::token(),
-        ]);
+        ], $extra));
     }
 
     private function socialLoginAs(string $email)

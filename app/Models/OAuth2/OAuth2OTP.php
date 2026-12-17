@@ -12,7 +12,7 @@
  * limitations under the License.
  **/
 
-use App\libs\Utils\PunnyCodeHelper;
+use utils\PunnyCodeHelper;
 use App\Models\Utils\BaseEntity;
 use Doctrine\ORM\Mapping AS ORM;
 use DateTime;

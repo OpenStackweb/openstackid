@@ -233,11 +233,13 @@ class LoginPage extends React.Component {
     return this.emitOtpAction();
   }
 
+  // captchaAttempts comes from the server-side counters (ILoginCaptchaGateService);
+  // loginAttempts is the account's own count, used only for the lockout warning
   shouldShowCaptcha() {
     return (
       typeof this.props.maxLoginAttempts2ShowCaptcha !== "undefined" &&
-      typeof this.props.loginAttempts !== "undefined" &&
-      this.props.loginAttempts >= this.props.maxLoginAttempts2ShowCaptcha
+      typeof this.props.captchaAttempts !== "undefined" &&
+      this.props.captchaAttempts >= this.props.maxLoginAttempts2ShowCaptcha
     );
   }
 
@@ -1124,7 +1126,6 @@ class LoginPage extends React.Component {
                   userNameValue={this.state.user_name}
                   csrfToken={this.props.token}
                   captchaPublicKey={this.props.captchaPublicKey}
-                  loginAttempts={this.props?.loginAttempts}
                   onCodeChange={this.onOTPCodeChange}
                   shouldShowCaptcha={this.shouldShowCaptcha}
                   onReset={this.handleDelete}

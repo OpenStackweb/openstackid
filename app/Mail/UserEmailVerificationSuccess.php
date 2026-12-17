@@ -17,6 +17,7 @@ use Illuminate\Mail\Mailable;
 use Illuminate\Queue\SerializesModels;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\URL;
 
 /**
  * Class UserEmailVerificationSuccess
@@ -62,6 +63,11 @@ class UserEmailVerificationSuccess extends Mailable
     public $user_is_complete;
 
     /**
+     * @var string
+     */
+    public $profile_link;
+
+    /**
      * UserEmailVerificationSuccess constructor.
      * @param User $user
      * @param string|null $reset_password_link
@@ -80,6 +86,8 @@ class UserEmailVerificationSuccess extends Mailable
             !empty($user->getLastName()) &&
             !empty($user->getCompany()) &&
             !empty($user->getCountry());
+        // relative signature: independent of scheme/host, so it validates behind a TLS-terminating proxy
+        $this->profile_link = url(URL::signedRoute('auth.profile-link', ['user_id' => $user->getId()], null, false));
     }
 
     /**
@@ -91,9 +99,13 @@ class UserEmailVerificationSuccess extends Mailable
     {
         $this->subject = sprintf('[%1$s] %1$s Verified', Config::get('app.app_name'));
         Log::debug(sprintf("UserEmailVerificationSuccess::build to %s", $this->user_email));
+        $view = 'emails.auth.email_verification_request_success';
+        if (Config::get("app.tenant_name") == 'FNTECH') {
+            $view = 'emails.auth.email_verification_request_success_fn';
+        }
         return $this->from(Config::get("mail.from"))
             ->to($this->user_email)
             ->subject($this->subject)
-            ->view('emails.auth.email_verification_request_success');
+            ->view($view);
     }
 }

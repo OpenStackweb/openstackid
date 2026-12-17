@@ -28,6 +28,18 @@ class PasswordPolicyRenderingTest extends TestCase
         $this->assertBrowserGetsServerPattern($html);
     }
 
+    public function test_rendered_signup_pattern_agrees_with_server_pattern(): void
+    {
+        $html = view('auth.register', [
+            'countries'    => [],
+            'client_id'    => '',
+            'redirect_uri' => '',
+            'errors'       => new ViewErrorBag(),
+        ])->render();
+
+        $this->assertBrowserGetsServerPattern($html);
+    }
+
     /**
      * The regex the browser receives must be the configured pattern, character for
      * character, and so classify passwords exactly as the server-side one does.

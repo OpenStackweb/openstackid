@@ -12,8 +12,8 @@
  * limitations under the License.
  **/
 
-use App\libs\Utils\PunnyCodeHelper;
-use App\libs\Utils\TextUtils;
+use utils\PunnyCodeHelper;
+use libs\utils\TextUtils;
 use App\Models\Utils\BaseEntity;
 use Auth\User;
 use Doctrine\ORM\Mapping AS ORM;
