@@ -18,8 +18,6 @@ use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Session;
 use Illuminate\Support\Facades\Redirect;
 use Illuminate\Support\Facades\URL;
-use OAuth2\Services\IMementoOAuth2SerializerService;
-use OpenId\Services\IMementoOpenIdSerializerService;
 /**
  * Class Authenticate
  * @package App\Http\Middleware
@@ -27,28 +25,9 @@ use OpenId\Services\IMementoOpenIdSerializerService;
 class Authenticate
 {
     /**
-     * @var IMementoOAuth2SerializerService
+     * Session key of the page a guest asked for, to return to it after login.
      */
-    private $oauth2_memento_service;
-
-    /**
-     * @var IMementoOpenIdSerializerService
-     */
-    private $openid_memento_service;
-
-    /**
-     * @param IMementoOAuth2SerializerService $oauth2_memento_service
-     * @param IMementoOpenIdSerializerService $openid_memento_service
-     */
-    public function __construct
-    (
-        IMementoOAuth2SerializerService $oauth2_memento_service,
-        IMementoOpenIdSerializerService $openid_memento_service
-    )
-    {
-        $this->oauth2_memento_service = $oauth2_memento_service;
-        $this->openid_memento_service = $openid_memento_service;
-    }
+    const BackurlSessionKey = 'backurl';
 
     /**
      * Handle an incoming request.
@@ -61,7 +40,7 @@ class Authenticate
     public function handle($request, Closure $next, $guard = null)
     {
        if (Auth::guard($guard)->guest()) {
-            Session::put('backurl', URL::full());
+            Session::put(self::BackurlSessionKey, URL::full());
             Session::save();
             return Redirect::action('UserController@getLogin');
         }
@@ -91,15 +70,10 @@ class Authenticate
             return $next($request);
         }
 
-        $redirect = Session::get('backurl');
+        $redirect = Session::get(self::BackurlSessionKey);
         if (!empty($redirect)) {
-            Session::forget('backurl');
+            Session::forget(self::BackurlSessionKey);
             Session::save();
-            // An application is waiting for this sign-in: going to the page the user asked
-            // for before would take them away from the consent screen and never answer it.
-            if ($this->oauth2_memento_service->exists() || $this->openid_memento_service->exists()) {
-                return $next($request);
-            }
             Log::debug
             (
                 sprintf

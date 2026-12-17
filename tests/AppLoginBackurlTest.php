@@ -12,6 +12,7 @@
  * limitations under the License.
  **/
 
+use App\Http\Middleware\Authenticate;
 use Auth\User;
 use Illuminate\Support\Facades\App;
 use Illuminate\Support\Facades\Auth;
@@ -57,7 +58,7 @@ final class AppLoginBackurlTest extends OpenStackIDBaseTestCase
         $response = $this->call('GET', self::EarlierPage);
         $this->assertResponseStatus(302);
         $this->assertStringContainsString('/auth/login', $response->getTargetUrl());
-        $this->assertStringEndsWith(self::EarlierPage, Session::get('backurl'));
+        $this->assertStringEndsWith(self::EarlierPage, Session::get(Authenticate::BackurlSessionKey));
     }
 
     private function authorize(array $extra = [])

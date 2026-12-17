@@ -123,10 +123,6 @@ class OAuth2LoginStrategy extends DefaultLoginStrategy
         $this->user_action_service->addUserAction($this->auth_service->getCurrentUser()->getId(), IPHelper::getUserIp(),
             IUserActionService::LoginAction, $realm);
 
-        // the sign-in belongs to the relying party: a protected page asked for before it
-        // must not come up the next time the user opens one
-        Session::forget('backurl');
-
         return Redirect::action("OAuth2\OAuth2ProviderController@auth");
     }
 
