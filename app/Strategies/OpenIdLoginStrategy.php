@@ -24,6 +24,7 @@ use Utils\Services\IAuthService;
 use Illuminate\Support\Facades\View;
 use Illuminate\Support\Facades\Redirect;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Session;
 /**
  * Class OpenIdLoginStrategy
  * @package Strategies
@@ -94,6 +95,10 @@ final class OpenIdLoginStrategy extends DefaultLoginStrategy
             IUserActionService::LoginAction,
             $realm
         );
+
+        // the sign-in belongs to the relying party: a protected page asked for before it
+        // must not come up the next time the user opens one
+        Session::forget('backurl');
 
         return Redirect::action("OpenId\OpenIdProviderController@endpoint");
     }

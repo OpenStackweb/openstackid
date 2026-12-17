@@ -18,12 +18,38 @@ use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Session;
 use Illuminate\Support\Facades\Redirect;
 use Illuminate\Support\Facades\URL;
+use OAuth2\Services\IMementoOAuth2SerializerService;
+use OpenId\Services\IMementoOpenIdSerializerService;
 /**
  * Class Authenticate
  * @package App\Http\Middleware
  */
 class Authenticate
 {
+    /**
+     * @var IMementoOAuth2SerializerService
+     */
+    private $oauth2_memento_service;
+
+    /**
+     * @var IMementoOpenIdSerializerService
+     */
+    private $openid_memento_service;
+
+    /**
+     * @param IMementoOAuth2SerializerService $oauth2_memento_service
+     * @param IMementoOpenIdSerializerService $openid_memento_service
+     */
+    public function __construct
+    (
+        IMementoOAuth2SerializerService $oauth2_memento_service,
+        IMementoOpenIdSerializerService $openid_memento_service
+    )
+    {
+        $this->oauth2_memento_service = $oauth2_memento_service;
+        $this->openid_memento_service = $openid_memento_service;
+    }
+
     /**
      * Handle an incoming request.
      *
@@ -69,6 +95,11 @@ class Authenticate
         if (!empty($redirect)) {
             Session::forget('backurl');
             Session::save();
+            // An application is waiting for this sign-in: going to the page the user asked
+            // for before would take them away from the consent screen and never answer it.
+            if ($this->oauth2_memento_service->exists() || $this->openid_memento_service->exists()) {
+                return $next($request);
+            }
             Log::debug
             (
                 sprintf

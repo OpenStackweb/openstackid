@@ -121,6 +121,17 @@ class OAuth2LoginStrategyTest extends TestCase
     }
 
     /**
+     * Set up the Session facade mock: postLogin() must drop the IDP page kept for a guest.
+     */
+    private function mockSessionDropsBackurl(): void
+    {
+        $session = Mockery::mock();
+        $session->shouldReceive('forget')->with('backurl')->once();
+
+        $this->app->instance('session', $session);
+    }
+
+    /**
      * Set up the Redirect facade mock and return it for assertions.
      */
     private function mockRedirect(): Mockery\MockInterface
@@ -294,6 +305,8 @@ class OAuth2LoginStrategyTest extends TestCase
             ->once()
             ->andReturn($expectedRedirect);
 
+        $this->mockSessionDropsBackurl();
+
         $result = $this->strategy->postLogin();
 
         $this->assertSame($expectedRedirect, $result);
@@ -331,6 +344,8 @@ class OAuth2LoginStrategyTest extends TestCase
             ->with("OAuth2\OAuth2ProviderController@auth")
             ->once()
             ->andReturn($expectedRedirect);
+
+        $this->mockSessionDropsBackurl();
 
         $result = $this->strategy->postLogin(['provider' => 'google']);
 
