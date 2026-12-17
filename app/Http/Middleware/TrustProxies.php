@@ -24,12 +24,11 @@ use Illuminate\Http\Request;
 final class TrustProxies extends Middleware
 {
     /**
-     * Private and loopback ranges, the same as UserIPHelperProvider::isPrivateAddress().
-     * Listed instead of Symfony's "private_ranges", which also trusts 100.64.0.0/10: that is
-     * Tailscale's range, and a peer on the tailnet is not a proxy.
-     * @var array<int, string>
+     * Trusted when TRUSTED_PROXIES is unset or empty: the private and loopback ranges, the same as
+     * UserIPHelperProvider::isPrivateAddress(). Listed instead of Symfony's "private_ranges", which
+     * also trusts 100.64.0.0/10: that is Tailscale's range, and a peer on the tailnet is not a proxy.
      */
-    protected $proxies = [
+    private const DefaultProxies = [
         '10.0.0.0/8',
         '172.16.0.0/12',
         '192.168.0.0/16',
@@ -44,4 +43,17 @@ final class TrustProxies extends Middleware
      * @var int
      */
     protected $headers = Request::HEADER_X_FORWARDED_FOR;
+
+    /**
+     * TRUSTED_PROXIES (config trustedproxy.proxies), a comma-separated list that the parent class
+     * splits, can narrow the proxies down to an environment's own. An empty value falls back to the
+     * defaults: trusting no proxy would make every client look like the proxy again.
+     * @return array<int, string>|string
+     */
+    protected function proxies()
+    {
+        $proxies = trim((string) config('trustedproxy.proxies'));
+
+        return $proxies === '' ? self::DefaultProxies : $proxies;
+    }
 }

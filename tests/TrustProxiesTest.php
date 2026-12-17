@@ -84,6 +84,52 @@ final class TrustProxiesTest extends BrowserKitTestCase
         $this->assertSame($remote_addr, $response->getContent());
     }
 
+    public static function configuredProxies(): array
+    {
+        return [
+            'the configured proxy' => ['172.30.0.25', '203.0.113.7'],
+            'an address in a configured range' => ['10.130.3.45', '203.0.113.7'],
+            // private, so trusted by default, but not in the configured list
+            'a private address that is not configured' => ['192.168.1.10', '192.168.1.10'],
+        ];
+    }
+
+    #[DataProvider('configuredProxies')]
+    public function testTheProxiesCanBeSetFromTheConfiguration(string $remote_addr, string $client): void
+    {
+        config(['trustedproxy.proxies' => ' 172.30.0.25 , 10.130.0.0/16 ']);
+
+        $response = $this->call('GET', self::IpRoute, [], [], [], [
+            'REMOTE_ADDR' => $remote_addr,
+            'HTTP_X_FORWARDED_FOR' => '203.0.113.7',
+        ]);
+
+        $this->assertSame($client, $response->getContent());
+    }
+
+    public static function emptyConfiguredProxies(): array
+    {
+        return [
+            'unset' => [null],
+            'empty' => [''],
+            'blank' => ['  '],
+        ];
+    }
+
+    #[DataProvider('emptyConfiguredProxies')]
+    public function testAnEmptyConfigurationTrustsTheDefaultRanges(?string $configured): void
+    {
+        // trusting no proxy would make every client look like the proxy again
+        config(['trustedproxy.proxies' => $configured]);
+
+        $response = $this->call('GET', self::IpRoute, [], [], [], [
+            'REMOTE_ADDR' => '10.130.3.45',
+            'HTTP_X_FORWARDED_FOR' => '203.0.113.7',
+        ]);
+
+        $this->assertSame('203.0.113.7', $response->getContent());
+    }
+
     public function testTheForwardedSchemeHostPortAndPrefixAreIgnored(): void
     {
         // the OAuth2 redirects and the OIDC issuer are built from these
