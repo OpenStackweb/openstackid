@@ -42,7 +42,11 @@ class AuditEventListener
 {
     private const ROUTE_METHOD_SEPARATOR = '|';
 
-    private const REDACTED = '[redacted]';
+    // Distinct markers, so a redacted change still has old != new, like every change Doctrine
+    // reports: a rotation (both sides set) would otherwise look unchanged to whoever compares
+    // the two values, and EntityUpdateAuditLogFormatter would drop it from the audit.
+    private const REDACTED_OLD = '[redacted_old]';
+    private const REDACTED_NEW = '[redacted_new]';
 
     /**
      * Fields whose values never reach an audit strategy, per entity class (subclasses included).
@@ -71,8 +75,9 @@ class AuditEventListener
     ];
 
     /**
-     * Replaces the old and new values of the entity's sensitive fields with a marker. A null
-     * stays null, so the audit still tells a field that was set from one that was cleared.
+     * Replaces the old and new values of the entity's sensitive fields with a marker for each
+     * side. A null stays null, so the audit still tells a field that was set from one that was
+     * cleared.
      * @param object $entity
      * @param array $change_set field => [old value, new value]
      * @return array
@@ -87,10 +92,11 @@ class AuditEventListener
                 if (!array_key_exists($field, $change_set)) {
                     continue;
                 }
-                $change_set[$field] = array_map(
-                    fn($value) => is_null($value) ? null : self::REDACTED,
-                    $change_set[$field]
-                );
+                [$old_value, $new_value] = $change_set[$field];
+                $change_set[$field] = [
+                    is_null($old_value) ? null : self::REDACTED_OLD,
+                    is_null($new_value) ? null : self::REDACTED_NEW,
+                ];
             }
         }
         return $change_set;

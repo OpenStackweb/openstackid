@@ -17,6 +17,7 @@ use App\Audit\AuditEventListener;
 use App\Audit\AuditLogOtlpStrategy;
 use App\Audit\ConcreteFormatters\EntityUpdateAuditLogFormatter;
 use App\Audit\Interfaces\IAuditStrategy;
+use App\Jobs\EmitAuditLogJob;
 use App\libs\Auth\Models\UserRecoveryCode;
 use App\libs\Auth\Models\UserRegistrationRequest;
 use Auth\User;
@@ -25,6 +26,7 @@ use Doctrine\ORM\EntityManagerInterface;
 use Doctrine\ORM\Event\OnFlushEventArgs;
 use Doctrine\ORM\UnitOfWork;
 use Illuminate\Support\Facades\Config;
+use Illuminate\Support\Facades\Queue;
 use Mockery;
 use Models\OAuth2\AccessToken;
 use Models\OAuth2\Client;
@@ -37,11 +39,13 @@ use Tests\TestCase;
 
 /**
  * The audit strategy logs the change set it receives at debug level and sends it to
- * OTEL, so the values of sensitive fields must be gone before the listener calls it.
+ * OTEL, so the values of sensitive fields must be gone before the listener calls it,
+ * and a change to one of them must still be audited.
  */
 final class AuditEventListenerRedactionTest extends TestCase
 {
-    private const Redacted = '[redacted]';
+    private const RedactedOld = '[redacted_old]';
+    private const RedactedNew = '[redacted_new]';
 
     protected function tearDown(): void
     {
@@ -50,20 +54,10 @@ final class AuditEventListenerRedactionTest extends TestCase
     }
 
     /**
-     * Runs AuditEventListener::onFlush on one scheduled update and returns the change
-     * set that reached the strategy, or null when the strategy was not called.
+     * Runs AuditEventListener::onFlush, with the OTLP strategy enabled, on one scheduled update.
      */
-    private function auditedChangeSet(object $entity, array $change_set): ?array
+    private function flush(object $entity, array $change_set): void
     {
-        $received = null;
-        $strategy = Mockery::mock(AuditLogOtlpStrategy::class);
-        $strategy->shouldReceive('audit')
-            ->andReturnUsing(function ($subject, array $set, string $event_type) use ($entity, &$received) {
-                if ($subject === $entity && $event_type === IAuditStrategy::EVENT_ENTITY_UPDATE) {
-                    $received = $set;
-                }
-            });
-        $this->app->instance(AuditLogOtlpStrategy::class, $strategy);
         Config::set('opentelemetry.enabled', true);
 
         $uow = Mockery::mock(UnitOfWork::class);
@@ -83,7 +77,39 @@ final class AuditEventListenerRedactionTest extends TestCase
         } finally {
             $this->app['env'] = $env;
         }
+    }
+
+    /**
+     * Returns the change set that reached the strategy, or null when it was not called.
+     */
+    private function auditedChangeSet(object $entity, array $change_set): ?array
+    {
+        $received = null;
+        $strategy = Mockery::mock(AuditLogOtlpStrategy::class);
+        $strategy->shouldReceive('audit')
+            ->andReturnUsing(function ($subject, array $set, string $event_type) use ($entity, &$received) {
+                if ($subject === $entity && $event_type === IAuditStrategy::EVENT_ENTITY_UPDATE) {
+                    $received = $set;
+                }
+            });
+        $this->app->instance(AuditLogOtlpStrategy::class, $strategy);
+
+        $this->flush($entity, $change_set);
         return $received;
+    }
+
+    /**
+     * Returns the descriptions of the audit entries the real OTLP strategy emitted.
+     */
+    private function emittedDescriptions(object $entity, array $change_set): array
+    {
+        Queue::fake();
+
+        $this->flush($entity, $change_set);
+        return Queue::pushed(EmitAuditLogJob::class)
+            ->map(fn(EmitAuditLogJob $job) => $job->auditData['audit.description'] ?? null)
+            ->values()
+            ->all();
     }
 
     public function testAFacebookUnlinkReachesTheStrategyWithoutTheIdOrThePicture(): void
@@ -95,13 +121,13 @@ final class AuditEventListenerRedactionTest extends TestCase
         ]);
 
         $this->assertSame([
-            'external_id' => [self::Redacted, null],
-            'external_pic' => [self::Redacted, null],
+            'external_id' => [self::RedactedOld, null],
+            'external_pic' => [self::RedactedOld, null],
             'external_provider' => ['facebook', null],
         ], $received);
     }
 
-    public function testAPasswordChangeReachesTheStrategyRedactedOnBothSides(): void
+    public function testAPasswordChangeReachesTheStrategyRedactedWithDifferentOldAndNewMarkers(): void
     {
         $received = $this->auditedChangeSet(new User(), [
             'password' => ['old-hash', 'new-hash'],
@@ -110,9 +136,9 @@ final class AuditEventListenerRedactionTest extends TestCase
         ]);
 
         $this->assertSame([
-            'password' => [self::Redacted, self::Redacted],
-            'password_salt' => [self::Redacted, self::Redacted],
-            'password_enc' => [self::Redacted, self::Redacted],
+            'password' => [self::RedactedOld, self::RedactedNew],
+            'password_salt' => [self::RedactedOld, self::RedactedNew],
+            'password_enc' => [self::RedactedOld, self::RedactedNew],
         ], $received);
     }
 
@@ -124,8 +150,8 @@ final class AuditEventListenerRedactionTest extends TestCase
         ]);
 
         $this->assertSame([
-            'remember_token' => [null, self::Redacted],
-            'email_verified_token_hash' => [self::Redacted, null],
+            'remember_token' => [null, self::RedactedNew],
+            'email_verified_token_hash' => [self::RedactedOld, null],
         ], $received);
     }
 
@@ -142,16 +168,17 @@ final class AuditEventListenerRedactionTest extends TestCase
 
     public function testTheSecretsOfTheOtherEntitiesAreRedacted(): void
     {
+        $rotated = [self::RedactedOld, self::RedactedNew];
         $cases = [
-            [Mockery::mock(Client::class), ['client_secret' => ['old-secret', 'new-secret'], 'app_name' => ['a', 'b']], ['client_secret' => [self::Redacted, self::Redacted], 'app_name' => ['a', 'b']]],
-            [Mockery::mock(ServerPrivateKey::class), ['pem_content' => ['old-pem', 'new-pem'], 'password' => ['old', 'new']], ['pem_content' => [self::Redacted, self::Redacted], 'password' => [self::Redacted, self::Redacted]]],
-            [Mockery::mock(OpenIdAssociation::class), ['secret' => ['old', 'new']], ['secret' => [self::Redacted, self::Redacted]]],
-            [Mockery::mock(OAuth2OTP::class), ['value' => ['123456', '654321']], ['value' => [self::Redacted, self::Redacted]]],
-            [Mockery::mock(AccessToken::class), ['value' => ['old', 'new']], ['value' => [self::Redacted, self::Redacted]]],
-            [Mockery::mock(RefreshToken::class), ['value' => ['old', 'new']], ['value' => [self::Redacted, self::Redacted]]],
-            [Mockery::mock(UserRecoveryCode::class), ['code_hash' => ['old', 'new']], ['code_hash' => [self::Redacted, self::Redacted]]],
-            [Mockery::mock(UserPasswordResetRequest::class), ['hash' => ['old', 'new']], ['hash' => [self::Redacted, self::Redacted]]],
-            [Mockery::mock(UserRegistrationRequest::class), ['hash' => ['old', 'new']], ['hash' => [self::Redacted, self::Redacted]]],
+            [Mockery::mock(Client::class), ['client_secret' => ['old-secret', 'new-secret'], 'app_name' => ['a', 'b']], ['client_secret' => $rotated, 'app_name' => ['a', 'b']]],
+            [Mockery::mock(ServerPrivateKey::class), ['pem_content' => ['old-pem', 'new-pem'], 'password' => ['old', 'new']], ['pem_content' => $rotated, 'password' => $rotated]],
+            [Mockery::mock(OpenIdAssociation::class), ['secret' => ['old', 'new']], ['secret' => $rotated]],
+            [Mockery::mock(OAuth2OTP::class), ['value' => ['123456', '654321']], ['value' => $rotated]],
+            [Mockery::mock(AccessToken::class), ['value' => ['old', 'new']], ['value' => $rotated]],
+            [Mockery::mock(RefreshToken::class), ['value' => ['old', 'new']], ['value' => $rotated]],
+            [Mockery::mock(UserRecoveryCode::class), ['code_hash' => ['old', 'new']], ['code_hash' => $rotated]],
+            [Mockery::mock(UserPasswordResetRequest::class), ['hash' => ['old', 'new']], ['hash' => $rotated]],
+            [Mockery::mock(UserRegistrationRequest::class), ['hash' => ['old', 'new']], ['hash' => $rotated]],
         ];
         foreach ($cases as [$entity, $change_set, $expected]) {
             $this->assertSame($expected, $this->auditedChangeSet($entity, $change_set), get_parent_class($entity));
@@ -178,8 +205,37 @@ final class AuditEventListenerRedactionTest extends TestCase
 
         $description = $formatter->format($user, $received);
 
-        $this->assertStringContainsString('Property "external_id" of entity "User" has changed from "[redacted]" to ""', $description);
-        $this->assertStringContainsString('Property "external_pic" of entity "User" has changed from "[redacted]" to ""', $description);
+        $this->assertStringContainsString('Property "external_id" of entity "User" has changed from "[redacted_old]" to ""', $description);
+        $this->assertStringContainsString('Property "external_pic" of entity "User" has changed from "[redacted_old]" to ""', $description);
         $this->assertStringNotContainsString('218471', $description);
+    }
+
+    public function testAPasswordRotationIsStillAuditedWithoutTheHashes(): void
+    {
+        $descriptions = $this->emittedDescriptions(new User(), [
+            'password' => ['old-hash', 'new-hash'],
+            'password_salt' => ['old-salt', 'new-salt'],
+        ]);
+
+        $this->assertCount(1, $descriptions);
+        $this->assertStringContainsString('Property "password" of entity "User" has changed from "[redacted_old]" to "[redacted_new]"', $descriptions[0]);
+        $this->assertStringContainsString('Property "password_salt" of entity "User" has changed from "[redacted_old]" to "[redacted_new]"', $descriptions[0]);
+        foreach (['old-hash', 'new-hash', 'old-salt', 'new-salt'] as $value) {
+            $this->assertStringNotContainsString($value, $descriptions[0]);
+        }
+    }
+
+    public function testARotationAlongsideAnotherFieldKeepsBothInTheAuditEntry(): void
+    {
+        $descriptions = $this->emittedDescriptions(new User(), [
+            'remember_token' => ['old-token', 'new-token'],
+            'first_name' => ['Ada', 'Grace'],
+        ]);
+
+        $this->assertCount(1, $descriptions);
+        $this->assertStringContainsString('Property "remember_token" of entity "User" has changed from "[redacted_old]" to "[redacted_new]"', $descriptions[0]);
+        $this->assertStringContainsString('Property "first_name" of entity "User" has changed from "Ada" to "Grace"', $descriptions[0]);
+        $this->assertStringNotContainsString('old-token', $descriptions[0]);
+        $this->assertStringNotContainsString('new-token', $descriptions[0]);
     }
 }
