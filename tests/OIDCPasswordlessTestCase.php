@@ -11,7 +11,9 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  **/
+use App\Http\Middleware\Authenticate;
 use App\Mail\OAuth2PasswordlessOTPMail;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Mail;
 use jwe\IJWE;
 use jwk\impl\RSAJWKFactory;
@@ -553,6 +555,95 @@ class OIDCPasswordlessTestCase extends OpenStackIDBaseTestCase
         $user = App::make(IAuthService::class)->getUserByUsername("test@test.com");
         $this->assertNotNull($user);
         $this->assertSame([$user->getId()], $this->responseAccountIds());
+    }
+
+    /**
+     * The relying party carries the code inline: the user signs in without the login page.
+     */
+    private function signInWithInlineCode(array $extra = [], bool $allow = false)
+    {
+        $scope = sprintf('%s profile email', OAuth2Protocol::OpenIdConnect_Scope);
+
+        $response = $this->action("POST", "OAuth2\OAuth2ProviderController@auth",
+            [
+                'client_id' => self::$client2->getClientId(),
+                'scope' => $scope,
+                OAuth2Protocol::OAuth2Protocol_Nonce => '123456',
+                OAuth2Protocol::OAuth2Protocol_ResponseType => OAuth2Protocol::OAuth2Protocol_ResponseType_OTP,
+                OAuth2Protocol::OAuth2PasswordlessConnection => OAuth2Protocol::OAuth2PasswordlessConnectionInline,
+                OAuth2Protocol::OAuth2PasswordlessSend => OAuth2Protocol::OAuth2PasswordlessSendCode,
+                OAuth2Protocol::OAuth2PasswordlessEmail => "test@test.com",
+            ],
+            [],
+            [],
+            [],
+            ["HTTP_Authorization" => " Basic " . base64_encode(self::$resource_server->getClient()->getClientId() . ':' . self::$resource_server->getClient()->getClientSecret())]
+        );
+        $this->assertResponseStatus(200);
+        $otp = json_decode($response->getContent())->value;
+
+        if ($allow)
+            Session::put("openid.authorization.response", IAuthService::AuthorizationResponse_AllowOnce);
+
+        $response = $this->action("GET", "OAuth2\OAuth2ProviderController@auth", array_merge([
+            'client_id' => self::$client2->getClientId(),
+            'redirect_uri' => 'https://www.test.com/oauth2',
+            'response_type' => OAuth2Protocol::OAuth2Protocol_ResponseType_Code,
+            'scope' => $scope,
+            'state' => '123456',
+            OAuth2Protocol::OAuth2Protocol_LoginHint => "test@test.com",
+            OAuth2Protocol::OAuth2Protocol_OTP_LoginHint => $otp,
+        ], $extra));
+        $this->assertResponseStatus(302);
+        $this->assertTrue(Auth::check());
+
+        return $response;
+    }
+
+    private function openProtectedPageAsGuest(): void
+    {
+        $this->assertTrue(Auth::guest());
+        $this->call('GET', '/accounts/user/profile?from=earlier');
+        $this->assertResponseStatus(302);
+        $this->assertStringEndsWith('/accounts/user/profile?from=earlier', Session::get(Authenticate::BackurlSessionKey));
+    }
+
+    private function assertProfileIsShown(): void
+    {
+        $response = $this->call('GET', '/accounts/user/profile');
+        $this->assertSame
+        (
+            200,
+            $response->getStatusCode(),
+            sprintf('the page was replaced by a redirect to %s', $response->headers->get('Location'))
+        );
+    }
+
+    /**
+     * The user already consented, so neither the login form nor the consent page is opened.
+     */
+    public function testInlineCodeSignInDropsTheEarlierPageOfTheGuest()
+    {
+        $this->signInWithInlineCode([], true);
+        $this->call('GET', '/accounts/user/logout');
+
+        $this->openProtectedPageAsGuest();
+        $response = $this->signInWithInlineCode();
+        $this->assertStringStartsWith('https://www.test.com/oauth2?code=', $response->getTargetUrl());
+
+        $this->assertProfileIsShown();
+    }
+
+    /**
+     * The code signs the user in, but the application gets an error: there is no consent and it asked not to show it.
+     */
+    public function testInlineCodeSignInAnsweredWithAnErrorDropsTheEarlierPageOfTheGuest()
+    {
+        $this->openProtectedPageAsGuest();
+        $response = $this->signInWithInlineCode([OAuth2Protocol::OAuth2Protocol_Prompt => OAuth2Protocol::OAuth2Protocol_Prompt_None]);
+        $this->assertStringStartsWith('https://www.test.com/oauth2?error=interaction_required', $response->getTargetUrl());
+
+        $this->assertProfileIsShown();
     }
 
     public function testCodeInlineFlowComplete()
