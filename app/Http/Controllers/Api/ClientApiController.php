@@ -681,6 +681,17 @@ final class ClientApiController extends APICRUDController
     }
 
     /**
+     * The create / update responses use the admin (private) serializer, the one the console edit page
+     * renders, so the caller can confirm what was stored (e.g. refresh_token_lifetime). It is a superset of
+     * the public one and these endpoints already require edit rights on the client; get() keeps the public one.
+     * @return string
+     */
+    protected function writeSerializerType(): string
+    {
+        return SerializerRegistry::SerializerType_Private;
+    }
+
+    /**
      * @return array
      */
     protected function getUpdatePayloadValidationRules(): array
