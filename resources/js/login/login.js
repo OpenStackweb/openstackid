@@ -63,6 +63,7 @@ class LoginPage extends React.Component {
       user_verified: props.user_verified ?? false,
       user_active: props.user_active ?? null,
       email_verified: props.email_verified ?? null,
+      invalid_email_format: false,
       errors: {
         email: "",
         otp: props.authError ?? "",
@@ -288,6 +289,19 @@ class LoginPage extends React.Component {
 
   onHandleUserNameChange(ev) {
     let { value, id } = ev.target;
+    if (this.state.invalid_email_format) {
+      // clean the format error as soon as the user edits the field
+      this.setState({
+        ...this.state,
+        user_name: value,
+        invalid_email_format: false,
+        // the format error replaces any previous account lookup result
+        account_not_found: false,
+        account_verify_error: null,
+        errors: { ...this.state.errors, email: "" },
+      });
+      return;
+    }
     this.setState({ ...this.state, user_name: value });
   }
 
@@ -766,13 +780,18 @@ class LoginPage extends React.Component {
     let { user_name } = this.state;
     user_name = user_name?.trim();
 
-    if (user_name == "") {
+    if (!user_name || !emailValidator(user_name)) {
+      this.setState({
+        ...this.state,
+        invalid_email_format: true,
+        // the format error replaces any previous account lookup result
+        account_not_found: false,
+        account_verify_error: null,
+        errors: { ...this.state.errors, email: "Please enter a valid email address." },
+      });
       return false;
     }
-    if (!emailValidator(user_name)) {
-      return false;
-    }
-    this.setState({ ...this.state, disableInput: true });
+    this.setState({ ...this.state, invalid_email_format: false, disableInput: true });
 
     verifyAccount(user_name, this.props.token).then(
       (payload) => {
@@ -922,7 +941,7 @@ class LoginPage extends React.Component {
   getSignUpSignInTitle() {
     const { errors, user_active } = this.state;
 
-    if (errors.email && this.existingUserCanContinue()) {
+    if (errors.email && !this.state.invalid_email_format && this.existingUserCanContinue()) {
       return "Create an account for:";
     }
     return "Sign in";
@@ -1161,7 +1180,7 @@ class LoginPage extends React.Component {
                   // we already had an interaction and got an user error...
                   this.state.errors.email !== "" && (
                     <>
-                      {this.existingUserCanContinue() && (
+                      {this.existingUserCanContinue() && !this.state.invalid_email_format && (
                         <EmailErrorActions
                           disableInput={this.state.disableInput}
                           createAccountAction={createAccountAction}
