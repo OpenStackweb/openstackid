@@ -591,6 +591,28 @@ class ClientApiTest extends BrowserKitTestCase {
         $this->assertEquals($owner_id, $client->getOwner()->getId());
     }
 
+    public function testUpdateCannotUnlockClient(){
+
+        $client = EntityManager::getRepository(Client::class)->findOneBy(['app_name' => 'oauth2_test_app']);
+        $id = $client->id;
+
+        App::make(ClientService::class)->lockClient($id);
+        $this->assertTrue($client->isLocked());
+
+        $this->action("PUT", "Api\\ClientApiController@update",
+            [
+                'id'               => $id,
+                'application_type' => $client->getApplicationType(),
+                'locked'           => 0,
+            ],
+            [], [], []);
+
+        $this->assertResponseStatus(201);
+
+        EntityManager::clear();
+        $this->assertTrue(EntityManager::getRepository(Client::class)->find($id)->isLocked());
+    }
+
     public function testRegenerateClientSecretStillRotatesAndDispatchesEvent(){
 
         $client = EntityManager::getRepository(Client::class)->findOneBy(['app_name' => 'oauth2_test_app']);

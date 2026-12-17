@@ -691,7 +691,6 @@ final class ClientApiController extends APICRUDController
             'app_description'                 => 'sometimes|required|freetext|max:512',
             'website'                         => 'nullable|url',
             'active'                          => 'sometimes|required|boolean',
-            'locked'                          => 'sometimes|required|boolean',
             'use_refresh_token'               => 'sometimes|required|boolean',
             'rotate_refresh_token'            => 'sometimes|required|boolean',
             'contacts'                        => 'nullable|email_set',
@@ -743,8 +742,9 @@ final class ClientApiController extends APICRUDController
     }
 
     /**
-     * Credentials and ownership must never be set through the update endpoint:
-     * credentials change only via ClientCredentialGenerator (create / regenerate).
+     * Credentials, ownership and the lock flag must never be set through the update endpoint:
+     * credentials change only via ClientCredentialGenerator (create / regenerate), and
+     * unlocking a client is server-admin only (DELETE clients/{id}/lock).
      * @param array $payload
      * @return array
      */
@@ -754,7 +754,8 @@ final class ClientApiController extends APICRUDController
             $payload['client_id'],
             $payload['client_secret'],
             $payload['client_secret_expires_at'],
-            $payload['owner']
+            $payload['owner'],
+            $payload['locked']
         );
         return $payload;
     }
