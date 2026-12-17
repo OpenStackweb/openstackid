@@ -24,9 +24,10 @@ use Illuminate\Http\Request;
 final class TrustProxies extends Middleware
 {
     /**
-     * Trusted when TRUSTED_PROXIES is unset or empty: the private and loopback ranges, the same as
-     * UserIPHelperProvider::isPrivateAddress(). Listed instead of Symfony's "private_ranges", which
-     * also trusts 100.64.0.0/10: that is Tailscale's range, and a peer on the tailnet is not a proxy.
+     * Trusted when TRUSTED_PROXIES lists no address: the private and loopback ranges among those that
+     * UserIPHelperProvider::isPrivateAddress() treats as private (it also counts link-local and other
+     * reserved ranges). Listed instead of Symfony's "private_ranges", which also trusts
+     * 100.64.0.0/10: that is Tailscale's range, and a peer on the tailnet is not a proxy.
      */
     private const DefaultProxies = [
         '10.0.0.0/8',
@@ -45,15 +46,21 @@ final class TrustProxies extends Middleware
     protected $headers = Request::HEADER_X_FORWARDED_FOR;
 
     /**
-     * TRUSTED_PROXIES (config trustedproxy.proxies), a comma-separated list that the parent class
-     * splits, can narrow the proxies down to an environment's own. An empty value falls back to the
-     * defaults: trusting no proxy would make every client look like the proxy again.
-     * @return array<int, string>|string
+     * TRUSTED_PROXIES (config trustedproxy.proxies), a comma-separated list of addresses or CIDR
+     * ranges, can narrow the proxies down to an environment's own. Any other entry is dropped:
+     * Laravel's "*", "**" and "REMOTE_ADDR" trust whichever peer connects, and Symfony's
+     * "private_ranges" and "PRIVATE_SUBNETS" trust the tailnet. A list with no address left falls
+     * back to the defaults: trusting no proxy would make every client look like the proxy again, and
+     * an empty result would make the parent class read the unfiltered value.
+     * @return array<int, string>
      */
     protected function proxies()
     {
-        $proxies = trim((string) config('trustedproxy.proxies'));
+        $proxies = array_values(array_filter(
+            array_map(trim(...), explode(',', (string) config('trustedproxy.proxies'))),
+            fn (string $proxy) => filter_var(explode('/', $proxy, 2)[0], FILTER_VALIDATE_IP) !== false
+        ));
 
-        return $proxies === '' ? self::DefaultProxies : $proxies;
+        return $proxies === [] ? self::DefaultProxies : $proxies;
     }
 }

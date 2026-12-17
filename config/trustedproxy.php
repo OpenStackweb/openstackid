@@ -15,8 +15,9 @@
 return [
     /*
      * The proxies in front of the app whose X-Forwarded-For is trusted, as a comma-separated list
-     * of addresses or CIDR ranges, e.g. "172.30.0.25" or "10.130.0.0/16". Unset or empty: the
-     * private and loopback ranges in App\Http\Middleware\TrustProxies.
+     * of addresses or CIDR ranges, e.g. "172.30.0.25" or "10.130.0.0/16". Other entries, such as
+     * "*" or "REMOTE_ADDR", are ignored. Unset, empty or with no address: the private and loopback
+     * ranges in App\Http\Middleware\TrustProxies.
      */
     'proxies' => env('TRUSTED_PROXIES'),
 ];

@@ -107,17 +107,46 @@ final class TrustProxiesTest extends BrowserKitTestCase
         $this->assertSame($client, $response->getContent());
     }
 
-    public static function emptyConfiguredProxies(): array
+    public static function tokensThatTrustOtherPeers(): array
+    {
+        return [
+            // Laravel's, they trust whichever peer connects
+            '"*"' => ['*', '198.51.100.20'],
+            '"**"' => ['**', '198.51.100.20'],
+            '"REMOTE_ADDR"' => ['REMOTE_ADDR', '198.51.100.20'],
+            '"REMOTE_ADDR" after a range' => ['10.0.0.0/8, REMOTE_ADDR', '198.51.100.20'],
+            // Symfony's, they include Tailscale's range
+            '"private_ranges"' => ['private_ranges', '100.114.175.77'],
+            '"PRIVATE_SUBNETS"' => ['PRIVATE_SUBNETS', '100.114.175.77'],
+        ];
+    }
+
+    #[DataProvider('tokensThatTrustOtherPeers')]
+    public function testOnlyAddressesAndRangesAreReadFromTheConfiguration(string $configured, string $remote_addr): void
+    {
+        config(['trustedproxy.proxies' => $configured]);
+
+        $response = $this->call('GET', self::IpRoute, [], [], [], [
+            'REMOTE_ADDR' => $remote_addr,
+            'HTTP_X_FORWARDED_FOR' => '203.0.113.7',
+        ]);
+
+        $this->assertSame($remote_addr, $response->getContent());
+    }
+
+    public static function configurationsWithoutAddresses(): array
     {
         return [
             'unset' => [null],
             'empty' => [''],
             'blank' => ['  '],
+            'only a wildcard' => ['*'],
+            'only a value that is not an address' => ['not-an-address'],
         ];
     }
 
-    #[DataProvider('emptyConfiguredProxies')]
-    public function testAnEmptyConfigurationTrustsTheDefaultRanges(?string $configured): void
+    #[DataProvider('configurationsWithoutAddresses')]
+    public function testAConfigurationWithoutAddressesTrustsTheDefaultRanges(?string $configured): void
     {
         // trusting no proxy would make every client look like the proxy again
         config(['trustedproxy.proxies' => $configured]);
