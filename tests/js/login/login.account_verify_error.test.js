@@ -14,7 +14,7 @@ jest.mock('../../../resources/js/login/actions', () => ({
 
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { LoginPage } from '../../../resources/js/login/login';
-import { verifyAccount } from '../../../resources/js/login/actions';
+import { verifyAccount, emitOTP } from '../../../resources/js/login/actions';
 
 const PROPS = {
   userName: '',
@@ -56,6 +56,7 @@ const submitEmailAndFail = async (error) => {
 describe('LoginPage when POST /auth/login/account-verify fails', () => {
   beforeEach(() => {
     verifyAccount.mockReset();
+    emitOTP.mockReset();
   });
 
   it('shows the sign-up state only for a 404 (account not found)', async () => {
@@ -109,5 +110,23 @@ describe('LoginPage when POST /auth/login/account-verify fails', () => {
     fireEvent.click(screen.getByText('Try again'));
 
     await waitFor(() => expect(verifyAccount).toHaveBeenCalledTimes(1));
+  });
+
+  it('drops the sign-up heading once a one-time code is issued for a corrected email', async () => {
+    await submitEmailAndFail({ status: 404 });
+    expect(screen.getByText('Create an account for:')).toBeInTheDocument();
+
+    // the user fixes the typo and asks for a code instead of re-verifying
+    fireEvent.change(screen.getByLabelText(/email address/i), {
+      target: { value: 'ana@example.com' },
+    });
+    emitOTP.mockReturnValue(Promise.resolve({ response: { otp_lifetime: 300 } }));
+    fireEvent.click(screen.getByText('Email me a one time use code'));
+
+    await waitFor(() => expect(emitOTP).toHaveBeenCalledWith('ana@example.com', 'csrf-token'));
+    await waitFor(() =>
+      expect(screen.queryByText('Create an account for:')).not.toBeInTheDocument()
+    );
+    expect(screen.getByText('Sign in')).toBeInTheDocument();
   });
 });

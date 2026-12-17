@@ -207,6 +207,8 @@ class LoginPage extends React.Component {
             password: "",
           },
           user_verified: true,
+          account_not_found: false,
+          account_verify_error: null,
           user_fullname: user_fullname,
           // A fresh code was just issued: seed/reset its expiry countdown.
           passwordlessLifetime: response?.otp_lifetime ?? null,
