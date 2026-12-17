@@ -103,7 +103,7 @@ const normalizePKCEDependencies = (entity) => {
     return entity;
 }
 
-const normalizeEntity = (entity, entitySection) => {
+export const normalizeEntity = (entity, entitySection) => {
     let normEntity = {};
     const clientTypes = window.CLIENT_TYPES;
     const appTypes = window.APP_TYPES;
