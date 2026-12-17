@@ -777,10 +777,7 @@ class LoginPage extends React.Component {
     let { user_name } = this.state;
     user_name = user_name?.trim();
 
-    if (user_name == "") {
-      return false;
-    }
-    if (!emailValidator(user_name)) {
+    if (!user_name || !emailValidator(user_name)) {
       this.setState({
         ...this.state,
         invalid_email_format: true,

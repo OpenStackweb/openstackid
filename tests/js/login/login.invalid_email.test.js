@@ -85,4 +85,29 @@ describe('LoginPage malformed email on the email step', () => {
     expect(screen.getByTestId('error-label')).toHaveTextContent(FORMAT_ERROR);
     expect(verifyAccount).toHaveBeenCalledTimes(1);
   });
+
+  it.each([['spaces only', '   '], ['empty', '']])(
+    'shows the format error for %s input submitted with the form',
+    (_, value) => {
+      render(<LoginPage {...PROPS} />);
+
+      submitEmail(value);
+
+      expect(screen.getByTestId('error-label')).toHaveTextContent(FORMAT_ERROR);
+      expect(verifyAccount).not.toHaveBeenCalled();
+    }
+  );
+
+  it.each([['spaces only', '   '], ['empty', '']])(
+    'shows the format error for %s input when the continue button is clicked',
+    (_, value) => {
+      render(<LoginPage {...PROPS} />);
+
+      fireEvent.change(document.querySelector('input#email'), { target: { value } });
+      fireEvent.click(screen.getByTitle('Continue'));
+
+      expect(screen.getByTestId('error-label')).toHaveTextContent(FORMAT_ERROR);
+      expect(verifyAccount).not.toHaveBeenCalled();
+    }
+  );
 });
