@@ -8,7 +8,7 @@ import {
     SESSION_EXPIRED_MESSAGE,
     GENERIC_RETRY_MESSAGE,
     TOO_MANY_REQUESTS_MESSAGE,
-} from './error_handling';
+} from '../../../resources/js/login/error_handling';
 
 describe('classifyAccountVerifyError', () => {
     test('404 is the only status that means account not found', () => {
