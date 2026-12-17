@@ -1606,8 +1606,9 @@ final class OAuth2Protocol implements IOAuth2Protocol
             $jwt = BasicJWTFactory::build($id_token_hint);
 
             if ($jwt instanceof IJWE && !is_null($enc_alg)) {
+                $kid       = $jwt->getJOSEHeader()->getKeyID();
                 $heuristic = new ServerEncryptionKeyFinder($this->server_private_keys_repository);
-                $jwt->setRecipientKey($heuristic->find($client, $enc_alg));
+                $jwt->setRecipientKey($heuristic->find($client, $enc_alg, is_null($kid) ? null : (string)$kid->getValue()));
                 $jwt = BasicJWTFactory::build($jwt->getPlainText());
             }
 

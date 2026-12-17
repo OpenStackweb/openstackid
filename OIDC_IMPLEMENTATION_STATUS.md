@@ -349,7 +349,7 @@ Advertised in discovery document as `end_session_endpoint`.
 
 1. Validates the request via `OAuth2LogoutRequest`
 2. Looks up the client of `client_id`
-3. If `id_token_hint` is present: verifies it with the algorithms that the client has configured for its ID tokens (an unsigned hint is only accepted from a client with `none`), that `iss` is the current issuer and that `aud` is the client, and extracts `sub` (user_id). If any of this fails it returns `invalid_request` and keeps the session
+3. If `id_token_hint` is present: decrypts it if needed, with the server key of its `kid`, even if that key is not active any more. Then verifies it with the algorithms that the client has configured for its ID tokens (an unsigned hint is only accepted from a client with `none`), that `iss` is the current issuer and that `aud` is the client, and extracts `sub` (user_id). If any of this fails it returns `invalid_request` and keeps the session
 4. Validates `post_logout_redirect_uri` against registered URIs
 5. Enforces HTTPS for `post_logout_redirect_uri`
 6. Compares user from `id_token_hint` against currently logged-in user (logs warning on mismatch, proceeds)

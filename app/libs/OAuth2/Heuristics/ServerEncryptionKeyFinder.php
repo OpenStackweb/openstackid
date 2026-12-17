@@ -55,7 +55,7 @@ final class ServerEncryptionKeyFinder implements IKeyFinder
     /**
      * @param  IClient $client
      * @param  ICryptoAlgorithm $alg
-     * @param  string|null $kid_hint
+     * @param  string|null $kid_hint kid of the JWE to decrypt
      * @return IJWK
      * @throws InvalidClientType
      * @throws ServerKeyNotFoundException
@@ -89,11 +89,9 @@ final class ServerEncryptionKeyFinder implements IKeyFinder
 
             if(!is_null($kid_hint))
             {
+                // also one that is not active any more: the client could have read it before a key rotation
+                // (OpenID Connect Core 10.2.1)
                 $key = $this->server_private_key_repository->getByKeyIdentifier($kid_hint);
-                if (!is_null($key) && !$key->isActive())
-                {
-                    $key = null;
-                }
                 if (!is_null($key) && $key->getAlg()->getName() !== $alg->getName())
                 {
                     $key = null;
