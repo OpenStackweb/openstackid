@@ -61,6 +61,9 @@ final class DoctrineTransactionAfterCommitTest extends OpenStackIDBaseTestCase
             $this->assertEquals('boom', $ex->getMessage());
         }
 
+        // a callback that survived the failed transaction would be drained by the next one
+        $tx->transaction(function () {});
+
         $this->assertFalse($ran);
     }
 
