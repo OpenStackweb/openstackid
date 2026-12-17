@@ -24,6 +24,12 @@ final class FacebookDataDeletionPurgeCommandTest extends BrowserKitTestCase
 {
     const Command = 'idp:facebook-data-deletion-purge';
 
+    protected function prepareForTests(): void
+    {
+        parent::prepareForTests();
+        DB::table('facebook_deletion_requests')->delete();
+    }
+
     private function insertRequest(string $external_id, int $days_ago): void
     {
         $created_at = now()->subDays($days_ago)->format('Y-m-d H:i:s');
