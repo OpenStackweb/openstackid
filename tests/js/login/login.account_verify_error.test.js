@@ -93,13 +93,16 @@ describe('LoginPage when POST /auth/login/account-verify fails', () => {
     expect(screen.queryByText('Reload page')).not.toBeInTheDocument();
   });
 
-  it('a 429 keeps its message and offers neither retry nor sign-up', async () => {
+  it('a 429 keeps its message and still offers Try again, but no sign-up or reload', async () => {
     await submitEmailAndFail({ status: 429 });
 
     expect(screen.getByText(/too many requests/i)).toBeInTheDocument();
+    expect(screen.getByText('Sign in')).toBeInTheDocument();
     expect(screen.queryByText('Create an account for:')).not.toBeInTheDocument();
-    expect(screen.queryByText('Try again')).not.toBeInTheDocument();
+    expect(screen.queryByText('Register and set a password')).not.toBeInTheDocument();
     expect(screen.queryByText('Reload page')).not.toBeInTheDocument();
+    // Continue is hidden while an email error is shown, so this is the only way to retry
+    expect(screen.getByText('Try again')).toBeInTheDocument();
   });
 
   it('Try again re-submits the account verification', async () => {

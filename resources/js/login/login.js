@@ -1216,8 +1216,7 @@ class LoginPage extends React.Component {
                         </Button>
                       )}
                       {this.state.account_verify_error !== null &&
-                        this.state.account_verify_error !== SESSION_EXPIRED &&
-                        this.state.account_verify_error !== "too_many_requests" && (
+                        this.state.account_verify_error !== SESSION_EXPIRED && (
                           <Button
                             variant="contained"
                             color="primary"
