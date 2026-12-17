@@ -316,10 +316,11 @@ final class UserService extends AbstractService implements IUserService
     {
         $password_changed = false;
         $own_session = false;
+        $email_changed = false;
         $two_factor_change = null;
         $acting_admin = null;
 
-        $user = $this->tx_service->transaction(function () use ($id, $payload, &$password_changed, &$own_session, &$two_factor_change, &$acting_admin) {
+        $user = $this->tx_service->transaction(function () use ($id, $payload, &$password_changed, &$own_session, &$email_changed, &$two_factor_change, &$acting_admin) {
 
             $user = $this->repository->getById($id);
 
@@ -428,6 +429,7 @@ final class UserService extends AbstractService implements IUserService
             if ($former_email != $user->getEmail()) {
                 Log::warning(sprintf("UserService::update use id %s - email changed old %s - email new %s", $id, $former_email, $user->getEmail()));
                 $user->clearEmailVerification();
+                $email_changed = true;
             }
 
             if ($former_password != $user->getPassword()) {
@@ -441,14 +443,29 @@ final class UserService extends AbstractService implements IUserService
             if ($two_factor_change === true && !$user->isTwoFactorMethodEnabled(User::MFAMethod_OTP))
                 throw new ValidationException("Two-factor authentication requires a verified email address.");
 
-            // dispatched only after every refusal above: the listener flushes and queues the
-            // verification mail (and the flush queues the audit action), and a queued job
-            // survives the rollback of this transaction
-            if ($former_email != $user->getEmail())
-                Event::dispatch(new UserEmailUpdated($user->getId()));
-
             return $user;
         });
+
+        // the verification token and the email are generated once the new email is stored
+        if ($email_changed) {
+            // the email change is already committed, a failure queuing the verification email must not
+            // skip the password change effects below
+            try {
+                Event::dispatch(new UserEmailUpdated($user->getId()));
+            } catch (\Exception $ex) {
+                Log::warning($ex);
+            }
+        }
+
+        // The after commit work above (the drained spam re-classification and the verification email) runs
+        // transactions of its own, and DoctrineTransactionService closes and resets the entity manager on any
+        // exception, even a retryable one that succeeds on the retry. Their failures are swallowed, but $user and
+        // $acting_admin would stay bound to the old manager: the 2FA step below would then persist the stale user
+        // as a new one (or not find it) after the profile change is already committed. When the manager was not
+        // reset this returns the same managed instances.
+        $user = $this->repository->getById($user->getId());
+        if (!is_null($acting_admin))
+            $acting_admin = $this->repository->getById($acting_admin->getId());
 
         if ($password_changed) {
             // Session::regenerate() also rotates the CSRF token: PUT users/me returns the new
