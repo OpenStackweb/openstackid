@@ -246,7 +246,7 @@ const OauthPanel = ({
                                 <SimpleTextFormControl
                                     id="refresh_token_lifetime"
                                     title="Refresh Token Lifetime (Seconds, optional)"
-                                    tooltip="Overrides the server default refresh token lifetime for this client. Leave empty to use the server default. 0 means the refresh token never expires. A value greater than 0 must not be shorter than the server access token lifetime (3600 seconds by default), otherwise access tokens would stop being valid before they expire."
+                                    tooltip="Overrides the server default refresh token lifetime for this client. Leave empty to use the server default. 0 means the refresh token never expires. A value greater than 0 must not be shorter than the server access token lifetime (3600 seconds by default), otherwise access tokens would stop being valid before they expire. When the server sets a finite refresh token lifetime, only server administrators can set 0 or a longer value."
                                     type="number"
                                     value={formik.values.refresh_token_lifetime ?? ''}
                                     touched={formik.touched.refresh_token_lifetime}
