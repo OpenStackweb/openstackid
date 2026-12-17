@@ -514,11 +514,13 @@ abstract class InteractiveGrantType extends AbstractGrantType
             if($jwt instanceof IJWE) {
                 $this->log_service->debug_msg("InteractiveGrantType::processUserHint token hint is IJWE");
                 // decrypt using server key
+                $kid                    = $jwt->getJOSEHeader()->getKeyID();
                 $heuristic              = new ServerEncryptionKeyFinder($this->server_private_key_repository);
                 $server_enc_private_key = $heuristic->find
                 (
                     $client,
-                    $client->getIdTokenResponseInfo()->getEncryptionKeyAlgorithm()
+                    $client->getIdTokenResponseInfo()->getEncryptionKeyAlgorithm(),
+                    is_null($kid) ? null : (string)$kid->getValue()
                 );
 
                 $jwt->setRecipientKey($server_enc_private_key);

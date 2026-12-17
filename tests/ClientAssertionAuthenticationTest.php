@@ -22,6 +22,7 @@ use jwk\JSONWebKeyTypes;
 use LaravelDoctrine\ORM\Facades\EntityManager;
 use Models\OAuth2\Client;
 use Models\OAuth2\ClientPublicKey;
+use OAuth2\Discovery\IOpenIDProviderConfigurationService;
 use OAuth2\Models\ClientAssertionAuthenticationContext;
 use OAuth2\OAuth2Protocol;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -240,7 +241,6 @@ final class ClientAssertionAuthenticationTest extends BrowserKitTestCase
             'another audience'        => ['key-1', ['aud' => 'https://another.example.com/oauth2/token']],
             'expired'                 => ['key-1', ['iat' => time() - 60, 'exp' => time() - 30]],
             'issued too long ago'     => ['key-1', ['iat' => time() - 300]],
-            'without jti'             => ['key-1', ['jti' => null]],
         ];
     }
 
@@ -254,16 +254,127 @@ final class ClientAssertionAuthenticationTest extends BrowserKitTestCase
 
     public function testClientSecretJwtAssertionWorksOnlyOnce(): void
     {
-        $client = $this->clientById(self::ServiceClientId);
-        $client->setTokenEndpointAuthMethod(OAuth2Protocol::TokenEndpoint_AuthMethod_ClientSecretJwt);
-        $client->setTokenEndpointAuthSigningAlg(JSONWebSignatureAndEncryptionAlgorithms::HS256);
-        EntityManager::flush();
-
-        $input     = $this->signingInput('HS256', null, []);
-        $assertion = $input . '.' . self::base64Url(hash_hmac('sha256', $input, $client->getClientSecret(), true));
+        $this->clientWithAuthMethod(OAuth2Protocol::TokenEndpoint_AuthMethod_ClientSecretJwt);
+        $assertion = $this->assertionFor(OAuth2Protocol::TokenEndpoint_AuthMethod_ClientSecretJwt);
 
         $this->assertTokenIssued($this->requestToken($assertion));
         $this->assertClientRejected($this->requestToken($assertion));
+    }
+
+    /**
+     * @param array $cases name => arguments
+     * @return array each case with private_key_jwt and with client_secret_jwt
+     */
+    private static function withBothAuthMethods(array $cases): array
+    {
+        $result = [];
+        foreach ([
+            OAuth2Protocol::TokenEndpoint_AuthMethod_PrivateKeyJwt,
+            OAuth2Protocol::TokenEndpoint_AuthMethod_ClientSecretJwt,
+        ] as $method)
+            foreach ($cases as $name => $arguments)
+                $result["$method, $name"] = [$method, ...$arguments];
+        return $result;
+    }
+
+    public static function missingClaims(): array
+    {
+        return self::withBothAuthMethods(['sub' => ['sub'], 'aud' => ['aud'], 'iat' => ['iat'], 'exp' => ['exp'], 'jti' => ['jti']]);
+    }
+
+    #[DataProvider('missingClaims')]
+    public function testAssertionWithoutARequiredClaimIsRejected(string $method, string $claim): void
+    {
+        $this->clientWithAuthMethod($method);
+
+        $this->assertClientRejected($this->requestToken($this->assertionFor($method, [$claim => null, 'jti' => $claim === 'jti' ? null : 'same-jti'])));
+
+        $this->assertTokenIssued($this->requestToken($this->assertionFor($method, ['jti' => 'same-jti'])));
+    }
+
+    public static function assertionsOfAnUnknownClient(): array
+    {
+        return self::withBothAuthMethods([
+            'without iss'                => [['iss' => null], []],
+            'typ JOSE'                   => [[], ['typ' => 'JOSE']],
+            'without iss, bad signature' => [['iss' => null], [], true],
+            'typ JOSE, bad signature'    => [[], ['typ' => 'JOSE'], true],
+        ]);
+    }
+
+    /**
+     * Without iss nobody knows which client sent the assertion, so it fails before the signature is checked.
+     */
+    #[DataProvider('assertionsOfAnUnknownClient')]
+    public function testAssertionThatDoesNotTellItsClientIsRejected(
+        string $method,
+        array $claims,
+        array $header,
+        bool $bad_signature = false
+    ): void
+    {
+        $this->clientWithAuthMethod($method);
+        $assertion = $this->assertionFor($method, $claims + ['jti' => 'same-jti'], $header);
+        if ($bad_signature) $assertion = substr($assertion, 0, strrpos($assertion, '.') + 1) . self::base64Url('not a signature');
+
+        $response = $this->requestToken($assertion);
+        $this->assertResponseStatus(400);
+        $this->assertObjectNotHasProperty('access_token', $response);
+        $this->assertEquals(OAuth2Protocol::OAuth2Protocol_Error_UnauthorizedClient, $response->error);
+
+        $response = $this->postWithAssertion('introspection', ['token' => 'a-token'], $assertion);
+        $this->assertResponseStatus(400);
+        $this->assertEquals(OAuth2Protocol::OAuth2Protocol_Error_UnauthorizedClient, $response->error);
+
+        // this endpoint answers 200 to every error
+        $this->postWithAssertion('revoke', ['token' => 'a-token'], $assertion);
+        $this->assertResponseStatus(200);
+
+        $this->assertTokenIssued($this->requestToken($this->assertionFor($method, ['jti' => 'same-jti'])));
+    }
+
+    public static function acceptedAudiences(): array
+    {
+        return self::withBothAuthMethods([
+            'the token endpoint'                  => [['token']],
+            'the issuer'                          => [['issuer']],
+            'a list with the token endpoint'      => [['token'], true],
+            'a list with the issuer'              => [['issuer'], true],
+            'a list with both'                    => [['issuer', 'token'], true],
+            'a list with the issuer and a server' => [['https://another.example.com', 'issuer'], true],
+        ]);
+    }
+
+    #[DataProvider('acceptedAudiences')]
+    public function testAssertionForThisServerGetsAToken(string $method, array $audience, bool $as_list = false): void
+    {
+        $this->clientWithAuthMethod($method);
+        $assertion = $this->assertionFor($method, ['aud' => $this->audience($audience, $as_list)]);
+
+        $this->assertTokenIssued($this->requestToken($assertion));
+        $this->assertClientRejected($this->requestToken($assertion));
+    }
+
+    public static function otherAudiences(): array
+    {
+        return self::withBothAuthMethods([
+            'another server'          => ['https://another.example.com'],
+            'a list without this one' => [['https://another.example.com', 'https://another.example.com/oauth2/token']],
+            'an empty list'           => [[]],
+            'a list inside a list'    => [[['https://localhost']]],
+            'the start of the issuer' => ['https://'],
+            'a number'                => [0],
+        ]);
+    }
+
+    #[DataProvider('otherAudiences')]
+    public function testAssertionForAnotherServerIsRejected(string $method, mixed $audience): void
+    {
+        $this->clientWithAuthMethod($method);
+
+        $this->assertClientRejected($this->requestToken($this->assertionFor($method, ['aud' => $audience, 'jti' => 'same-jti'])));
+
+        $this->assertTokenIssued($this->requestToken($this->assertionFor($method, ['jti' => 'same-jti'])));
     }
 
     /**
@@ -315,6 +426,29 @@ final class ClientAssertionAuthenticationTest extends BrowserKitTestCase
         return $client;
     }
 
+    private function clientWithAuthMethod(string $method): void
+    {
+        if ($method === OAuth2Protocol::TokenEndpoint_AuthMethod_PrivateKeyJwt) {
+            $this->addKey($this->privateKeyJwtClient(), 'key-1', '-1 day', '+1 day');
+            return;
+        }
+        $client = $this->clientById(self::ServiceClientId);
+        $client->setTokenEndpointAuthMethod($method);
+        $client->setTokenEndpointAuthSigningAlg(JSONWebSignatureAndEncryptionAlgorithms::HS256);
+        EntityManager::flush();
+    }
+
+    /**
+     * @param string[] $audience "token" and "issuer" stand for the URLs of this server
+     */
+    private function audience(array $audience, bool $as_list): string|array
+    {
+        $configuration = app(IOpenIDProviderConfigurationService::class);
+        $urls = ['token' => $configuration->getTokenEndpoint(), 'issuer' => $configuration->getIssuerUrl()];
+        $audience = array_map(fn($name) => $urls[$name] ?? $name, $audience);
+        return $as_list ? $audience : $audience[0];
+    }
+
     private function addKey(
         Client $client,
         string $name,
@@ -363,6 +497,19 @@ final class ClientAssertionAuthenticationTest extends BrowserKitTestCase
         return $this->sign($this->signingInput('RS256', $with_kid ? ($kid ?? $signed_with) : null, $claims), $signed_with);
     }
 
+    /**
+     * @param string $method authentication method of the client: how to sign
+     * @param array $claims replaces the default ones, null removes the claim
+     */
+    private function assertionFor(string $method, array $claims = [], array $header = []): string
+    {
+        $private_key = $method === OAuth2Protocol::TokenEndpoint_AuthMethod_PrivateKeyJwt;
+        $input = self::encode($header + ['alg' => $private_key ? 'RS256' : 'HS256', 'typ' => 'JWT'], $this->claims($claims));
+        return $private_key ?
+            $this->sign($input, 'key-1') :
+            $input . '.' . self::base64Url(hash_hmac('sha256', $input, $this->clientById(self::ServiceClientId)->getClientSecret(), true));
+    }
+
     private function sign(string $input, string $key_name): string
     {
         openssl_sign($input, $signature, self::$private_keys[$key_name], OPENSSL_ALGO_SHA256);
@@ -398,9 +545,15 @@ final class ClientAssertionAuthenticationTest extends BrowserKitTestCase
 
     private function requestToken(string $assertion): object
     {
-        $response = $this->action('POST', 'OAuth2\OAuth2ProviderController@token', [
-            OAuth2Protocol::OAuth2Protocol_GrantType           => OAuth2Protocol::OAuth2Protocol_GrantType_ClientCredentials,
-            OAuth2Protocol::OAuth2Protocol_Scope               => sprintf('%s/resource-server/read', Config::get('app.url')),
+        return $this->postWithAssertion('token', [
+            OAuth2Protocol::OAuth2Protocol_GrantType => OAuth2Protocol::OAuth2Protocol_GrantType_ClientCredentials,
+            OAuth2Protocol::OAuth2Protocol_Scope     => sprintf('%s/resource-server/read', Config::get('app.url')),
+        ], $assertion);
+    }
+
+    private function postWithAssertion(string $endpoint, array $params, string $assertion): mixed
+    {
+        $response = $this->action('POST', 'OAuth2\OAuth2ProviderController@' . $endpoint, $params + [
             OAuth2Protocol::OAuth2Protocol_ClientAssertionType => ClientAssertionAuthenticationContext::RegisteredAssertionType,
             OAuth2Protocol::OAuth2Protocol_ClientAssertion     => $assertion,
         ]);

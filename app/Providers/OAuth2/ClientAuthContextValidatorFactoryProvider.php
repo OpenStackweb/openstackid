@@ -31,6 +31,11 @@ final class ClientAuthContextValidatorFactoryProvider extends ServiceProvider
                 URL::action('OAuth2\OAuth2ProviderController@token')
             );
 
+            ClientAuthContextValidatorFactory::setIssuer
+            (
+                App::make(\OAuth2\Discovery\IOpenIDProviderConfigurationService::class)->getIssuerUrl()
+            );
+
             ClientAuthContextValidatorFactory::setJWKSetReader
             (
                 App::make(\OAuth2\Services\IClientJWKSetReader::class)

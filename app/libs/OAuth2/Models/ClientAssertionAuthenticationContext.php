@@ -15,11 +15,15 @@ use OAuth2\Exceptions\InvalidClientAssertionAlgorithmException;
 use OAuth2\Exceptions\InvalidClientAssertionException;
 use OAuth2\Exceptions\InvalidClientAssertionTypeException;
 use OAuth2\Exceptions\InvalidTokenEndpointAuthMethodException;
+use OAuth2\Exceptions\MissingClientAuthorizationInfo;
 use OAuth2\OAuth2Protocol;
 //jose4php lib
 use jwa\cryptographic_algorithms\DigitalSignatures_MACs_Registry;
 use jwa\cryptographic_algorithms\macs\MAC_Algorithm;
 use jws\IJWS;
+use jwt\IBasicJWT;
+use jwt\RegisteredJWTClaimNames;
+use jwt\utils\JWTRawSerializer;
 use utils\factories\BasicJWTFactory;
 use Utils\Exceptions\InvalidCompactSerializationException;
 /**
@@ -53,6 +57,7 @@ final class ClientAssertionAuthenticationContext extends ClientAuthenticationCon
      * @throws InvalidTokenEndpointAuthMethodException
      * @throws InvalidCompactSerializationException
      * @throws InvalidClientAssertionException
+     * @throws MissingClientAuthorizationInfo
      */
     public function __construct($type, $jwt_assertion)
     {
@@ -83,7 +88,13 @@ final class ClientAssertionAuthenticationContext extends ClientAuthenticationCon
                             OAuth2Protocol::TokenEndpoint_AuthMethod_ClientSecretJwt :
                             OAuth2Protocol::TokenEndpoint_AuthMethod_PrivateKeyJwt;
 
-        parent::__construct($this->jws->getClaimSet()->getIssuer()->getString(), $auth_type);
+        // the claim set is null when typ says that the content is not a JWT
+        $issuer = $this->jws->getClaimSet()?->getIssuer();
+
+        if(is_null($issuer))
+            throw new MissingClientAuthorizationInfo('Client assertion without iss.');
+
+        parent::__construct($issuer->getString(), $auth_type);
     }
 
     /**
@@ -92,5 +103,18 @@ final class ClientAssertionAuthenticationContext extends ClientAuthenticationCon
     public function getAssertion()
     {
         return $this->jws;
+    }
+
+    /**
+     * aud is a string or a list of them (RFC 7519 section 4.1.3), but the claim set of JOSE4PHP can only return a
+     * string, so it is read from the assertion itself.
+     * @return array
+     */
+    public function getAudience(): array
+    {
+        $payload = explode(IBasicJWT::SegmentSeparator, $this->jwt_assertion)[1];
+        $claims  = json_decode(JWTRawSerializer::deserialize($payload), true);
+
+        return (array)($claims[RegisteredJWTClaimNames::Audience] ?? []);
     }
 }

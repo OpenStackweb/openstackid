@@ -29,6 +29,11 @@ final class ClientAuthContextValidatorFactory
     static private $token_endpoint_url;
 
     /**
+     * @var string
+     */
+    static private $issuer;
+
+    /**
      * @var IClientJWKSetReader
      */
     static private $jwks_reader;
@@ -44,6 +49,14 @@ final class ClientAuthContextValidatorFactory
     static public function setTokenEndpointUrl($token_endpoint_url)
     {
         self::$token_endpoint_url = $token_endpoint_url;
+    }
+
+    /**
+     * @param string $issuer
+     */
+    static public function setIssuer($issuer)
+    {
+        self::$issuer = $issuer;
     }
 
     /**
@@ -87,6 +100,7 @@ final class ClientAuthContextValidatorFactory
             {
                 $validator =  new ClientSharedSecretAssertionAuthContextValidator;
                 $validator->setTokenEndpointUrl(self::$token_endpoint_url);
+                $validator->setIssuer(self::$issuer);
                 $validator->setCacheService(self::$cache_service);
                 return $validator;
             }
@@ -95,6 +109,7 @@ final class ClientAuthContextValidatorFactory
             {
                 $validator = new ClientPrivateKeyAssertionAuthContextValidator;
                 $validator->setTokenEndpointUrl(self::$token_endpoint_url);
+                $validator->setIssuer(self::$issuer);
                 $validator->setJWKSetReader(self::$jwks_reader );
                 $validator->setCacheService(self::$cache_service);
                 return $validator;
