@@ -15,6 +15,7 @@ use App\libs\Utils\CSVReader;
 use App\Services\Auth\IFacebookDataDeletionService;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Log;
+use LaravelDoctrine\ORM\Facades\EntityManager;
 
 /**
  * Class FacebookDataDeletionBackfill
@@ -108,10 +109,15 @@ final class FacebookDataDeletionBackfill extends Command
             try {
                 $result = $this->service->processDeletionRequest($external_id);
             } catch (\Exception $ex) {
-                // keep going: a re-run skips the ids already processed and retries this one
+                // keep going: a re-run is safe and retries this one
                 $failed++;
                 Log::error(sprintf("FacebookDataDeletionBackfill::handle line %s failed: %s", $line_number, $ex->getMessage()));
                 continue;
+            } finally {
+                // the request is committed or rolled back: detach the users it loaded,
+                // so the unit of work does not grow with the file and every flush
+                // stays cheap (same as EnforceAdmin2FACommand)
+                EntityManager::clear();
             }
 
             if ($result['status'] === IFacebookDataDeletionService::StatusCompleted) {

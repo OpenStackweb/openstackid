@@ -74,13 +74,11 @@ final class FacebookDataDeletionApiTest extends BrowserKitTestCase
         $this->assertNotEmpty($json['confirmation_code']);
         $this->assertNotEmpty($json['url']);
 
-        $reloaded = EntityManager::getRepository(User::class)->getById($user->getId());
-        $this->assertNull($reloaded->getExternalId());
-        $this->assertNull($reloaded->getExternalProvider());
-        $this->assertNull($reloaded->getExternalPic());
+        $this->assertUnlinked($user);
         // only the Facebook link is removed; the account itself survives
-        $this->assertSame($email, $reloaded->getEmail());
-        $this->assertSame($identifier, $reloaded->getIdentifier());
+        $account = DB::table('users')->where('id', $user->getId())->first(['email', 'identifier']);
+        $this->assertSame($email, $account->email);
+        $this->assertSame($identifier, $account->identifier);
 
         $row = DB::table('facebook_deletion_requests')->where('external_id', $asid)->first();
         $this->assertNotNull($row);
@@ -167,13 +165,16 @@ final class FacebookDataDeletionApiTest extends BrowserKitTestCase
         $this->assertResponseStatus(404);
     }
 
+    /**
+     * Reads the columns through Laravel's own connection, not through Doctrine:
+     * a user the service changed in memory but never committed must not pass.
+     */
     private function assertUnlinked(User $user): void
     {
-        EntityManager::clear();
-        $reloaded = EntityManager::getRepository(User::class)->getById($user->getId());
-        $this->assertNull($reloaded->getExternalId());
-        $this->assertNull($reloaded->getExternalProvider());
-        $this->assertNull($reloaded->getExternalPic());
+        $row = DB::table('users')->where('id', $user->getId())->first(['external_id', 'external_provider', 'external_pic']);
+        $this->assertNull($row->external_id);
+        $this->assertNull($row->external_provider);
+        $this->assertNull($row->external_pic);
     }
 
     public function testTwoAccountsWithTheSameFacebookIdAreBothUnlinked(): void
@@ -301,9 +302,6 @@ final class FacebookDataDeletionApiTest extends BrowserKitTestCase
         $this->assertSame('completed', $rows[0]->status);
         $this->assertSame($user->getId(), $rows[0]->user_id);
 
-        $reloaded = EntityManager::getRepository(User::class)->getById($user->getId());
-        $this->assertNull($reloaded->getExternalId());
-        $this->assertNull($reloaded->getExternalProvider());
-        $this->assertNull($reloaded->getExternalPic());
+        $this->assertUnlinked($user);
     }
 }

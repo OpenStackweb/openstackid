@@ -47,6 +47,18 @@ final class FacebookDataDeletionBackfillCommandTest extends BrowserKitTestCase
         return $user;
     }
 
+    /**
+     * Reads the columns through Laravel's own connection, not through Doctrine:
+     * a user the service changed in memory but never committed must not pass.
+     */
+    private function assertUnlinked(User $user): void
+    {
+        $row = DB::table('users')->where('id', $user->getId())->first(['external_id', 'external_provider', 'external_pic']);
+        $this->assertNull($row->external_id);
+        $this->assertNull($row->external_provider);
+        $this->assertNull($row->external_pic);
+    }
+
     private function writeCsvFixture(array $lines): string
     {
         $path = tempnam(sys_get_temp_dir(), 'fb_deletion_csv_');
@@ -66,10 +78,7 @@ final class FacebookDataDeletionBackfillCommandTest extends BrowserKitTestCase
 
         $this->assertSame(0, $exit_code);
 
-        $reloaded = EntityManager::getRepository(User::class)->getById($user->getId());
-        $this->assertNull($reloaded->getExternalId());
-        $this->assertNull($reloaded->getExternalProvider());
-        $this->assertNull($reloaded->getExternalPic());
+        $this->assertUnlinked($user);
 
         $matched_row = DB::table('facebook_deletion_requests')->where('external_id', $matched_asid)->first();
         $this->assertSame('completed', $matched_row->status);
@@ -120,11 +129,26 @@ final class FacebookDataDeletionBackfillCommandTest extends BrowserKitTestCase
         $exit_code = Artisan::call(self::Command, ['path' => $csv_path]);
 
         $this->assertSame(0, $exit_code);
-        EntityManager::clear();
-        $repository = EntityManager::getRepository(User::class);
-        $this->assertNull($repository->getById($first->getId())->getExternalId());
-        $this->assertNull($repository->getById($second->getId())->getExternalId());
+        $this->assertUnlinked($first);
+        $this->assertUnlinked($second);
         $this->assertSame(1, DB::table('facebook_deletion_requests')->where('external_id', $later_asid)->count());
+
+        unlink($csv_path);
+    }
+
+    public function testProcessedUsersDoNotStayInMemoryForTheRestOfTheFile(): void
+    {
+        $this->linkSeededUserToFacebook('555000771');
+        $this->linkSeededUserToFacebook('555000772', '2');
+        $csv_path = $this->writeCsvFixture(['555000771', '555000772', '555000773']);
+        EntityManager::clear();
+
+        $exit_code = Artisan::call(self::Command, ['path' => $csv_path]);
+
+        $this->assertSame(0, $exit_code);
+        // every flush walks the whole unit of work: if the users of earlier lines
+        // stayed managed, memory and flush time would grow with the file
+        $this->assertSame(0, EntityManager::getUnitOfWork()->size());
 
         unlink($csv_path);
     }
