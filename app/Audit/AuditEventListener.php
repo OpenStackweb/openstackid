@@ -14,15 +14,24 @@ namespace App\Audit;
  **/
 
 use App\Audit\Interfaces\IAuditStrategy;
+use App\libs\Auth\Models\UserRecoveryCode;
+use App\libs\Auth\Models\UserRegistrationRequest;
 use App\Repositories\DoctrineUserRepository;
 use Auth\Repositories\IUserRepository;
 use Auth\User;
+use Auth\UserPasswordResetRequest;
 use Doctrine\ORM\Event\OnFlushEventArgs;
 use Illuminate\Support\Facades\App;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Http\Request;
+use Models\OAuth2\AccessToken;
+use Models\OAuth2\Client;
+use Models\OAuth2\OAuth2OTP;
+use Models\OAuth2\RefreshToken;
+use Models\OAuth2\ServerPrivateKey;
+use Models\OpenId\OpenIdAssociation;
 use OAuth2\IResourceServerContext;
 
 /**
@@ -32,6 +41,66 @@ use OAuth2\IResourceServerContext;
 class AuditEventListener
 {
     private const ROUTE_METHOD_SEPARATOR = '|';
+
+    // Distinct markers, so a redacted change still has old != new, like every change Doctrine
+    // reports: a rotation (both sides set) would otherwise look unchanged to whoever compares
+    // the two values, and EntityUpdateAuditLogFormatter would drop it from the audit.
+    private const REDACTED_OLD = '[redacted_old]';
+    private const REDACTED_NEW = '[redacted_new]';
+
+    /**
+     * Fields whose values never reach an audit strategy, per entity class (subclasses included).
+     * The strategies log the change set at debug level and send it to OTEL, so these values
+     * would end up in the log stack and the audit index. Keys are entity property names.
+     */
+    private const SENSITIVE_FIELDS = [
+        User::class => [
+            'external_id',
+            'external_pic',
+            'password',
+            'password_salt',
+            'password_enc',
+            'remember_token',
+            'email_verified_token_hash',
+        ],
+        Client::class => ['client_secret'],
+        ServerPrivateKey::class => ['pem_content', 'password'],
+        OpenIdAssociation::class => ['secret'],
+        OAuth2OTP::class => ['value'],
+        AccessToken::class => ['value'],
+        RefreshToken::class => ['value'],
+        UserRecoveryCode::class => ['code_hash'],
+        UserPasswordResetRequest::class => ['hash'],
+        UserRegistrationRequest::class => ['hash'],
+    ];
+
+    /**
+     * Replaces the old and new values of the entity's sensitive fields with a marker for each
+     * side. A null stays null, so the audit still tells a field that was set from one that was
+     * cleared.
+     * @param object $entity
+     * @param array $change_set field => [old value, new value]
+     * @return array
+     */
+    private static function redact(object $entity, array $change_set): array
+    {
+        foreach (self::SENSITIVE_FIELDS as $class => $fields) {
+            if (!($entity instanceof $class)) {
+                continue;
+            }
+            foreach ($fields as $field) {
+                if (!array_key_exists($field, $change_set)) {
+                    continue;
+                }
+                [$old_value, $new_value] = $change_set[$field];
+                $change_set[$field] = [
+                    is_null($old_value) ? null : self::REDACTED_OLD,
+                    is_null($new_value) ? null : self::REDACTED_NEW,
+                ];
+            }
+        }
+        return $change_set;
+    }
 
     public function onFlush(OnFlushEventArgs $eventArgs): void
     {
@@ -54,7 +123,7 @@ class AuditEventListener
             }
 
             foreach ($uow->getScheduledEntityUpdates() as $entity) {
-                $strategy->audit($entity, $uow->getEntityChangeSet($entity), IAuditStrategy::EVENT_ENTITY_UPDATE, $ctx);
+                $strategy->audit($entity, self::redact($entity, $uow->getEntityChangeSet($entity)), IAuditStrategy::EVENT_ENTITY_UPDATE, $ctx);
             }
 
             foreach ($uow->getScheduledEntityDeletions() as $entity) {
