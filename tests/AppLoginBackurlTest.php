@@ -16,6 +16,7 @@ use Auth\User;
 use Illuminate\Support\Facades\App;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Session;
+use OAuth2\OAuth2Protocol;
 use OpenId\OpenIdProtocol;
 use Tests\Concerns\CreatesPlainUsers;
 use Utils\Services\IAuthService;
@@ -59,15 +60,15 @@ final class AppLoginBackurlTest extends OpenStackIDBaseTestCase
         $this->assertStringEndsWith(self::EarlierPage, Session::get('backurl'));
     }
 
-    private function authorize()
+    private function authorize(array $extra = [])
     {
-        $response = $this->action('POST', 'OAuth2\OAuth2ProviderController@auth', [
+        $response = $this->action('POST', 'OAuth2\OAuth2ProviderController@auth', array_merge([
             'client_id'     => self::ClientId,
             'redirect_uri'  => self::RedirectUri,
             'response_type' => 'code',
             'scope'         => 'openid profile email',
             'state'         => 's123',
-        ]);
+        ], $extra));
         $this->assertResponseStatus(302);
         return $response;
     }
@@ -122,6 +123,35 @@ final class AppLoginBackurlTest extends OpenStackIDBaseTestCase
         $this->assertSame('s123', $query['state']);
     }
 
+    private function giveConsentAndSignOut(): void
+    {
+        $this->authorize();
+        $this->postLogin();
+        $this->assertConsentScreenIsShown($this->resumeAuthorization()->getTargetUrl());
+        $this->allowAndReturnToTheApplication();
+        $this->call('GET', '/accounts/user/logout');
+    }
+
+    /**
+     * An id_token_hint, an inline one-time code or setting a password do it.
+     */
+    private function signInWithoutTheLoginForm(): void
+    {
+        Auth::login($this->user);
+        app(IAuthService::class)->registerPrincipal($this->user);
+    }
+
+    private function assertProfileIsShown(): void
+    {
+        $response = $this->call('GET', self::ProfilePath);
+        $this->assertSame
+        (
+            200,
+            $response->getStatusCode(),
+            sprintf('the page was replaced by a redirect to %s', $response->headers->get('Location'))
+        );
+    }
+
     public function testOAuth2LoginShowsConsentAndReturnsToTheApplication(): void
     {
         $this->openProtectedPageAsGuest();
@@ -133,16 +163,11 @@ final class AppLoginBackurlTest extends OpenStackIDBaseTestCase
         $this->allowAndReturnToTheApplication();
     }
 
-    /**
-     * An id_token_hint, an inline one-time code or setting a password sign the user in without
-     * the login form.
-     */
     public function testConsentIsShownToAUserSignedInWithoutTheLoginForm(): void
     {
         $this->openProtectedPageAsGuest();
 
-        Auth::login($this->user);
-        app(IAuthService::class)->registerPrincipal($this->user);
+        $this->signInWithoutTheLoginForm();
 
         $this->assertConsentScreenIsShown($this->authorize()->getTargetUrl());
         $this->allowAndReturnToTheApplication();
@@ -153,25 +178,25 @@ final class AppLoginBackurlTest extends OpenStackIDBaseTestCase
      */
     public function testLoginWithoutConsentDoesNotLeaveTheEarlierPagePending(): void
     {
-        $this->authorize();
-        $this->postLogin();
-        $this->assertConsentScreenIsShown($this->resumeAuthorization()->getTargetUrl());
-        $this->allowAndReturnToTheApplication();
-        $this->call('GET', '/accounts/user/logout');
+        $this->giveConsentAndSignOut();
 
         $this->openProtectedPageAsGuest();
         $this->authorize();
         $this->postLogin();
         $this->assertReturnsToTheApplication($this->resumeAuthorization()->getTargetUrl());
 
-        $response = $this->call('GET', self::ProfilePath);
+        $this->assertProfileIsShown();
+    }
 
-        $this->assertSame
-        (
-            200,
-            $response->getStatusCode(),
-            sprintf('the page was replaced by a redirect to %s', $response->headers->get('Location'))
-        );
+    public function testSignInWithoutLoginFormNorConsentDoesNotLeaveTheEarlierPagePending(): void
+    {
+        $this->giveConsentAndSignOut();
+
+        $this->openProtectedPageAsGuest();
+        $this->signInWithoutTheLoginForm();
+        $this->assertReturnsToTheApplication($this->authorize()->getTargetUrl());
+
+        $this->assertProfileIsShown();
     }
 
     public function testOpenIdLoginShowsConsent(): void
@@ -197,6 +222,22 @@ final class AppLoginBackurlTest extends OpenStackIDBaseTestCase
     public function testLoginOnTheIdpStillReturnsToTheProtectedPage(): void
     {
         $this->openProtectedPageAsGuest();
+
+        $response = $this->call('GET', $this->postLogin()->getTargetUrl());
+
+        $this->assertResponseStatus(302);
+        $this->assertStringEndsWith(self::EarlierPage, $response->getTargetUrl());
+    }
+
+    /**
+     * prompt=none: an application checks in the background whether there is a session.
+     */
+    public function testSilentRequestOfAnApplicationKeepsTheProtectedPageOfAGuest(): void
+    {
+        $this->openProtectedPageAsGuest();
+
+        $response = $this->authorize([OAuth2Protocol::OAuth2Protocol_Prompt => OAuth2Protocol::OAuth2Protocol_Prompt_None]);
+        $this->assertStringContainsString('login_required', $response->getTargetUrl());
 
         $response = $this->call('GET', $this->postLogin()->getTargetUrl());
 
