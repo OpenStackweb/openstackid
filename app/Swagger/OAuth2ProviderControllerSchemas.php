@@ -40,7 +40,7 @@ class OAuth2ErrorResponseSchema
 #[OA\Schema(
     schema: 'OAuth2IntrospectionResponse',
     title: 'OAuth2 Token Introspection Response',
-    description: 'Metadata of a valid access token. Unlike RFC 7662 there is no "active" field: an expired, revoked or unknown token is answered with 400 and error=invalid_token instead of 200. The user_* fields are present only when the token was issued to a user.',
+    description: 'Metadata of a valid access token. Unlike RFC 7662 there is no "active" field: a token that is not valid is answered with 400 instead of 200, with error=invalid_token (expired or revoked) or error=invalid_grant (unknown). The user_* fields are present only when the token was issued to a user.',
     type: 'object',
     required: ['access_token', 'client_id', 'application_type', 'token_type', 'scope', 'audience', 'expires_in'],
     properties: [

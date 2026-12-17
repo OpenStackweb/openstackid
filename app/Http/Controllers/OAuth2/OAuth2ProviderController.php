@@ -299,7 +299,7 @@ final class OAuth2ProviderController extends Controller
         path: '/oauth2/token/introspection',
         operationId: 'oauth2IntrospectToken',
         summary: 'OAuth2 Token Introspection Endpoint',
-        description: 'Returns metadata about a valid access token: the client, scopes, audience, remaining lifetime and, for a token issued to a user, the user. Unlike RFC 7662, an expired, revoked or unknown token is answered with 400 and error=invalid_token, not with 200 and active=false.',
+        description: 'Returns metadata about a valid access token: the client, scopes, audience, remaining lifetime and, for a token issued to a user, the user. Unlike RFC 7662, a token that is not valid is answered with 400, not with 200 and active=false: error=invalid_token for an expired or revoked token, and error=invalid_grant for an unknown token or, when the caller is not a resource server client, for a token issued to another client. The server remembers an expired or revoked token for a limited time (one hour by default) and then answers error=invalid_grant, as for an unknown one, so a caller must take both errors as a token that is not valid.',
         tags: ['OAuth2 / OpenID Connect'],
         security: [['OAuth2ProviderClientBasic' => []], []],
         requestBody: new OA\RequestBody(
@@ -312,7 +312,7 @@ final class OAuth2ProviderController extends Controller
         ),
         responses: [
             new OA\Response(response: HttpResponse::HTTP_OK, description: 'Token introspection response', content: new OA\JsonContent(ref: '#/components/schemas/OAuth2IntrospectionResponse')),
-            new OA\Response(response: HttpResponse::HTTP_BAD_REQUEST, description: 'The token is expired, revoked or unknown (error=invalid_token), or the request or the client authentication is invalid', content: new OA\JsonContent(ref: '#/components/schemas/OAuth2ErrorResponse')),
+            new OA\Response(response: HttpResponse::HTTP_BAD_REQUEST, description: 'The token is expired or revoked (error=invalid_token), the token is unknown to the server or was issued to another client (error=invalid_grant), or the request or the client authentication is invalid', content: new OA\JsonContent(ref: '#/components/schemas/OAuth2ErrorResponse')),
         ]
     )]
     public function introspection()
