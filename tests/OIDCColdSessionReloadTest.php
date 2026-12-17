@@ -36,6 +36,7 @@ use LaravelDoctrine\ORM\Facades\EntityManager;
 use Models\OAuth2\ServerPrivateKey;
 use OAuth2\OAuth2Protocol;
 use OAuth2\Services\IPrincipalService;
+use PHPUnit\Framework\Attributes\DataProvider;
 use utils\factories\BasicJWTFactory;
 use utils\json_types\JsonValue;
 use utils\json_types\NumericDate;
@@ -715,27 +716,23 @@ final class OIDCColdSessionReloadTest extends OpenStackIDBaseTestCase
         $this->assertFalse(Auth::check(), 'an id_token_hint minted before logout must not authenticate anyone');
     }
 
+    public static function encryptionKeyRotations(): array
+    {
+        return [
+            'one key'            => [false, true],
+            'both active'        => [true, true],
+            'old one not active' => [true, false],
+        ];
+    }
+
     /**
      * A client with encrypted ID tokens can also send the hint encrypted, with the public key of this server
-     * (OpenID Connect Core 3.1.2.1).
+     * (OpenID Connect Core 3.1.2.1), that it could have read before a key rotation.
      */
-    public function testEncryptedIdTokenHintIsRestored()
+    #[DataProvider('encryptionKeyRotations')]
+    public function testEncryptedIdTokenHintIsRestored(bool $new_key, bool $old_key_is_active)
     {
-        $utc = new \DateTimeZone('UTC');
-        openssl_pkey_export(openssl_pkey_new(['private_key_type' => OPENSSL_KEYTYPE_RSA, 'private_key_bits' => 2048]), $pem);
-        $server_key = ServerPrivateKey::build
-        (
-            'server-encryption-key',
-            new \DateTime('-1 day', $utc),
-            new \DateTime('+30 days', $utc),
-            JSONWebKeyTypes::RSA,
-            JSONWebKeyPublicKeyUseValues::Encryption,
-            JSONWebSignatureAndEncryptionAlgorithms::RSA_OAEP_256,
-            true,
-            $pem
-        );
-        EntityManager::persist($server_key);
-        EntityManager::flush();
+        $server_key = $this->addServerEncryptionKey('server-encryption-key');
 
         $encrypted_hint = JWEFactory::build(new JWE_ParamsSpecification
         (
@@ -745,11 +742,35 @@ final class OIDCColdSessionReloadTest extends OpenStackIDBaseTestCase
             $this->mintIdTokenHint()
         ))->toCompactSerialization();
 
+        $server_key->setActive($old_key_is_active);
+        EntityManager::flush();
+        if ($new_key) $this->addServerEncryptionKey('new-server-encryption-key');
+
         $url = $this->authorizeWithHintFromColdSession($encrypted_hint);
 
         $this->assertStringStartsWith(self::RedirectUri, $url);
         $this->assertStringContainsString('code=', $url);
         $this->assertTrue(Auth::check());
+    }
+
+    private function addServerEncryptionKey(string $kid): ServerPrivateKey
+    {
+        $utc = new \DateTimeZone('UTC');
+        openssl_pkey_export(openssl_pkey_new(['private_key_type' => OPENSSL_KEYTYPE_RSA, 'private_key_bits' => 2048]), $pem);
+        $key = ServerPrivateKey::build
+        (
+            $kid,
+            new \DateTime('-1 day', $utc),
+            new \DateTime('+30 days', $utc),
+            JSONWebKeyTypes::RSA,
+            JSONWebKeyPublicKeyUseValues::Encryption,
+            JSONWebSignatureAndEncryptionAlgorithms::RSA_OAEP_256,
+            true,
+            $pem
+        );
+        EntityManager::persist($key);
+        EntityManager::flush();
+        return $key;
     }
 
     private function userLoggedOutAt(): ?string

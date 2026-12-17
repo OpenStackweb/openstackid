@@ -137,6 +137,33 @@ final class OAuth2EndSessionTest extends OpenStackIDBaseTestCase
         $this->assertSignedOut();
     }
 
+    public static function encryptionKeyRotations(): array
+    {
+        return [
+            'both active, with the old key'        => [true, 'server-encryption-key'],
+            'both active, with the new key'        => [true, 'new-server-encryption-key'],
+            'old one not active, with the old key' => [false, 'server-encryption-key'],
+        ];
+    }
+
+    /**
+     * The client could have read the keys of this server before the rotation, so the kid of the hint tells which one
+     * decrypts it (OpenID Connect Core 10.2.1).
+     */
+    #[DataProvider('encryptionKeyRotations')]
+    public function testIdTokenEncryptedDuringAKeyRotationSignsTheUserOut(bool $old_key_is_active, string $kid)
+    {
+        $client   = $this->client('oauth2_test_app', Algorithms::RS256);
+        $id_token = $this->issueIdToken($client, $this->idTokenClaims($client, $this->signIn()));
+
+        $this->serverEncryptionKey('server-encryption-key')->setActive($old_key_is_active);
+        $this->serverEncryptionKey('new-server-encryption-key');
+
+        $this->endSession($client, $this->encryptForTheServer($id_token, $kid));
+
+        $this->assertSignedOut();
+    }
+
     public function testIdTokenSignedBeforeAKeyRotationSignsTheUserOut()
     {
         $client   = $this->signedIdTokensClient();
@@ -329,14 +356,17 @@ final class OAuth2EndSessionTest extends OpenStackIDBaseTestCase
         return $jwt->setRecipientKey($key)->getPlainText();
     }
 
-    private function encryptForTheServer(string $id_token): string
+    private function serverEncryptionKey(string $kid): ServerPrivateKey
     {
-        $key = EntityManager::getRepository(ServerPrivateKey::class)->findOneBy(['kid' => 'server-encryption-key'])
-            ?? $this->addServerKey('server-encryption-key', JSONWebKeyPublicKeyUseValues::Encryption, Algorithms::RSA_OAEP_256, self::newPrivateKey());
+        return EntityManager::getRepository(ServerPrivateKey::class)->findOneBy(['kid' => $kid])
+            ?? $this->addServerKey($kid, JSONWebKeyPublicKeyUseValues::Encryption, Algorithms::RSA_OAEP_256, self::newPrivateKey());
+    }
 
+    private function encryptForTheServer(string $id_token, string $kid = 'server-encryption-key'): string
+    {
         return JWEFactory::build(new JWE_ParamsSpecification
         (
-            $key->toJWK(),
+            $this->serverEncryptionKey($kid)->toJWK(),
             new StringOrURI(Algorithms::RSA_OAEP_256),
             new StringOrURI(Algorithms::A256CBC_HS512),
             $id_token
