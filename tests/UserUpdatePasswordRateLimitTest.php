@@ -32,7 +32,7 @@ use OpenId\Services\IUserService;
  */
 final class UserUpdatePasswordRateLimitTest extends OpenStackIDBaseTestCase
 {
-    private const PASSWORD     = '1Qaz2wsx!';
+    private const PASSWORD     = '1Qaz2wsx!9';
     private const NEW_PASSWORD = 'NewP@ssw0rd!99';
     private const MAX_ATTEMPTS = 5;
 

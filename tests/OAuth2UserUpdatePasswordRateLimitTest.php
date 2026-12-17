@@ -29,7 +29,7 @@ use LaravelDoctrine\ORM\Facades\EntityManager;
  */
 final class OAuth2UserUpdatePasswordRateLimitTest extends OAuth2ProtectedApiTestCase
 {
-    private const PASSWORD     = '1Qaz2wsx!';
+    private const PASSWORD     = '1Qaz2wsx!9';
     private const NEW_PASSWORD = 'NewP@ssw0rd!99';
     private const MAX_ATTEMPTS = 5;
 
