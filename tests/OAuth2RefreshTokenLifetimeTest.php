@@ -20,6 +20,8 @@ use Laminas\Crypt\Hash;
 use LaravelDoctrine\ORM\Facades\EntityManager;
 use Models\OAuth2\Client;
 use OAuth2\OAuth2Protocol;
+use OAuth2\Repositories\IClientRepository;
+use OAuth2\Services\IClientService;
 use OAuth2\Services\ITokenService;
 use Utils\Services\IAuthService;
 use Utils\Services\UtilsServiceCatalog;
@@ -117,6 +119,53 @@ final class OAuth2RefreshTokenLifetimeTest extends OpenStackIDBaseTestCase
         [$lifetime, $persisted] = $this->issueRefreshToken($this->client_a);
         $this->assertSame(0, $lifetime);
         $this->assertSame(0, $persisted);
+    }
+
+    /**
+     * Grants load the client through getClientByIdCacheable() (10 min result cache) and that managed
+     * instance is the one the refresh token is built from. An update through the service must evict the
+     * cache, otherwise a lifetime that was just changed is ignored until the TTL expires.
+     */
+    public function testClientUpdateTakesEffectOnTheNextIssuanceDespiteTheClientResultCache(): void
+    {
+        $client_repository = app()->make(IClientRepository::class);
+        $client_id = $this->client_a->getClientId();
+        $this->setClientLifetime($this->client_a, null);
+
+        // a previous grant populated the result cache with the client as it was
+        $client_repository->evictClientByIdCache($client_id);
+        EntityManager::clear();
+        $this->assertNull($client_repository->getClientByIdCacheable($client_id)->getRefreshTokenLifetime());
+
+        EntityManager::clear();
+        // the user must be managed by the entity manager that runs the update (clear() detached it)
+        $this->be(EntityManager::getRepository(User::class)->find($this->user->getId()));
+        app()->make(IClientService::class)->update($this->client_a->getId(), [
+            'application_type'       => $this->client_a->getApplicationType(),
+            'refresh_token_lifetime' => 3600,
+        ]);
+
+        // next request: the grant loads the client first, then issues the refresh token
+        EntityManager::clear();
+        $client_repository->getClientByIdCacheable($client_id);
+        $token_service = app()->make(ITokenService::class);
+        $access_token = $token_service->createAccessTokenFromParams(
+            $client_id,
+            'openid',
+            Config::get('app.url'),
+            $this->user->getId()
+        );
+        $refresh_token = $token_service->createRefreshToken($access_token);
+
+        $this->assertSame(3600, $refresh_token->getLifetime());
+        $row = DB::table('oauth2_refresh_token')
+            ->where('value', Hash::compute('sha256', $refresh_token->getValue()))
+            ->first();
+        $this->assertSame(3600, intval($row->lifetime));
+
+        // leave no stale entry behind for other tests
+        DB::table('oauth2_client')->where('client_id', $client_id)->update(['refresh_token_lifetime' => null]);
+        $client_repository->evictClientByIdCache($client_id);
     }
 
     public function testGlobalZeroIsInheritedWhenNoOverride(): void

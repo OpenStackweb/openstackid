@@ -12,6 +12,8 @@
  * limitations under the License.
  **/
 use Illuminate\Support\Facades\App;
+use Illuminate\Support\Facades\DB;
+use LaravelDoctrine\ORM\Facades\EntityManager;
 use OAuth2\Repositories\IClientRepository;
 /**
  * Class OAuth2ClientCacheTest
@@ -68,5 +70,33 @@ final class OAuth2ClientCacheTest extends BrowserKitTestCase
         $this->assertEquals($client_id_a, $client_a->getClientId());
         $this->assertEquals($client_id_b, $client_b->getClientId());
         $this->assertNotEquals($client_a->getClientId(), $client_b->getClientId());
+    }
+
+    /**
+     * getClientByIdCacheable() serves the client from a 10 min result cache, so a change made to the
+     * client in the DB is invisible until evictClientByIdCache() drops the entry.
+     */
+    public function testEvictClientByIdCacheMakesTheNextCacheableReadSeeTheStoredValue(): void
+    {
+        $client_id = '.-_~87D8/Vcvr6fvQbH4HyNgwTlfSyQ3x.openstack.client';
+
+        // start from a known state, then populate the cache
+        $this->repo->evictClientByIdCache($client_id);
+        EntityManager::clear();
+        $this->assertNull($this->repo->getClientByIdCacheable($client_id)->getRefreshTokenLifetime());
+
+        DB::table('oauth2_client')->where('client_id', $client_id)->update(['refresh_token_lifetime' => 1]);
+
+        // a new request (empty identity map) still reads the cached row
+        EntityManager::clear();
+        $this->assertNull($this->repo->getClientByIdCacheable($client_id)->getRefreshTokenLifetime());
+
+        $this->repo->evictClientByIdCache($client_id);
+        EntityManager::clear();
+        $this->assertSame(1, $this->repo->getClientByIdCacheable($client_id)->getRefreshTokenLifetime());
+
+        // leave no stale entry behind for other tests
+        DB::table('oauth2_client')->where('client_id', $client_id)->update(['refresh_token_lifetime' => null]);
+        $this->repo->evictClientByIdCache($client_id);
     }
 }
