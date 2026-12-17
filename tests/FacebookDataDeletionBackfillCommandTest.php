@@ -77,6 +77,9 @@ final class FacebookDataDeletionBackfillCommandTest extends BrowserKitTestCase
         $exit_code = Artisan::call(self::Command, ['path' => $csv_path]);
 
         $this->assertSame(0, $exit_code);
+        // the counters report the status of each request, which on a re-run can
+        // come from an earlier run: "completed", not "matched" in this run
+        $this->assertStringContainsString('1 completed, 1 not found, 1 skipped blank lines', Artisan::output());
 
         $this->assertUnlinked($user);
 

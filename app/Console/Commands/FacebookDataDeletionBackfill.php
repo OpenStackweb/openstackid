@@ -74,7 +74,7 @@ final class FacebookDataDeletionBackfill extends Command
             return 1;
         }
 
-        $matched = 0;
+        $completed = 0;
         $not_found = 0;
         $skipped = 0;
         $invalid = 0;
@@ -121,7 +121,7 @@ final class FacebookDataDeletionBackfill extends Command
             }
 
             if ($result['status'] === IFacebookDataDeletionService::StatusCompleted) {
-                $matched++;
+                $completed++;
             } else {
                 $not_found++;
             }
@@ -131,8 +131,8 @@ final class FacebookDataDeletionBackfill extends Command
 
         $summary = sprintf
         (
-            "Processed CSV: %d matched, %d not found, %d skipped blank lines, %d invalid, %d failed.",
-            $matched, $not_found, $skipped, $invalid, $failed
+            "Processed CSV: %d completed, %d not found, %d skipped blank lines, %d invalid, %d failed.",
+            $completed, $not_found, $skipped, $invalid, $failed
         );
 
         if ($invalid > 0 || $failed > 0) {

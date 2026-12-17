@@ -24,6 +24,14 @@ interface IFacebookDataDeletionService
     const StatusNotFound = 'not_found';
 
     /**
+     * Days a request is kept. Facebook keeps each "Download User Identifiers"
+     * file for 60 days, so a request handled by the callback can still show up
+     * in a backfill within that window; past it, the stored app-scoped ID is
+     * deleted, as Facebook asks for every record of it.
+     */
+    const RetentionDays = 90;
+
+    /**
      * Idempotently unlinks the Facebook identity from every matching user (if any)
      * and returns a confirmation code + status URL, per Facebook's Data Deletion
      * Request Callback contract. A repeat returns the first confirmation code.
@@ -39,4 +47,11 @@ interface IFacebookDataDeletionService
      * @return array|null
      */
     public function getStatus(string $confirmation_code): ?array;
+
+    /**
+     * Deletes the requests older than RetentionDays, with their app-scoped IDs
+     * and confirmation codes: their status pages answer 404 afterwards.
+     * @return int the number of deleted requests
+     */
+    public function purgeExpiredRequests(): int;
 }

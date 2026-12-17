@@ -13,8 +13,10 @@
  **/
 use App\Jobs\PublishUserUpdated;
 use Auth\User;
+use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Queue;
 use LaravelDoctrine\ORM\Facades\EntityManager;
 
@@ -244,6 +246,32 @@ final class FacebookDataDeletionApiTest extends BrowserKitTestCase
         $this->assertResponseStatus(200);
         Queue::assertPushed(PublishUserUpdated::class, function (PublishUserUpdated $job) use ($user) {
             return $job->user_id === $user->getId() && $job->connection === 'message_broker';
+        });
+    }
+
+    public function testFailedPublishIsLoggedAsAnErrorWithTheUserAndTheCallbackStillSucceeds(): void
+    {
+        Config::set('queue.enable_message_broker', true);
+        $asid = '218471010';
+        $user = $this->linkSeededUserToFacebook($asid);
+        // the broker refuses the message before it is enqueued
+        Bus::shouldReceive('dispatch')->andReturnUsing(function ($job) {
+            if ($job instanceof PublishUserUpdated) {
+                throw new \RuntimeException('broker unavailable');
+            }
+            return null;
+        });
+        $log = Log::spy();
+
+        $this->post(self::CallbackUri, ['signed_request' => $this->buildSignedRequest($asid)]);
+
+        // the unlink is committed, so the request is answered; the lost update
+        // has to be visible in the logs to be published again by hand
+        $this->assertResponseStatus(200);
+        $this->assertUnlinked($user);
+        $log->shouldHaveReceived('error', function (string $message) use ($user) {
+            return str_contains($message, sprintf('user %s', $user->getId()))
+                && str_contains($message, 'broker unavailable');
         });
     }
 

@@ -137,11 +137,26 @@ final class FacebookDataDeletionService extends AbstractService implements IFace
                 if (Config::get("queue.enable_message_broker", false) == true)
                     PublishUserUpdated::dispatch($user)->onConnection('message_broker');
             } catch (\Exception $ex) {
-                Log::warning($ex);
+                // the unlink is already committed and a repeat finds no linked
+                // account to publish again: log enough to publish it by hand
+                Log::error(sprintf("FacebookDataDeletionService::processDeletionRequest could not publish the update of user %s: %s", $user->getId(), $ex->getMessage()));
             }
         }
 
         return $result;
+    }
+
+    /**
+     * @inheritDoc
+     */
+    public function purgeExpiredRequests(): int
+    {
+        $cutoff = now()->subDays(self::RetentionDays)->format('Y-m-d H:i:s');
+
+        return (int)$this->getEntityManager()->getConnection()->executeStatement(
+            'DELETE FROM ' . self::Table . ' WHERE created_at < ?',
+            [$cutoff]
+        );
     }
 
     /**
