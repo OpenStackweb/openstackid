@@ -549,12 +549,17 @@ final class ClientService extends AbstractService implements IClientService
             });
         };
 
-        if (($payload['application_type'] ?? null) === IClient::ApplicationType_Native
-            && $this->payloadTouchesNativeCustomSchemeFields($payload)) {
-            return $this->withNativeCustomSchemeLock($do_update);
-        }
+        $client = ($payload['application_type'] ?? null) === IClient::ApplicationType_Native
+            && $this->payloadTouchesNativeCustomSchemeFields($payload)
+                ? $this->withNativeCustomSchemeLock($do_update)
+                : $do_update();
 
-        return $do_update();
+        // grants load the client through a result cache (10 min TTL): evict it once the update is
+        // committed (not inside the transaction, or a concurrent grant could repopulate it with the old row)
+        if ($client instanceof Client)
+            $this->client_repository->evictClientByIdCache($client->getClientId());
+
+        return $client;
    }
 
     /**

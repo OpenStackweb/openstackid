@@ -39,6 +39,14 @@ interface IClientRepository extends IBaseRepository
     public function getClientByIdCacheable(string $client_id, bool $withResourceServer = true):?Client;
 
     /**
+     * Drops the cached result of getClientByIdCacheable() for the given client, so the next grant reads
+     * the client as it is stored (e.g. after it was updated) instead of up to the cache TTL later.
+     * @param string $client_id
+     * @return void
+     */
+    public function evictClientByIdCache(string $client_id):void;
+
+    /**
      * @param int $id
      * @return Client|null
      */
