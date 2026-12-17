@@ -1521,7 +1521,7 @@
                     "OAuth2 / OpenID Connect"
                 ],
                 "summary": "OAuth2 Token Introspection Endpoint",
-                "description": "Returns metadata about a valid access token: the client, scopes, audience, remaining lifetime and, for a token issued to a user, the user. Unlike RFC 7662, an expired, revoked or unknown token is answered with 400 and error=invalid_token, not with 200 and active=false.",
+                "description": "Returns metadata about a valid access token: the client, scopes, audience, remaining lifetime and, for a token issued to a user, the user. Unlike RFC 7662, a token that is not valid is answered with 400, not with 200 and active=false: error=invalid_token for an expired or revoked token, and error=invalid_grant for an unknown token or, when the caller is not a resource server client, for a token issued to another client. The server remembers an expired or revoked token for a limited time (one hour by default) and then answers error=invalid_grant, as for an unknown one, so a caller must take both errors as a token that is not valid.",
                 "operationId": "oauth2IntrospectToken",
                 "requestBody": {
                     "description": "Token introspection parameters",
@@ -1546,7 +1546,7 @@
                         }
                     },
                     "400": {
-                        "description": "The token is expired, revoked or unknown (error=invalid_token), or the request or the client authentication is invalid",
+                        "description": "The token is expired or revoked (error=invalid_token), the token is unknown to the server or was issued to another client (error=invalid_grant), or the request or the client authentication is invalid",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -2422,7 +2422,7 @@
             },
             "OAuth2IntrospectionResponse": {
                 "title": "OAuth2 Token Introspection Response",
-                "description": "Metadata of a valid access token. Unlike RFC 7662 there is no \"active\" field: an expired, revoked or unknown token is answered with 400 and error=invalid_token instead of 200. The user_* fields are present only when the token was issued to a user.",
+                "description": "Metadata of a valid access token. Unlike RFC 7662 there is no \"active\" field: a token that is not valid is answered with 400 instead of 200, with error=invalid_token (expired or revoked) or error=invalid_grant (unknown). The user_* fields are present only when the token was issued to a user.",
                 "required": [
                     "access_token",
                     "client_id",
