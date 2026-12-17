@@ -14,7 +14,8 @@ jest.mock('../../../resources/js/login/actions', () => ({
 
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { LoginPage } from '../../../resources/js/login/login';
-import { verifyAccount, emitOTP } from '../../../resources/js/login/actions';
+import { verifyAccount, emitOTP, resendVerificationEmail } from '../../../resources/js/login/actions';
+
 
 const PROPS = {
   userName: '',
@@ -57,6 +58,7 @@ describe('LoginPage when POST /auth/login/account-verify fails', () => {
   beforeEach(() => {
     verifyAccount.mockReset();
     emitOTP.mockReset();
+    resendVerificationEmail.mockReset();
   });
 
   it('shows the sign-up state only for a 404 (account not found)', async () => {
@@ -131,5 +133,63 @@ describe('LoginPage when POST /auth/login/account-verify fails', () => {
       expect(screen.queryByText('Create an account for:')).not.toBeInTheDocument()
     );
     expect(screen.getByText('Sign in')).toBeInTheDocument();
+  });
+
+  it('a 419 on POST /auth/login/otp shows the session-expired message', async () => {
+    await submitEmailAndFail({ status: 404 });
+    emitOTP.mockImplementation(() => Promise.reject({ status: 419 }));
+
+    fireEvent.click(screen.getByText('Email me a one time use code'));
+
+    expect(await screen.findByText(/session has expired/i)).toBeInTheDocument();
+    expect(screen.queryByText(/oops/i)).not.toBeInTheDocument();
+  });
+});
+
+// A 200 from account-verify that flags the account: these messages share errors.email
+// with the failure states above and must stay exactly as they were.
+describe('LoginPage when account-verify succeeds for a flagged account', () => {
+  beforeEach(() => {
+    verifyAccount.mockReset();
+    resendVerificationEmail.mockReset();
+  });
+
+  const submitEmail = async (response) => {
+    verifyAccount.mockReturnValue(Promise.resolve({ response }));
+    render(<LoginPage {...PROPS} />);
+    fireEvent.change(screen.getByLabelText(/email address/i), {
+      target: { value: 'ana@example.com' },
+    });
+    fireEvent.submit(screen.getByLabelText(/email address/i).closest('form'));
+  };
+
+  it('a locked account shows the locked message and never the sign-up state', async () => {
+    await submitEmail({ is_active: false, is_verified: true, has_password_set: true, full_name: 'Ana', pic: '' });
+
+    expect(await screen.findByText(/currently locked/i)).toBeInTheDocument();
+    expect(screen.queryByText('Create an account for:')).not.toBeInTheDocument();
+    expect(screen.queryByText('Register and set a password')).not.toBeInTheDocument();
+    expect(screen.queryByText('Try again')).not.toBeInTheDocument();
+    expect(screen.queryByText('Reload page')).not.toBeInTheDocument();
+  });
+
+  it('an unverified email shows the verification message and the resend button', async () => {
+    await submitEmail({ is_active: true, is_verified: false, has_password_set: true, full_name: 'Ana', pic: '' });
+
+    expect(await screen.findByText(/email has not been verified/i)).toBeInTheDocument();
+    expect(screen.getByText('Resend verification email')).toBeInTheDocument();
+    expect(screen.queryByText('Create an account for:')).not.toBeInTheDocument();
+    expect(screen.queryByText('Register and set a password')).not.toBeInTheDocument();
+    expect(screen.queryByText('Try again')).not.toBeInTheDocument();
+  });
+
+  it('a 419 when resending the verification email shows the session-expired message', async () => {
+    await submitEmail({ is_active: true, is_verified: false, has_password_set: true, full_name: 'Ana', pic: '' });
+    resendVerificationEmail.mockImplementation(() => Promise.reject({ status: 419 }));
+
+    await screen.findByText(/email has not been verified/i);
+    fireEvent.click(screen.getByText('Resend verification email'));
+
+    expect(await screen.findByText(/session has expired/i)).toBeInTheDocument();
   });
 });
