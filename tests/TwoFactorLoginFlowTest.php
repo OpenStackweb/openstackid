@@ -1543,27 +1543,88 @@ final class TwoFactorLoginFlowTest extends OpenStackIDBaseTestCase
 
     public function testPasswordConfirmationRateLimitIsSharedByDisableAndRegenerateAndCountsOnlyFailures(): void
     {
-        $admin = $this->user(self::ADMIN_EMAIL);
-        $this->be($admin);
+        // a plain user with 2FA on: not enforced by group, so disable reaches the password check
+        $user = $this->enrolledPlainUser();
+        $this->be($user);
+        $key = $this->passwordConfirmKey($user);
         $max = (int)config('two_factor.rate_limit.max_password_confirm_attempts', 5);
 
-        // a successful confirmation gives its attempt back
-        $this->assertEquals(200, $this->regenerate(self::SEED_PASSWORD)->getStatusCode());
-        $this->assertSame(0, (int)Cache::get(ITwoFactorRateLimitService::RATE_LIMIT_CACHE_KEY_PREFIX . 'password_confirm:' . $admin->getId(), 0));
+        try {
+            // a successful confirmation gives its attempt back
+            $this->assertEquals(200, $this->regenerate(self::SEED_PASSWORD)->getStatusCode());
+            $this->assertSame(0, (int)Cache::get($key, 0));
 
-        // failures on either route draw from the same budget
-        for ($i = 0; $i < $max; $i++) {
-            $response = $i % 2 === 0
-                ? $this->regenerate('not-the-password')
-                : $this->disableTwoFactor('not-the-password');
-            $this->assertEquals(412, $response->getStatusCode(), "attempt #" . ($i + 1) . " must reach the controller");
+            // failures on either route draw from the same budget
+            for ($i = 0; $i < $max; $i++) {
+                $response = $i % 2 === 0
+                    ? $this->regenerate('not-the-password')
+                    : $this->disableTwoFactor('not-the-password');
+                $this->assertEquals(412, $response->getStatusCode(), "attempt #" . ($i + 1) . " must reach the password check");
+                $this->assertStringContainsString('current_password is not correct', $response->getContent());
+            }
+
+            // the right password no longer gets through, on either route
+            $response = $this->regenerate(self::SEED_PASSWORD);
+            $this->assertEquals(429, $response->getStatusCode());
+            $this->assertSame((string)$max, $response->headers->get('X-RateLimit-Limit'));
+            $this->assertEquals(429, $this->disableTwoFactor(self::SEED_PASSWORD)->getStatusCode());
+        } finally {
+            $this->forgetPasswordConfirmCounter($user);
         }
+    }
 
-        // the right password no longer gets through, on either route
-        $response = $this->regenerate(self::SEED_PASSWORD);
-        $this->assertEquals(429, $response->getStatusCode());
-        $this->assertSame((string)$max, $response->headers->get('X-RateLimit-Limit'));
-        $this->assertEquals(429, $this->disableTwoFactor(self::SEED_PASSWORD)->getStatusCode());
+    public function testRejectedRequestsOverThePasswordConfirmLimitGiveTheirReservationBack(): void
+    {
+        $user = $this->enrolledPlainUser();
+        $this->be($user);
+        $key = $this->passwordConfirmKey($user);
+        $max = (int)config('two_factor.rate_limit.max_password_confirm_attempts', 5);
+
+        try {
+            for ($i = 0; $i < $max; $i++) {
+                $this->assertEquals(412, $this->regenerate('not-the-password')->getStatusCode());
+            }
+
+            // rejected for being over the limit: none of them may stay charged
+            for ($i = 0; $i < 3; $i++) {
+                $this->assertEquals(429, $this->regenerate(self::SEED_PASSWORD)->getStatusCode());
+                $this->assertEquals(429, $this->disableTwoFactor(self::SEED_PASSWORD)->getStatusCode());
+            }
+
+            $this->assertSame($max, (int)Cache::get($key, 0), 'only the real failures stay on the counter');
+        } finally {
+            $this->forgetPasswordConfirmCounter($user);
+        }
+    }
+
+    public function testDisableRefusalsThatAreNotAWrongPasswordDoNotCountAgainstThePasswordConfirmLimit(): void
+    {
+        $max = (int)config('two_factor.rate_limit.max_password_confirm_attempts', 5);
+
+        // member of an enforced group: refused before any password is checked
+        $admin = $this->user(self::ADMIN_EMAIL);
+        $this->be($admin);
+        for ($i = 0; $i <= $max; $i++) {
+            $response = $this->disableTwoFactor('not-the-password');
+            $this->assertEquals(412, $response->getStatusCode());
+            $this->assertStringContainsString('cannot be turned off', $response->getContent());
+        }
+        $this->assertSame(0, (int)Cache::get($this->passwordConfirmKey($admin), 0));
+        $this->assertEquals(200, $this->regenerate(self::SEED_PASSWORD)->getStatusCode(), 'the user must not be locked out');
+
+        // 2FA not enabled: same
+        $plain = $this->user($this->createPlainUser());
+        $this->be($plain);
+        try {
+            for ($i = 0; $i <= $max; $i++) {
+                $response = $this->disableTwoFactor('not-the-password');
+                $this->assertEquals(412, $response->getStatusCode());
+                $this->assertStringContainsString('not enabled', $response->getContent());
+            }
+            $this->assertSame(0, (int)Cache::get($this->passwordConfirmKey($plain), 0));
+        } finally {
+            $this->forgetPasswordConfirmCounter($plain);
+        }
     }
 
     public function testAcknowledgeWithAnEarlierBatchIdIsRejectedAndLeavesTheColumnUnchanged(): void
@@ -2599,6 +2660,26 @@ final class TwoFactorLoginFlowTest extends OpenStackIDBaseTestCase
             'method' => User::MFAMethod_OTP,
             '_token' => Session::token(),
         ]);
+    }
+
+    private function enrolledPlainUser(): User
+    {
+        $user = $this->user($this->createPlainUser());
+        $this->app->make(IRecoveryCodeService::class)->enableTwoFactorAndGenerateCodes($user, User::MFAMethod_OTP);
+        return $user;
+    }
+
+    private function passwordConfirmKey(User $user): string
+    {
+        return ITwoFactorRateLimitService::RATE_LIMIT_CACHE_KEY_PREFIX
+            . ITwoFactorRateLimitService::ActionPasswordConfirm . ':' . $user->getId();
+    }
+
+    private function forgetPasswordConfirmCounter(User $user): void
+    {
+        $key = $this->passwordConfirmKey($user);
+        Cache::forget($key);
+        Cache::forget($key . ':timer');
     }
 
     private function user(string $email): User

@@ -15,8 +15,11 @@ namespace App\Services\Auth;
  * limitations under the License.
  **/
 
+use Auth\Exceptions\TwoFactorRateLimitedException;
+use Auth\User;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\RateLimiter;
+use models\exceptions\ValidationException;
 
 /**
  * Class TwoFactorRateLimitService
@@ -74,6 +77,33 @@ final class TwoFactorRateLimitService implements ITwoFactorRateLimitService
     public function getRetryAfterSeconds(string $action, string|int $subject): int
     {
         return RateLimiter::availableIn($this->cacheKey($action, $subject));
+    }
+
+    public function confirmPassword(User $user, ?int $subject, ?string $password): void
+    {
+        $action = self::ActionPasswordConfirm;
+
+        if (!is_null($subject)) {
+            $attempts = $this->consume($action, $subject);
+            if ($attempts > $this->getLimit($action)) {
+                // the rejected request must not keep its reservation
+                $this->refund($action, $subject);
+                throw new TwoFactorRateLimitedException(
+                    $this->getRetryAfterSeconds($action, $subject),
+                    $this->getLimit($action),
+                    self::RATE_LIMIT_MESSAGE
+                );
+            }
+        }
+
+        if (is_null($password))
+            throw new ValidationException("current_password is needed.");
+
+        if (!$user->checkPassword(trim($password)))
+            throw new ValidationException("current_password is not correct.");
+
+        if (!is_null($subject))
+            $this->refund($action, $subject);
     }
 
     /**

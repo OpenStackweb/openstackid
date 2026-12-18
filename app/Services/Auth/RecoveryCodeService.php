@@ -48,6 +48,7 @@ final class RecoveryCodeService implements IRecoveryCodeService
         private readonly IUserTrustedDeviceRepository $trusted_device_repository,
         private readonly ITransactionService $tx_service,
         private readonly ITwoFactorAuditService $audit_service,
+        private readonly ITwoFactorRateLimitService $rate_limit_service,
     ) {
     }
 
@@ -57,9 +58,7 @@ final class RecoveryCodeService implements IRecoveryCodeService
     public function regenerateRecoveryCodes(User $user, ?string $currentPassword): RecoveryCodesBatch
     {
         if ($user->hasPasswordSet()) {
-            if (!$user->checkPassword(trim((string)$currentPassword))) {
-                throw new ValidationException('current_password is not correct.');
-            }
+            $this->rate_limit_service->confirmPassword($user, (int)$user->getId(), $currentPassword);
         } elseif (!$this->isWithinEnrollmentWindow($user)) {
             // Social-only account: no password to confirm. Proof of identity is a
             // real 2FA challenge completed moments ago in this session.
@@ -251,9 +250,7 @@ final class RecoveryCodeService implements IRecoveryCodeService
 
         if ($is_self) {
             if ($user->hasPasswordSet()) {
-                if (!$user->checkPassword(trim((string)$currentPassword))) {
-                    throw new ValidationException('current_password is not correct.');
-                }
+                $this->rate_limit_service->confirmPassword($user, (int)$user->getId(), $currentPassword);
             } elseif (!$this->isWithinEnrollmentWindow($user)) {
                 // Social-only account: no password to confirm. Proof of identity is a
                 // real 2FA challenge completed moments ago in this session.

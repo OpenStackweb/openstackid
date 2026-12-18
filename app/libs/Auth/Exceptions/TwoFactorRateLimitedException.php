@@ -16,11 +16,10 @@ use Exception;
 /**
  * Class TwoFactorRateLimitedException
  *
- * Raised by a service when a rate limit of the ITwoFactorRateLimitService is
- * reached below the HTTP layer (the 2fa.rate middleware cannot see the
- * failures of the current-password check of the user update, see SDS
- * idp-mfa.md section 4.12). Controllers map it to a 429 with the
- * Retry-After header.
+ * Raised by ITwoFactorRateLimitService::confirmPassword() when the password_confirm
+ * limit is reached (disable 2FA, regenerate recovery codes and the current-password
+ * check of the user update, see SDS idp-mfa.md section 4.12). Controllers map it to a
+ * 429 with the Retry-After header.
  *
  * @package Auth\Exceptions
  */

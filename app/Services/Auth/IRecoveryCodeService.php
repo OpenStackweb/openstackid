@@ -13,6 +13,7 @@ namespace App\Services\Auth;
  * limitations under the License.
  **/
 
+use Auth\Exceptions\TwoFactorRateLimitedException;
 use Auth\User;
 use models\exceptions\ValidationException;
 
@@ -34,6 +35,7 @@ interface IRecoveryCodeService
      * @param string|null $currentPassword
      * @return RecoveryCodesBatch codes formatted as XXXX-XXXX plus the batch identifier
      * @throws ValidationException if the password does not match, or a passwordless user is outside the window
+     * @throws TwoFactorRateLimitedException if the user is over the password_confirm limit
      */
     public function regenerateRecoveryCodes(User $user, ?string $currentPassword): RecoveryCodesBatch;
 
@@ -136,6 +138,7 @@ interface IRecoveryCodeService
      * @throws ValidationException if the user is enforced by group and $actor is not null, if
      *         the actor is the user and the password does not match, or the user has no password
      *         and the session is outside the enrollment window
+     * @throws TwoFactorRateLimitedException if the actor is the user and is over the password_confirm limit
      */
     public function disableTwoFactor(User $user, ?string $currentPassword, ?User $actor): void;
 

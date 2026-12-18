@@ -316,45 +316,25 @@ final class UserService extends AbstractService implements IUserService
     }
 
     /**
-     * Checks the current password of a password change. A wrong or missing one counts against the
-     * password_confirm limit of the acting user, the same counter 2fa/disable and
-     * recovery-codes/regenerate use (SDS idp-mfa.md section 4.12), so the password cannot be
-     * guessed through the user update. The counter is keyed by the acting user resolved by
-     * update() and not by Auth::id(): it is also set on the OAuth2 route, where there is no
-     * session. Same as the 2fa.rate middleware, the attempt is reserved first and given back when
-     * the password is right: a successful change never counts, and a user over the limit gets the
-     * 429 without learning if the password was right.
+     * Checks the current password of a password change against the password_confirm limit of the
+     * acting user, the same budget 2fa/disable and recovery-codes/regenerate spend (SDS
+     * idp-mfa.md section 4.12), so the password cannot be guessed through the user update. The
+     * budget is keyed by the acting user resolved by update() and not by Auth::id(): it is also
+     * set on the OAuth2 route, where there is no session. The reserve / refund rules live in
+     * ITwoFactorRateLimitService::confirmPassword().
      * @param User $user user to update
-     * @param User|null $current_user acting user
+     * @param User|null $current_user acting user, null for the console / service accounts (not throttled)
      * @param array $payload
      * @throws ValidationException
      * @throws TwoFactorRateLimitedException
      */
     private function checkCurrentPassword(User $user, ?User $current_user, array $payload): void
     {
-        $action = ITwoFactorRateLimitService::ActionPasswordConfirm;
-        // no acting user (console / service account): nobody to throttle
-        $subject = !is_null($current_user) ? (int)$current_user->getId() : null;
-
-        if (!is_null($subject)) {
-            $attempts = $this->rate_limit_service->consume($action, $subject);
-            if ($attempts > $this->rate_limit_service->getLimit($action)) {
-                throw new TwoFactorRateLimitedException(
-                    $this->rate_limit_service->getRetryAfterSeconds($action, $subject),
-                    $this->rate_limit_service->getLimit($action),
-                    ITwoFactorRateLimitService::RATE_LIMIT_MESSAGE
-                );
-            }
-        }
-
-        if (!isset($payload['current_password']))
-            throw new ValidationException(sprintf("current_password is needed to update user password."));
-
-        if (!$user->checkPassword(trim($payload['current_password'])))
-            throw new ValidationException(sprintf("current_password is not correct."));
-
-        if (!is_null($subject))
-            $this->rate_limit_service->refund($action, $subject);
+        $this->rate_limit_service->confirmPassword(
+            $user,
+            !is_null($current_user) ? (int)$current_user->getId() : null,
+            $payload['current_password'] ?? null
+        );
     }
 
     /**

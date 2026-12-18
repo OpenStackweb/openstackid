@@ -2,7 +2,10 @@
 
 namespace App\Services\Auth;
 
+use Auth\Exceptions\TwoFactorRateLimitedException;
 use Auth\MFAConstants;
+use Auth\User;
+use models\exceptions\ValidationException;
 
 /**
  * Copyright 2026 OpenStack Foundation
@@ -40,8 +43,9 @@ interface ITwoFactorRateLimitService
     public const ActionResend   = 'resend';
     public const ActionOtp      = 'otp';
     public const ActionEnroll   = 'enroll';
-    // password confirmation of the authenticated user's 2FA changes (disable 2FA,
-    // regenerate recovery codes): one budget shared by both routes
+    // current-password confirmation of the acting user (disable 2FA, regenerate recovery
+    // codes, password change of the user update): one budget shared by every entry point,
+    // always spent through confirmPassword()
     public const ActionPasswordConfirm = 'password_confirm';
 
     public const RATE_LIMIT_ERROR_CODE = MFAConstants::ERROR_CODE_RATE_LIMIT;
@@ -135,4 +139,23 @@ interface ITwoFactorRateLimitService
      * @return int
      */
     public function getRetryAfterSeconds(string $action, string|int $subject): int;
+
+    /**
+     * The only place the password_confirm limit is enforced: every flow that asks for the
+     * current password of the acting user calls it where the password is actually checked, so
+     * a request that fails for any other reason never counts. The attempt is reserved first
+     * and given back when the password is right, so a successful confirmation never counts.
+     * An attempt rejected for being over the limit is given back too, otherwise rejected
+     * requests would keep the counter above the limit after the window's real failures expire
+     * one by one. A user over the limit gets the exception without learning whether the
+     * password was right. A missing password counts as a failure.
+     * @param User $user the user whose password is checked
+     * @param int|null $subject the acting user id the budget is keyed by; null (console /
+     *                          service account) means nobody to throttle
+     * @param string|null $password the password submitted
+     * @return void
+     * @throws TwoFactorRateLimitedException over the limit
+     * @throws ValidationException the password is missing or wrong
+     */
+    public function confirmPassword(User $user, ?int $subject, ?string $password): void;
 }

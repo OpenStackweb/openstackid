@@ -13,6 +13,7 @@
  **/
 
 use App\libs\Auth\Factories\UserFactory;
+use App\Services\Auth\IRecoveryCodeService;
 use App\Services\Auth\ITwoFactorRateLimitService;
 use Auth\AuthHelper;
 use Auth\Exceptions\TwoFactorRateLimitedException;
@@ -87,6 +88,17 @@ final class UserUpdatePasswordRateLimitTest extends OpenStackIDBaseTestCase
         ]);
     }
 
+    /**
+     * 2fa/disable only reaches the password check for a user with 2FA on who is not enforced by
+     * group (the seeded admin is): the refusals before it never count against the limit.
+     */
+    private function makeTwoFactorDisableable(): void
+    {
+        config(['two_factor.enforced_groups' => []]);
+        $this->app->make(IRecoveryCodeService::class)
+            ->enableTwoFactorAndGenerateCodes($this->test_user, User::MFAMethod_OTP);
+    }
+
     private function disableTwoFactor(string $current_password)
     {
         return $this->post('/admin/api/v1/users/me/2fa/disable', ['current_password' => $current_password]);
@@ -128,6 +140,7 @@ final class UserUpdatePasswordRateLimitTest extends OpenStackIDBaseTestCase
 
     public function testFailuresShareOneCounterWithDisableTwoFactor(): void
     {
+        $this->makeTwoFactorDisableable();
         // 3 wrong guesses on the user update + 2 on 2fa/disable = 5 failures of one counter
         for ($i = 0; $i < 3; $i++) {
             $this->changePassword('not-the-password')->assertResponseStatus(412);
@@ -142,6 +155,7 @@ final class UserUpdatePasswordRateLimitTest extends OpenStackIDBaseTestCase
 
     public function testFailuresOfDisableTwoFactorLockTheUserUpdate(): void
     {
+        $this->makeTwoFactorDisableable();
         for ($i = 0; $i < self::MAX_ATTEMPTS; $i++) {
             $this->disableTwoFactor('not-the-password')->assertResponseStatus(412);
         }
