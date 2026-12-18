@@ -17,6 +17,7 @@ namespace App\Services\Auth;
 
 use Auth\Exceptions\TwoFactorRateLimitedException;
 use Auth\User;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\RateLimiter;
 use models\exceptions\ValidationException;
@@ -79,17 +80,46 @@ final class TwoFactorRateLimitService implements ITwoFactorRateLimitService
         return RateLimiter::availableIn($this->cacheKey($action, $subject));
     }
 
+    public function getAttempts(string $action, string|int $subject): int
+    {
+        $key = $action === self::ActionPasswordConfirm
+            ? $this->windowKey($action, $subject, $this->windowIndex($action, $this->now()))
+            : $this->cacheKey($action, $subject);
+
+        return (int) RateLimiter::attempts($key);
+    }
+
+    public function clear(string $action, string|int $subject): void
+    {
+        $key = $action === self::ActionPasswordConfirm
+            ? $this->windowKey($action, $subject, $this->windowIndex($action, $this->now()))
+            : $this->cacheKey($action, $subject);
+
+        RateLimiter::clear($key);
+    }
+
     public function confirmPassword(User $user, ?int $subject, ?string $password): void
     {
         $action = self::ActionPasswordConfirm;
+        $key = null;
+        $windowSeconds = $this->getWindowSeconds($action);
 
         if (!is_null($subject)) {
-            $attempts = $this->consume($action, $subject);
+            // The counter lives in a key of its own per window and every reservation keeps the key
+            // it was taken on: a refund that lands after the window rolled over (the password
+            // check takes a while) goes to the old window's key and cannot touch the counter of
+            // the new one. With one key shared by all the windows it would, and it would also
+            // open a fresh window with -1 attempts spent.
+            $now = $this->now();
+            $window = $this->windowIndex($action, $now);
+            $key = $this->windowKey($action, $subject, $window);
+
+            $attempts = RateLimiter::increment($key, $windowSeconds);
             if ($attempts > $this->getLimit($action)) {
                 // the rejected request must not keep its reservation
-                $this->refund($action, $subject);
+                RateLimiter::decrement($key, $windowSeconds);
                 throw new TwoFactorRateLimitedException(
-                    $this->getRetryAfterSeconds($action, $subject),
+                    max(1, ($window + 1) * $windowSeconds - $now),
                     $this->getLimit($action),
                     self::RATE_LIMIT_MESSAGE
                 );
@@ -102,8 +132,27 @@ final class TwoFactorRateLimitService implements ITwoFactorRateLimitService
         if (!$user->checkPassword(trim($password)))
             throw new ValidationException("current_password is not correct.");
 
-        if (!is_null($subject))
-            $this->refund($action, $subject);
+        if (!is_null($key))
+            RateLimiter::decrement($key, $windowSeconds);
+    }
+
+    private function now(): int
+    {
+        return Carbon::now()->getTimestamp();
+    }
+
+    /**
+     * Fixed windows aligned to the clock, so the window of a timestamp is known without reading
+     * any state.
+     */
+    private function windowIndex(string $action, int $timestamp): int
+    {
+        return intdiv($timestamp, $this->getWindowSeconds($action));
+    }
+
+    private function windowKey(string $action, string|int $subject, int $window): string
+    {
+        return sprintf('%s:w%d', $this->cacheKey($action, $subject), $window);
     }
 
     /**

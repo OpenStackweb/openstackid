@@ -22,7 +22,6 @@ use Auth\Repositories\IUserRepository;
 use Auth\Repositories\IUserTrustedDeviceRepository;
 use Auth\User;
 use Auth\MFAConstants;
-use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Session;
 use Mockery;
 use models\exceptions\ValidationException;
@@ -78,10 +77,8 @@ final class RecoveryCodeServiceDisableTwoFactorTest extends BrowserKitTestCase
     protected function tearDown(): void
     {
         foreach ($this->built_user_ids as $id) {
-            $key = ITwoFactorRateLimitService::RATE_LIMIT_CACHE_KEY_PREFIX
-                . ITwoFactorRateLimitService::ActionPasswordConfirm . ':' . $id;
-            Cache::forget($key);
-            Cache::forget($key . ':timer');
+            $this->app->make(ITwoFactorRateLimitService::class)
+                ->clear(ITwoFactorRateLimitService::ActionPasswordConfirm, $id);
         }
         // Mockery expectations are verified on close(): count them as assertions
         $this->addToAssertionCount(Mockery::getContainer()->mockery_getExpectationCount());

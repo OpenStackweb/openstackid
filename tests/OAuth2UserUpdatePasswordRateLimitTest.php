@@ -16,7 +16,6 @@ use App\libs\OAuth2\IUserScopes;
 use App\Services\Auth\ITwoFactorRateLimitService;
 use Auth\User;
 use Illuminate\Support\Facades\Auth;
-use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\Session;
 use LaravelDoctrine\ORM\Facades\EntityManager;
 
@@ -63,15 +62,16 @@ final class OAuth2UserUpdatePasswordRateLimitTest extends OAuth2ProtectedApiTest
         parent::tearDown();
     }
 
-    private function counterKey(): string
+    private function attempts(): int
     {
-        return ITwoFactorRateLimitService::RATE_LIMIT_CACHE_KEY_PREFIX
-            . ITwoFactorRateLimitService::ActionPasswordConfirm . ':' . $this->owner_id;
+        return $this->app->make(ITwoFactorRateLimitService::class)
+            ->getAttempts(ITwoFactorRateLimitService::ActionPasswordConfirm, $this->owner_id);
     }
 
     private function clearCounter(): void
     {
-        RateLimiter::clear($this->counterKey());
+        $this->app->make(ITwoFactorRateLimitService::class)
+            ->clear(ITwoFactorRateLimitService::ActionPasswordConfirm, $this->owner_id);
     }
 
     private function owner(): User
@@ -133,6 +133,6 @@ final class OAuth2UserUpdatePasswordRateLimitTest extends OAuth2ProtectedApiTest
         $this->assertResponseStatus(201);
 
         $this->assertTrue($this->owner()->checkPassword(self::NEW_PASSWORD));
-        $this->assertSame(self::MAX_ATTEMPTS - 1, (int)RateLimiter::attempts($this->counterKey()));
+        $this->assertSame(self::MAX_ATTEMPTS - 1, $this->attempts());
     }
 }

@@ -19,7 +19,6 @@ use Auth\AuthHelper;
 use Auth\Exceptions\TwoFactorRateLimitedException;
 use Auth\User;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\RateLimiter;
 use LaravelDoctrine\ORM\Facades\EntityManager;
 use models\exceptions\ValidationException;
 use OpenId\Services\IUserService;
@@ -55,20 +54,16 @@ final class UserUpdatePasswordRateLimitTest extends OpenStackIDBaseTestCase
         parent::tearDown();
     }
 
-    private function counterKey(int $user_id): string
-    {
-        return ITwoFactorRateLimitService::RATE_LIMIT_CACHE_KEY_PREFIX
-            . ITwoFactorRateLimitService::ActionPasswordConfirm . ':' . $user_id;
-    }
-
     private function clearCounter(int $user_id): void
     {
-        RateLimiter::clear($this->counterKey($user_id));
+        $this->app->make(ITwoFactorRateLimitService::class)
+            ->clear(ITwoFactorRateLimitService::ActionPasswordConfirm, $user_id);
     }
 
     private function attempts(int $user_id): int
     {
-        return (int)RateLimiter::attempts($this->counterKey($user_id));
+        return $this->app->make(ITwoFactorRateLimitService::class)
+            ->getAttempts(ITwoFactorRateLimitService::ActionPasswordConfirm, $user_id);
     }
 
     private function storedPassword(int $user_id): string
