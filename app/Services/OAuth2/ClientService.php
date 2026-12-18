@@ -361,32 +361,40 @@ final class ClientService extends AbstractService implements IClientService
      * - The global OAuth2.RefreshToken.Lifetime is a server admin policy. When it is finite, a user that
      *   is not a server admin can only choose a value in (0, global]: 0 (never expires) and longer
      *   lifetimes would let a client owner opt out of it. null (inherit the global) is always allowed.
+     * - When the access token lifetime is 0 (never expires) no finite refresh token lifetime is safe: the
+     *   access token would outlive its refresh token and then fail introspection.
+     *
+     * The server lifetimes are read by the caller BEFORE it touches the managed Client, see
+     * getRefreshTokenLifetimePolicy().
      * @param Client $client client already holding the new value
      * @param array $payload
      * @param int|null $previous_value value stored before this request (null on create)
      * @param User|null $user user making the change
+     * @param array|null $policy result of getRefreshTokenLifetimePolicy(), null when the payload does not carry the field
      * @throws ValidationException
      */
-    private function assertRefreshTokenLifetimeAllowed(Client $client, array $payload, ?int $previous_value, ?User $user): void
+    private function assertRefreshTokenLifetimeAllowed(Client $client, array $payload, ?int $previous_value, ?User $user, ?array $policy): void
     {
-        if (!array_key_exists('refresh_token_lifetime', $payload)) return;
+        if (is_null($policy) || !array_key_exists('refresh_token_lifetime', $payload)) return;
         $value = $client->getRefreshTokenLifetime();
         if (is_null($value) || $value === $previous_value) return;
 
-        $access_token_lifetime = intval($this->configuration_service->getConfigValue('OAuth2.AccessToken.Lifetime'));
-        if ($value !== 0 && $value < $access_token_lifetime)
+        $access_token_lifetime = $policy['access_token_lifetime'];
+        if ($value !== 0 && ($access_token_lifetime === 0 || $value < $access_token_lifetime))
             throw new ValidationException
             (
-                sprintf
-                (
-                    'refresh_token_lifetime must be 0 (never expires) or at least the access token lifetime (%s seconds).',
-                    $access_token_lifetime
-                )
+                $access_token_lifetime === 0
+                    ? 'refresh_token_lifetime must be 0 (never expires) while the access token lifetime is 0 (never expires).'
+                    : sprintf
+                    (
+                        'refresh_token_lifetime must be 0 (never expires) or at least the access token lifetime (%s seconds).',
+                        $access_token_lifetime
+                    )
             );
 
         if (!is_null($user) && $user->isOpenIdServerAdmin()) return;
 
-        $global_lifetime = intval($this->configuration_service->getConfigValue('OAuth2.RefreshToken.Lifetime'));
+        $global_lifetime = $policy['refresh_token_lifetime'];
         if ($global_lifetime > 0 && ($value === 0 || $value > $global_lifetime))
             throw new ValidationException
             (
@@ -396,6 +404,23 @@ final class ClientService extends AbstractService implements IClientService
                     $global_lifetime
                 )
             );
+    }
+
+    /**
+     * Reads the server lifetimes assertRefreshTokenLifetimeAllowed() compares against. getConfigValue() runs
+     * inside tx_service->transaction(), which ends in $em->flush(): it must run BEFORE the managed Client is
+     * populated, otherwise that flush pushes a not yet validated change through the UnitOfWork and a rejected
+     * update leaves an audit entry and a stale second level cache entry behind.
+     * @param array $payload
+     * @return array|null null when the payload does not carry refresh_token_lifetime (nothing to validate)
+     */
+    private function getRefreshTokenLifetimePolicy(array $payload): ?array
+    {
+        if (!array_key_exists('refresh_token_lifetime', $payload)) return null;
+        return [
+            'access_token_lifetime'  => intval($this->configuration_service->getConfigValue('OAuth2.AccessToken.Lifetime')),
+            'refresh_token_lifetime' => intval($this->configuration_service->getConfigValue('OAuth2.RefreshToken.Lifetime')),
+        ];
     }
 
     /**
@@ -422,8 +447,9 @@ final class ClientService extends AbstractService implements IClientService
                     $this->assertNativeCustomSchemesAllowed($payload);
                 }
 
+                $refresh_token_lifetime_policy = $this->getRefreshTokenLifetimePolicy($payload);
                 $client = ClientFactory::build($payload);
-                $this->assertRefreshTokenLifetimeAllowed($client, $payload, null, $current_user);
+                $this->assertRefreshTokenLifetimeAllowed($client, $payload, null, $current_user, $refresh_token_lifetime_policy);
                 $client = $this->client_credential_generator->generate($client);
 
                 if(isset($payload['admin_users']) && is_array($payload['admin_users'])) {
@@ -486,8 +512,10 @@ final class ClientService extends AbstractService implements IClientService
                 }
 
                 $previous_refresh_token_lifetime = $client->getRefreshTokenLifetime();
+                // read the server lifetimes while the client is still clean (see getRefreshTokenLifetimePolicy)
+                $refresh_token_lifetime_policy = $this->getRefreshTokenLifetimePolicy($payload);
                 ClientFactory::populate($client, $payload);
-                $this->assertRefreshTokenLifetimeAllowed($client, $payload, $previous_refresh_token_lifetime, $editing_user);
+                $this->assertRefreshTokenLifetimeAllowed($client, $payload, $previous_refresh_token_lifetime, $editing_user, $refresh_token_lifetime_policy);
 
                 // validate uris
                 switch($client->getApplicationType()) {
