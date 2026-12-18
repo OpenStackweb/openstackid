@@ -111,17 +111,33 @@ class RefreshToken extends BaseEntity {
     }
 
     /**
+     * Explicitly invalidated (rotation / replay detection / revocation), regardless of its lifetime.
+     * @return bool
+     */
+    public function isInvalidated():bool {
+        return (bool)$this->void;
+    }
+
+    /**
+     * Its lifetime has elapsed (ZERO is infinite lifetime). Says nothing about explicit invalidation.
      * @return bool
      * @throws \Exception
      */
-    public function isVoid():bool {
-        if($this->void) return true;
+    public function isExpired():bool {
         if(intval($this->lifetime) == 0) return false;
         //check lifetime...
         $created_at = clone $this->created_at;
         $created_at->add(new DateInterval('PT' . intval($this->lifetime) . 'S'));
         $now        = new DateTime(gmdate("Y-m-d H:i:s", time()), new DateTimeZone("UTC"));
         return ($now > $created_at);
+    }
+
+    /**
+     * @return bool
+     * @throws \Exception
+     */
+    public function isVoid():bool {
+        return $this->isInvalidated() || $this->isExpired();
     }
 
     /**
