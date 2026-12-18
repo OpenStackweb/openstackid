@@ -14,6 +14,7 @@
 use App\Http\Controllers\Api\JsonController;
 use App\ModelSerializers\SerializerRegistry;
 use App\Services\IBaseService;
+use Auth\Exceptions\TwoFactorRateLimitedException;
 use Illuminate\Support\Facades\Request;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Validator;
@@ -149,6 +150,11 @@ abstract class APICRUDController extends JsonController
             $entity = $this->onUpdate($id, $this->curateUpdatePayload($payload));
 
             return $this->updated(SerializerRegistry::getInstance()->getSerializer($entity, $this->serializerType())->serialize());
+        }
+        catch (TwoFactorRateLimitedException $ex0)
+        {
+            Log::warning($ex0);
+            return $this->error429($ex0->getRetryAfterSeconds(), $ex0->getLimit());
         }
         catch (ValidationException $ex1)
         {

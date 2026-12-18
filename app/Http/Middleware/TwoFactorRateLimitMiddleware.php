@@ -18,6 +18,7 @@ use Closure;
 use Illuminate\Cache\RateLimiting\Unlimited;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\RateLimiter;
+use LogicException;
 
 /**
  * Class TwoFactorRateLimitMiddleware
@@ -33,8 +34,6 @@ use Illuminate\Support\Facades\RateLimiter;
  *
  *  - every request reserves an attempt atomically before the controller runs.
  *  - verify / recovery: the attempt is refunded unless the response is a failure.
- *  - password_confirm:  the attempt is refunded when the request succeeds (2xx),
- *                       so only rejected password confirmations count.
  *  - resend / otp / enroll: every request counts.
  *
  * @package App\Http\Middleware
@@ -56,13 +55,30 @@ final class TwoFactorRateLimitMiddleware
     /**
      * @param \Illuminate\Http\Request $request
      * @param Closure $next
-     * @param string $action one of verify|recovery|resend|otp|enroll|password_confirm
+     * @param string $action one of verify|recovery|resend|otp|enroll
      * @return mixed
      */
     public function handle($request, Closure $next, string $action = ITwoFactorRateLimitService::ActionVerify)
     {
         $limiter = RateLimiter::limiter(ITwoFactorRateLimitService::RATE_LIMITER_NAME_PREFIX . $action);
-        $limit = $limiter ? $limiter($request) : null;
+
+        // An action nobody registered a limiter for (a typo, or one retired like password_confirm,
+        // which is enforced by ITwoFactorRateLimitService::confirmPassword() where the password is
+        // checked) must not be read as "no subject to throttle": the route would ship without a
+        // limit and nobody would notice. Fail on its first call instead.
+        if (is_null($limiter)) {
+            Log::error(sprintf(
+                "TwoFactorRateLimitMiddleware: action %s has no registered limiter (route %s)",
+                $action,
+                $request->path()
+            ));
+            throw new LogicException(sprintf(
+                "The 2fa.rate middleware has no limiter registered for the action '%s'.",
+                $action
+            ));
+        }
+
+        $limit = $limiter($request);
 
         // No named limiter resolved a subject (no pending session / no otp
         // username submitted) - nothing to throttle; let the controller
@@ -98,13 +114,6 @@ final class TwoFactorRateLimitMiddleware
             || $action === ITwoFactorRateLimitService::ActionRecovery;
 
         if ($countsOnlyFailures && !$this->isFailure($response)) {
-            $this->rate_limit_service->refund($action, $subject);
-        }
-
-        // password confirmation: the controller answers a wrong password with a plain
-        // 412 (no error_code), so any non-2xx response counts as a failed attempt
-        if ($action === ITwoFactorRateLimitService::ActionPasswordConfirm
-            && method_exists($response, 'isSuccessful') && $response->isSuccessful()) {
             $this->rate_limit_service->refund($action, $subject);
         }
 

@@ -11,6 +11,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  **/
+use App\Services\Auth\ITwoFactorRateLimitService;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Request;
 use Illuminate\Support\Facades\Response;
@@ -101,5 +102,25 @@ trait JsonResponses
             $messages = [$messages];
         }
         return Response::json(array('message' => 'Validation Failed', 'errors' => $messages), HttpResponse::HTTP_PRECONDITION_FAILED);
+    }
+
+    /**
+     * @param int $retry_after_seconds
+     * @param int|null $limit
+     * @return mixed
+     */
+    protected function error429(int $retry_after_seconds, ?int $limit = null){
+        $headers = ['Retry-After' => $retry_after_seconds];
+        if(!is_null($limit)){
+            $headers['X-RateLimit-Limit'] = $limit;
+            $headers['X-RateLimit-Remaining'] = 0;
+        }
+        return Response::json(
+            [
+                'error_code'    => ITwoFactorRateLimitService::RATE_LIMIT_ERROR_CODE,
+                'error_message' => ITwoFactorRateLimitService::RATE_LIMIT_MESSAGE,
+            ],
+            HttpResponse::HTTP_TOO_MANY_REQUESTS
+        )->withHeaders($headers);
     }
 }

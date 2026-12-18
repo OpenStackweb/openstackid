@@ -24,6 +24,7 @@ use App\Services\Auth\IDeviceTrustService;
 use App\Services\Auth\IRecoveryCodeService;
 use App\Services\Auth\ITwoFactorAuditService;
 use App\Services\Auth\RecoveryCodesBatch;
+use Auth\Exceptions\TwoFactorRateLimitedException;
 use Auth\Repositories\IUserRepository;
 use Auth\User;
 use Exception;
@@ -387,8 +388,14 @@ final class UserApiController extends APICRUDController
             }
 
             // the service enforces current_password / the enrollment window for the
-            // self-service actor and throws ValidationException (-> 412)
-            $this->recovery_code_service->disableTwoFactor($user, $data['current_password'] ?? null, $user);
+            // self-service actor and throws ValidationException (-> 412), or
+            // TwoFactorRateLimitedException (-> 429) once the password_confirm limit is reached
+            try {
+                $this->recovery_code_service->disableTwoFactor($user, $data['current_password'] ?? null, $user);
+            } catch (TwoFactorRateLimitedException $ex) {
+                Log::warning($ex);
+                return $this->error429($ex->getRetryAfterSeconds(), $ex->getLimit());
+            }
 
             // the service does not audit the enrollment change: the caller owns the event.
             // Best-effort, 2FA is already disabled and must not be reported as failed.
@@ -440,7 +447,12 @@ final class UserApiController extends APICRUDController
             }
 
             $user = Auth::user();
-            $batch = $this->recovery_code_service->regenerateRecoveryCodes($user, $data['current_password'] ?? null);
+            try {
+                $batch = $this->recovery_code_service->regenerateRecoveryCodes($user, $data['current_password'] ?? null);
+            } catch (TwoFactorRateLimitedException $ex) {
+                Log::warning($ex);
+                return $this->error429($ex->getRetryAfterSeconds(), $ex->getLimit());
+            }
 
             return $this->ok($this->batchPayload($user, $batch));
         });

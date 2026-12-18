@@ -115,11 +115,6 @@ final class TwoFactorServiceProvider extends ServiceProvider implements Deferrab
 
         RateLimiter::for($limiterName(ITwoFactorRateLimitService::ActionEnroll), fn () => $byAuthenticatedUser(ITwoFactorRateLimitService::ActionEnroll));
 
-        // Password confirmation of 2FA changes (disable, regenerate recovery codes):
-        // keyed by the authenticated user, one counter for both routes so password
-        // guesses cannot move from one to the other.
-        RateLimiter::for($limiterName(ITwoFactorRateLimitService::ActionPasswordConfirm), fn () => $byAuthenticatedUser(ITwoFactorRateLimitService::ActionPasswordConfirm));
-
         RateLimiter::for($limiterName(ITwoFactorRateLimitService::ActionOtp), function (Request $request) use ($rateLimitService, $respondRateLimited) {
             $username = strtolower(trim($request->input('username', '')));
 

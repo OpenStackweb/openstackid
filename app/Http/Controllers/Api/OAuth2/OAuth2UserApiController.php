@@ -21,6 +21,7 @@ use App\Http\Exceptions\HTTP403ForbiddenException;
 use libs\utils\HTMLCleaner;
 use App\ModelSerializers\SerializerRegistry;
 use Libs\ModelSerializers\SerializerUtils;
+use Auth\Exceptions\TwoFactorRateLimitedException;
 use Auth\Repositories\IUserRepository;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request as LaravelRequest;
@@ -317,6 +318,9 @@ final class OAuth2UserApiController extends OAuth2ProtectedController
             $user = $this->openid_user_service->update($id, $this->curateUpdatePayload($payload));
 
             return $this->updated(SerializerRegistry::getInstance()->getSerializer($user, SerializerRegistry::SerializerType_Private)->serialize());
+        } catch (TwoFactorRateLimitedException $ex0) {
+            Log::warning($ex0);
+            return $this->error429($ex0->getRetryAfterSeconds(), $ex0->getLimit());
         } catch (ValidationException $ex1) {
             Log::warning($ex1);
             return $this->error412($ex1->getMessages());
@@ -411,6 +415,33 @@ final class OAuth2UserApiController extends OAuth2ProtectedController
                 description: 'Validation Failed'
             ),
             new OA\Response(
+                response: HttpResponse::HTTP_TOO_MANY_REQUESTS,
+                description: 'Too many failed current_password confirmations (password_confirm limit); see Retry-After',
+                headers: [
+                    new OA\Header(
+                        header: 'Retry-After',
+                        description: 'Seconds until the lockout ends',
+                        schema: new OA\Schema(type: 'integer')
+                    ),
+                    new OA\Header(
+                        header: 'X-RateLimit-Limit',
+                        description: 'Failed attempts allowed per window',
+                        schema: new OA\Schema(type: 'integer')
+                    ),
+                    new OA\Header(
+                        header: 'X-RateLimit-Remaining',
+                        description: 'Always 0 when throttled',
+                        schema: new OA\Schema(type: 'integer')
+                    ),
+                ],
+                content: new OA\JsonContent(
+                    properties: [
+                        new OA\Property(property: 'error_code', type: 'string'),
+                        new OA\Property(property: 'error_message', type: 'string'),
+                    ]
+                )
+            ),
+            new OA\Response(
                 response: HttpResponse::HTTP_INTERNAL_SERVER_ERROR,
                 description: 'Server Error'
             ),
@@ -464,6 +495,33 @@ final class OAuth2UserApiController extends OAuth2ProtectedController
             new OA\Response(
                 response: HttpResponse::HTTP_PRECONDITION_FAILED,
                 description: 'Validation Failed'
+            ),
+            new OA\Response(
+                response: HttpResponse::HTTP_TOO_MANY_REQUESTS,
+                description: 'Too many failed current_password confirmations (password_confirm limit); see Retry-After',
+                headers: [
+                    new OA\Header(
+                        header: 'Retry-After',
+                        description: 'Seconds until the lockout ends',
+                        schema: new OA\Schema(type: 'integer')
+                    ),
+                    new OA\Header(
+                        header: 'X-RateLimit-Limit',
+                        description: 'Failed attempts allowed per window',
+                        schema: new OA\Schema(type: 'integer')
+                    ),
+                    new OA\Header(
+                        header: 'X-RateLimit-Remaining',
+                        description: 'Always 0 when throttled',
+                        schema: new OA\Schema(type: 'integer')
+                    ),
+                ],
+                content: new OA\JsonContent(
+                    properties: [
+                        new OA\Property(property: 'error_code', type: 'string'),
+                        new OA\Property(property: 'error_message', type: 'string'),
+                    ]
+                )
             ),
             new OA\Response(
                 response: HttpResponse::HTTP_INTERNAL_SERVER_ERROR,

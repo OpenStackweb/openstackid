@@ -15,6 +15,7 @@
 use App\libs\Auth\Models\TwoFactorAuditLog;
 use App\libs\Auth\Models\UserTrustedDevice;
 use App\Services\Auth\ITwoFactorAuditService;
+use App\Services\Auth\ITwoFactorRateLimitService;
 use App\Services\Auth\RecoveryCodeService;
 use Auth\Repositories\IUserRecoveryCodeRepository;
 use Auth\Repositories\IUserRepository;
@@ -50,6 +51,9 @@ final class RecoveryCodeServiceDisableTwoFactorTest extends BrowserKitTestCase
     /** @var \Mockery\MockInterface&ITransactionService */
     private $tx_service;
 
+    /** @var int[] ids of the users built, whose password_confirm counter is cleared on tearDown */
+    private array $built_user_ids = [];
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -65,12 +69,17 @@ final class RecoveryCodeServiceDisableTwoFactorTest extends BrowserKitTestCase
             $this->user_repo,
             $this->device_repo,
             $this->tx_service,
-            $this->audit_service
+            $this->audit_service,
+            $this->app->make(ITwoFactorRateLimitService::class)
         );
     }
 
     protected function tearDown(): void
     {
+        foreach ($this->built_user_ids as $id) {
+            $this->app->make(ITwoFactorRateLimitService::class)
+                ->clear(ITwoFactorRateLimitService::ActionPasswordConfirm, $id);
+        }
         // Mockery expectations are verified on close(): count them as assertions
         $this->addToAssertionCount(Mockery::getContainer()->mockery_getExpectationCount());
         Mockery::close();
@@ -79,6 +88,7 @@ final class RecoveryCodeServiceDisableTwoFactorTest extends BrowserKitTestCase
 
     private function buildUser(int $id, bool $enforced = false, bool $hasPassword = true): \Mockery\MockInterface
     {
+        $this->built_user_ids[] = $id;
         $user = Mockery::mock(User::class);
         $user->shouldReceive('getId')->andReturn($id);
         $user->shouldReceive('getTwoFactorMethod')->andReturn(User::MFAMethod_OTP);

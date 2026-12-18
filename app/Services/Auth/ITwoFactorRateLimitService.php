@@ -2,7 +2,10 @@
 
 namespace App\Services\Auth;
 
+use Auth\Exceptions\TwoFactorRateLimitedException;
 use Auth\MFAConstants;
+use Auth\User;
+use models\exceptions\ValidationException;
 
 /**
  * Copyright 2026 OpenStack Foundation
@@ -40,8 +43,9 @@ interface ITwoFactorRateLimitService
     public const ActionResend   = 'resend';
     public const ActionOtp      = 'otp';
     public const ActionEnroll   = 'enroll';
-    // password confirmation of the authenticated user's 2FA changes (disable 2FA,
-    // regenerate recovery codes): one budget shared by both routes
+    // current-password confirmation of the acting user (disable 2FA, regenerate recovery
+    // codes, password change of the user update): one budget shared by every entry point,
+    // always spent through confirmPassword()
     public const ActionPasswordConfirm = 'password_confirm';
 
     public const RATE_LIMIT_ERROR_CODE = MFAConstants::ERROR_CODE_RATE_LIMIT;
@@ -135,4 +139,48 @@ interface ITwoFactorRateLimitService
      * @return int
      */
     public function getRetryAfterSeconds(string $action, string|int $subject): int;
+
+    /**
+     * Attempts spent in the current window of this action and subject.
+     * @param string $action one of self::Action*
+     * @param string|int $subject
+     * @return int
+     */
+    public function getAttempts(string $action, string|int $subject): int;
+
+    /**
+     * Forgets the attempts spent in the current window of this action and subject.
+     * @param string $action one of self::Action*
+     * @param string|int $subject
+     * @return void
+     */
+    public function clear(string $action, string|int $subject): void;
+
+    /**
+     * The only place the password_confirm limit is enforced: every flow that asks for the
+     * current password of the acting user calls it where the password is actually checked, so
+     * a request that fails for any other reason never counts. The attempt is reserved first
+     * and given back when the password is right, so a successful confirmation never counts.
+     * An attempt rejected for being over the limit is given back too, otherwise rejected
+     * requests would keep the counter above the limit after the window's real failures expire
+     * one by one. A user over the limit gets the exception without learning whether the
+     * password was right. A missing password counts as a failure.
+     * The attempts of each window live in a key of their own and a refund goes back to the key
+     * of its own reservation, so one that lands after the window rolled over cannot take an
+     * attempt away from the new window. For this reason the password_confirm counter must only
+     * be read and written through this method, getAttempts() and clear(), not through
+     * consume() / refund() / increment() / isRateLimited().
+     * @param User $user the user whose password is checked
+     * @param int|null $subject the acting user id the budget is keyed by; null (console /
+     *                          service account) means nobody to throttle
+     * @param string|null $password the password submitted
+     * @param string $missing_password_message message of the ValidationException raised when no
+     *                                        password was submitted; the caller knows which action
+     *                                        needs the password. A missing password still counts
+     *                                        as a failed attempt
+     * @return void
+     * @throws TwoFactorRateLimitedException over the limit
+     * @throws ValidationException the password is missing or wrong
+     */
+    public function confirmPassword(User $user, ?int $subject, ?string $password, string $missing_password_message): void;
 }
