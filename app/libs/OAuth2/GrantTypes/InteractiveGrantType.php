@@ -15,6 +15,8 @@
 use App\libs\Utils\EmailUtils;
 use Exception;
 use Illuminate\Support\Facades\Log;
+use jwa\cryptographic_algorithms\DigitalSignatures_MACs_Registry;
+use jwa\cryptographic_algorithms\macs\MAC_Algorithm;
 use jwe\IJWE;
 use jwk\exceptions\InvalidJWKAlgorithm;
 use jwk\exceptions\JWKInvalidSpecException;
@@ -537,31 +539,45 @@ abstract class InteractiveGrantType extends AbstractGrantType
 
             if($jwt instanceof IJWS) {
                 $this->log_service->debug_msg("InteractiveGrantType::processUserHint token hint is IJWS");
-                // signed by client ?
-                try {
-                    $heuristic = new ClientSigningKeyFinder($this->jwk_set_reader_service);
-                    $client_public_sig_key = $heuristic->find
-                    (
-                        $client,
-                        $client->getIdTokenResponseInfo()->getSigningAlgorithm()
-                    );
+                $hint_alg = DigitalSignatures_MACs_Registry::getInstance()->get($jwt->getJOSEHeader()->getAlgorithm()->getString());
+                if(is_null($hint_alg))
+                    throw new InvalidLoginHint('id_token_hint is signed with an unsupported algorithm');
 
-                    $jwt->setKey($client_public_sig_key);
-                } catch(RecipientKeyNotFoundException $ex) {
-                    // try to find the server signing key used ...
-                    $this->log_service->debug_msg("InteractiveGrantType::processUserHint token hint is IJWS -> RecipientKeyNotFoundException");
+                // The client's key is tried only for the algorithm the client is registered with.
+                // A client with none (id_token_signed_response_alg 'none', the default, gives null)
+                // or another one (a hint this IDP signed for another client) goes to the server keys.
+                $client_alg = $client->getIdTokenResponseInfo()->getSigningAlgorithm();
+                $client_sig_key = null;
+                if(!is_null($client_alg) && $client_alg->getName() === $hint_alg->getName()) {
+                    try {
+                        $heuristic = new ClientSigningKeyFinder($this->jwk_set_reader_service);
+                        $client_sig_key = $heuristic->find($client, $client_alg);
+                    } catch(RecipientKeyNotFoundException $ex) {
+                        $this->log_service->debug_msg("InteractiveGrantType::processUserHint token hint is IJWS -> RecipientKeyNotFoundException");
+                    }
+                }
+
+                if(!is_null($client_sig_key)) {
+                    $jwt->setKey($client_sig_key);
+                } else {
+                    // For an HS* algorithm ServerSigningKeyFinder returns the client secret, which the
+                    // client holds: such a hint cannot prove this IDP issued it.
+                    if($hint_alg instanceof MAC_Algorithm)
+                        throw new InvalidLoginHint('id_token_hint is not signed by this IDP');
+
+                    $kid = $jwt->getJOSEHeader()->getKeyID();
                     $heuristic = new ServerSigningKeyFinder($this->server_private_key_repository);
                     $server_private_sig_key = $heuristic->find
                     (
                         $client,
-                        $client->getIdTokenResponseInfo()->getSigningAlgorithm(),
-                        $jwt->getJOSEHeader()->getKeyID()->getValue()
+                        $hint_alg,
+                        is_null($kid) ? null : (string)$kid->getValue()
                     );
                     $jwt->setKey($server_private_sig_key);
                     $issued_by_this_idp = true;
                 }
 
-                $verified = $jwt->verify($jwt->getJOSEHeader()->getAlgorithm()->getString());
+                $verified = $jwt->verify($hint_alg->getName());
 
                 if(!$verified)
                     throw new InvalidLoginHint('invalid id_token_hint');
