@@ -1546,6 +1546,32 @@ final class TwoFactorLoginFlowTest extends OpenStackIDBaseTestCase
         $this->assertSame((string)$max, $response->headers->get('X-RateLimit-Limit'));
     }
 
+    public function testMissingCurrentPasswordNamesTheActionAndCountsAsAFailure(): void
+    {
+        $user = $this->enrolledPlainUser();
+        $this->be($user);
+
+        try {
+            $response = $this->action('POST', 'Api\\UserApiController@regenerateRecoveryCodes', [], ['_token' => Session::token()]);
+            $this->assertEquals(412, $response->getStatusCode());
+            $this->assertStringContainsString(
+                'current_password is needed to regenerate the recovery codes.',
+                $response->getContent()
+            );
+            $this->assertSame(1, $this->passwordConfirmAttempts($user));
+
+            $response = $this->action('POST', 'Api\\UserApiController@disableTwoFactor', [], ['_token' => Session::token()]);
+            $this->assertEquals(412, $response->getStatusCode());
+            $this->assertStringContainsString(
+                'current_password is needed to disable two-factor authentication.',
+                $response->getContent()
+            );
+            $this->assertSame(2, $this->passwordConfirmAttempts($user));
+        } finally {
+            $this->forgetPasswordConfirmCounter($user);
+        }
+    }
+
     public function testPasswordConfirmationRateLimitIsSharedByDisableAndRegenerateAndCountsOnlyFailures(): void
     {
         // a plain user with 2FA on: not enforced by group, so disable reaches the password check

@@ -174,9 +174,13 @@ interface ITwoFactorRateLimitService
      * @param int|null $subject the acting user id the budget is keyed by; null (console /
      *                          service account) means nobody to throttle
      * @param string|null $password the password submitted
+     * @param string $missing_password_message message of the ValidationException raised when no
+     *                                        password was submitted; the caller knows which action
+     *                                        needs the password. A missing password still counts
+     *                                        as a failed attempt
      * @return void
      * @throws TwoFactorRateLimitedException over the limit
      * @throws ValidationException the password is missing or wrong
      */
-    public function confirmPassword(User $user, ?int $subject, ?string $password): void;
+    public function confirmPassword(User $user, ?int $subject, ?string $password, string $missing_password_message): void;
 }

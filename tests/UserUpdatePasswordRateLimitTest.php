@@ -125,7 +125,7 @@ final class UserUpdatePasswordRateLimitTest extends OpenStackIDBaseTestCase
                 $service->update($this->test_user->getId(), ['password' => self::NEW_PASSWORD]);
                 $this->fail('a missing current_password must be refused');
             } catch (ValidationException $ex) {
-                $this->assertStringContainsString('current_password is needed', $ex->getMessage());
+                $this->assertSame('current_password is needed to update user password.', $ex->getMessage());
             }
         }
 

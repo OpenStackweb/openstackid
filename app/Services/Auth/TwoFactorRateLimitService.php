@@ -98,7 +98,7 @@ final class TwoFactorRateLimitService implements ITwoFactorRateLimitService
         RateLimiter::clear($key);
     }
 
-    public function confirmPassword(User $user, ?int $subject, ?string $password): void
+    public function confirmPassword(User $user, ?int $subject, ?string $password, string $missing_password_message): void
     {
         $action = self::ActionPasswordConfirm;
         $key = null;
@@ -127,7 +127,7 @@ final class TwoFactorRateLimitService implements ITwoFactorRateLimitService
         }
 
         if (is_null($password))
-            throw new ValidationException("current_password is needed.");
+            throw new ValidationException($missing_password_message);
 
         if (!$user->checkPassword(trim($password)))
             throw new ValidationException("current_password is not correct.");

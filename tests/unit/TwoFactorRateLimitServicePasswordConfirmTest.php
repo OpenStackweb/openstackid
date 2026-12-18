@@ -84,7 +84,7 @@ final class TwoFactorRateLimitServicePasswordConfirmTest extends BrowserKitTestC
     private function wrongAttempt(): void
     {
         try {
-            $this->service->confirmPassword($this->user(false), $this->subject, 'wrong');
+            $this->service->confirmPassword($this->user(false), $this->subject, 'wrong', 'missing');
             $this->fail('a wrong password must be refused');
         } catch (ValidationException $ex) {
         }
@@ -99,7 +99,7 @@ final class TwoFactorRateLimitServicePasswordConfirmTest extends BrowserKitTestC
             $this->wrongAttempt();
         });
 
-        $this->service->confirmPassword($slow_but_right, $this->subject, 'right');
+        $this->service->confirmPassword($slow_but_right, $this->subject, 'right', 'missing');
 
         $this->assertSame(1, $this->service->getAttempts(self::ACTION, $this->subject),
             'the late refund must go back to window 0, the failure of window 1 stays');
@@ -109,7 +109,7 @@ final class TwoFactorRateLimitServicePasswordConfirmTest extends BrowserKitTestC
     {
         $slow_but_right = $this->user(true, fn() => $this->travelTo(1));
 
-        $this->service->confirmPassword($slow_but_right, $this->subject, 'right');
+        $this->service->confirmPassword($slow_but_right, $this->subject, 'right', 'missing');
         $this->assertSame(0, $this->service->getAttempts(self::ACTION, $this->subject));
 
         for ($i = 0; $i < $this->max; $i++) {
@@ -117,7 +117,7 @@ final class TwoFactorRateLimitServicePasswordConfirmTest extends BrowserKitTestC
         }
 
         $this->expectException(TwoFactorRateLimitedException::class);
-        $this->service->confirmPassword($this->user(false), $this->subject, 'wrong');
+        $this->service->confirmPassword($this->user(false), $this->subject, 'wrong', 'missing');
     }
 
     public function testFailuresOfAnExpiredWindowDoNotCarryOver(): void
@@ -127,7 +127,7 @@ final class TwoFactorRateLimitServicePasswordConfirmTest extends BrowserKitTestC
         }
 
         try {
-            $this->service->confirmPassword($this->user(true), $this->subject, 'right');
+            $this->service->confirmPassword($this->user(true), $this->subject, 'right', 'missing');
             $this->fail('over the limit, not even the right password gets through');
         } catch (TwoFactorRateLimitedException $ex) {
             $this->assertGreaterThan(0, $ex->getRetryAfterSeconds());
@@ -137,7 +137,7 @@ final class TwoFactorRateLimitServicePasswordConfirmTest extends BrowserKitTestC
             'the rejected request gave its reservation back');
 
         $this->travelTo(1);
-        $this->service->confirmPassword($this->user(true), $this->subject, 'right');
+        $this->service->confirmPassword($this->user(true), $this->subject, 'right', 'missing');
         $this->assertSame(0, $this->service->getAttempts(self::ACTION, $this->subject));
     }
 
@@ -145,12 +145,12 @@ final class TwoFactorRateLimitServicePasswordConfirmTest extends BrowserKitTestC
     {
         for ($i = 0; $i < $this->max + 2; $i++) {
             try {
-                $this->service->confirmPassword($this->user(false), null, 'wrong');
+                $this->service->confirmPassword($this->user(false), null, 'wrong', 'missing');
             } catch (ValidationException $ex) {
             }
         }
 
-        $this->service->confirmPassword($this->user(true), null, 'right');
+        $this->service->confirmPassword($this->user(true), null, 'right', 'missing');
         $this->assertSame(0, $this->service->getAttempts(self::ACTION, $this->subject));
     }
 }

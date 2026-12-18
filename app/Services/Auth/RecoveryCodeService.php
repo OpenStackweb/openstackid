@@ -58,7 +58,12 @@ final class RecoveryCodeService implements IRecoveryCodeService
     public function regenerateRecoveryCodes(User $user, ?string $currentPassword): RecoveryCodesBatch
     {
         if ($user->hasPasswordSet()) {
-            $this->rate_limit_service->confirmPassword($user, (int)$user->getId(), $currentPassword);
+            $this->rate_limit_service->confirmPassword(
+                $user,
+                (int)$user->getId(),
+                $currentPassword,
+                'current_password is needed to regenerate the recovery codes.'
+            );
         } elseif (!$this->isWithinEnrollmentWindow($user)) {
             // Social-only account: no password to confirm. Proof of identity is a
             // real 2FA challenge completed moments ago in this session.
@@ -250,7 +255,12 @@ final class RecoveryCodeService implements IRecoveryCodeService
 
         if ($is_self) {
             if ($user->hasPasswordSet()) {
-                $this->rate_limit_service->confirmPassword($user, (int)$user->getId(), $currentPassword);
+                $this->rate_limit_service->confirmPassword(
+                    $user,
+                    (int)$user->getId(),
+                    $currentPassword,
+                    'current_password is needed to disable two-factor authentication.'
+                );
             } elseif (!$this->isWithinEnrollmentWindow($user)) {
                 // Social-only account: no password to confirm. Proof of identity is a
                 // real 2FA challenge completed moments ago in this session.

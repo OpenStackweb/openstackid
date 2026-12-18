@@ -333,7 +333,8 @@ final class UserService extends AbstractService implements IUserService
         $this->rate_limit_service->confirmPassword(
             $user,
             !is_null($current_user) ? (int)$current_user->getId() : null,
-            $payload['current_password'] ?? null
+            $payload['current_password'] ?? null,
+            'current_password is needed to update user password.'
         );
     }
 
