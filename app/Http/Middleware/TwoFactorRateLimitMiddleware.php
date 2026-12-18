@@ -18,6 +18,7 @@ use Closure;
 use Illuminate\Cache\RateLimiting\Unlimited;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\RateLimiter;
+use LogicException;
 
 /**
  * Class TwoFactorRateLimitMiddleware
@@ -60,7 +61,24 @@ final class TwoFactorRateLimitMiddleware
     public function handle($request, Closure $next, string $action = ITwoFactorRateLimitService::ActionVerify)
     {
         $limiter = RateLimiter::limiter(ITwoFactorRateLimitService::RATE_LIMITER_NAME_PREFIX . $action);
-        $limit = $limiter ? $limiter($request) : null;
+
+        // An action nobody registered a limiter for (a typo, or one retired like password_confirm,
+        // which is enforced by ITwoFactorRateLimitService::confirmPassword() where the password is
+        // checked) must not be read as "no subject to throttle": the route would ship without a
+        // limit and nobody would notice. Fail on its first call instead.
+        if (is_null($limiter)) {
+            Log::error(sprintf(
+                "TwoFactorRateLimitMiddleware: action %s has no registered limiter (route %s)",
+                $action,
+                $request->path()
+            ));
+            throw new LogicException(sprintf(
+                "The 2fa.rate middleware has no limiter registered for the action '%s'.",
+                $action
+            ));
+        }
+
+        $limit = $limiter($request);
 
         // No named limiter resolved a subject (no pending session / no otp
         // username submitted) - nothing to throttle; let the controller

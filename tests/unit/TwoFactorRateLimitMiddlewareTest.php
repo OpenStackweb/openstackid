@@ -26,6 +26,7 @@ use Illuminate\Container\Container;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Facade;
+use LogicException;
 use Mockery;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\LoggerInterface;
@@ -42,6 +43,9 @@ final class TwoFactorRateLimitMiddlewareTest extends TestCase
 
     private TwoFactorRateLimitMiddleware $middleware;
 
+    /** @var \Mockery\MockInterface&LoggerInterface */
+    private $log;
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -52,7 +56,8 @@ final class TwoFactorRateLimitMiddlewareTest extends TestCase
             'two_factor' => ['rate_limit' => ['max_attempts' => 1, 'window_seconds' => 900]],
         ]));
         $app->instance(RateLimiter::class, new RateLimiter(new CacheRepository(new ArrayStore())));
-        $app->instance('log', Mockery::mock(LoggerInterface::class)->shouldIgnoreMissing());
+        $this->log = Mockery::mock(LoggerInterface::class)->shouldIgnoreMissing();
+        $app->instance('log', $this->log);
         Facade::setFacadeApplication($app);
 
         $service = new TwoFactorRateLimitService();
@@ -106,6 +111,47 @@ final class TwoFactorRateLimitMiddlewareTest extends TestCase
         $this->assertSame(401, $this->verify(fn () => $this->failure())->getStatusCode());
         // ...and that failure is what exhausts the window.
         $this->assertSame(429, $this->verify(fn () => $this->failure())->getStatusCode());
+    }
+
+    public function testAnActionWithoutARegisteredLimiterFailsLoudlyInsteadOfPassingThrough(): void
+    {
+        $this->log->shouldReceive('error')->once()->with(Mockery::pattern('/password_confirm.*no registered limiter/'));
+
+        $reached_controller = false;
+        try {
+            $this->middleware->handle(
+                Request::create('/admin/api/v1/users/me/2fa/disable', 'POST'),
+                function () use (&$reached_controller) {
+                    $reached_controller = true;
+                    return new JsonResponse([], 200);
+                },
+                ITwoFactorRateLimitService::ActionPasswordConfirm
+            );
+            $this->fail('an action with no registered limiter must not pass through');
+        } catch (LogicException $ex) {
+            $this->assertStringContainsString('password_confirm', $ex->getMessage());
+        }
+
+        $this->assertFalse($reached_controller, 'the request must not reach the controller');
+    }
+
+    public function testNoResolvableSubjectStillPassesThrough(): void
+    {
+        $this->app_limiter(ITwoFactorRateLimitService::ActionResend, fn () => Limit::none());
+
+        $response = $this->middleware->handle(
+            Request::create('/auth/login/2fa/resend', 'POST'),
+            fn () => new JsonResponse(['ok' => true], 200),
+            ITwoFactorRateLimitService::ActionResend
+        );
+
+        $this->assertSame(200, $response->getStatusCode());
+    }
+
+    private function app_limiter(string $action, \Closure $resolver): void
+    {
+        Facade::getFacadeApplication()->make(RateLimiter::class)
+            ->for(ITwoFactorRateLimitService::RATE_LIMITER_NAME_PREFIX . $action, $resolver);
     }
 
     private function verify(\Closure $controller)
