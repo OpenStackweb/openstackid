@@ -98,6 +98,15 @@ abstract class APICRUDController extends JsonController
     }
 
     /**
+     * Serializer used for the create / update responses. Defaults to the one used for reads; a controller
+     * overrides it when the response to a write must echo fields the read serializer leaves out.
+     * @return string
+     */
+    protected function writeSerializerType():string{
+        return $this->serializerType();
+    }
+
+    /**
      * @return array
      */
     protected abstract function getUpdatePayloadValidationRules():array;
@@ -148,7 +157,7 @@ abstract class APICRUDController extends JsonController
 
             $entity = $this->onUpdate($id, $this->curateUpdatePayload($payload));
 
-            return $this->updated(SerializerRegistry::getInstance()->getSerializer($entity, $this->serializerType())->serialize());
+            return $this->updated(SerializerRegistry::getInstance()->getSerializer($entity, $this->writeSerializerType())->serialize());
         }
         catch (ValidationException $ex1)
         {
@@ -197,7 +206,7 @@ abstract class APICRUDController extends JsonController
 
             $entity = $this->service->create($this->curateCreatePayload($payload));
 
-            return $this->created(SerializerRegistry::getInstance()->getSerializer($entity, $this->serializerType())->serialize());
+            return $this->created(SerializerRegistry::getInstance()->getSerializer($entity, $this->writeSerializerType())->serialize());
         }
         catch (ValidationException $ex1)
         {

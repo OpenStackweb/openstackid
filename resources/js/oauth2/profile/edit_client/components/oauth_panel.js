@@ -5,7 +5,7 @@ import TagsInput, {getTags} from "../../../../components/tags_input";
 import {handleErrorResponse} from "../../../../utils";
 import {CheckboxFormControl, SimpleTextFormControl} from "./form_controls";
 import {useFormik} from 'formik';
-import {object, ref, string} from 'yup';
+import {number, object, ref, string} from 'yup';
 import AssignmentIcon from "@material-ui/icons/Assignment";
 import CheckCircleIcon from '@material-ui/icons/CheckCircle';
 import InfoOutlinedIcon from "@material-ui/icons/InfoOutlined";
@@ -96,6 +96,17 @@ const OauthPanel = ({
             logo_uri: string().max(SIMPLE_INPUT_MAX_LENGTH, '').nullable(),
             tos_uri: string().max(SIMPLE_INPUT_MAX_LENGTH, '').nullable(),
             policy_uri: string().max(SIMPLE_INPUT_MAX_LENGTH, '').nullable(),
+            refresh_token_lifetime: number()
+                .transform((value, originalValue) => (originalValue === '' ? null : value))
+                .nullable()
+                // the input is only shown when refresh tokens are enabled: do not let a hidden
+                // invalid value block the save
+                .when('use_refresh_token', {
+                    is: (value) => !!value,
+                    then: (schema) => schema
+                        .integer('The refresh token lifetime must be an integer.')
+                        .min(0, 'The refresh token lifetime must be greater or equal than 0.'),
+                }),
         });
     }
 
@@ -230,6 +241,19 @@ const OauthPanel = ({
                                 value={formik.values.rotate_refresh_token}
                                 onChange={formik.handleChange}
                             />
+                            {
+                                formik.values.use_refresh_token &&
+                                <SimpleTextFormControl
+                                    id="refresh_token_lifetime"
+                                    title="Refresh Token Lifetime (Seconds, optional)"
+                                    tooltip="Overrides the server default refresh token lifetime for refresh tokens issued to this client after you save. Tokens already issued keep their lifetime: revoke them in the Refresh Tokens list to apply the new value to all of them. Leave empty to use the server default. 0 means the refresh token never expires. A value greater than 0 must not be shorter than the server access token lifetime (3600 seconds by default). When the server sets a finite refresh token lifetime, only server administrators can set 0 or a longer value."
+                                    type="number"
+                                    value={formik.values.refresh_token_lifetime ?? ''}
+                                    touched={formik.touched.refresh_token_lifetime}
+                                    errors={formik.errors.refresh_token_lifetime}
+                                    onChange={formik.handleChange}
+                                />
+                            }
                         </>
                     }
                 </FormGroup>

@@ -437,7 +437,7 @@ final class TokenService extends AbstractService implements ITokenService
             $access_token_db->setClient($client);
             $access_token_db->setOwner($user);
 
-            $this->access_token_repository->add($access_token_db);
+            $this->access_token_repository->add($access_token_db, true);
 
             //check if use refresh tokens...
             Log::debug
@@ -961,6 +961,21 @@ final class TokenService extends AbstractService implements ITokenService
 
 
     /**
+     * Refresh token lifetime (seconds) to apply for a given client.
+     * The per-client override wins when set (0 = never expires); a null override inherits
+     * the global OAuth2.RefreshToken.Lifetime.
+     * @param Client|null $client
+     * @return int
+     */
+    private function resolveRefreshTokenLifetime(?Client $client): int
+    {
+        $client_lifetime = $client instanceof Client ? $client->getRefreshTokenLifetime() : null;
+        if (!is_null($client_lifetime))
+            return $client_lifetime;
+        return intval($this->configuration_service->getConfigValue('OAuth2.RefreshToken.Lifetime'));
+    }
+
+    /**
      * Creates a new refresh token and associate it with given access token
      * @param AccessToken $access_token
      * @param boolean $refresh_cache
@@ -968,24 +983,25 @@ final class TokenService extends AbstractService implements ITokenService
      */
     public function createRefreshToken(AccessToken &$access_token, $refresh_cache = false)
     {
-        $refresh_token = $this->identifier_generator->generate(
-            RefreshToken::create(
-                $access_token,
-                $this->configuration_service->getConfigValue('OAuth2.RefreshToken.Lifetime')
-            )
-        );
-
         return $this->tx_service->transaction(function () use (
-            $refresh_token,
             $access_token,
             $refresh_cache
         ) {
+            // the client is fetched once and used both to resolve the lifetime and to persist the token;
+            // the token is built here (not before the transaction) so a retry, which resets the entity
+            // manager, rebuilds it from the fresh entity
+            $client = $this->client_repository->getClientById($access_token->getClientId());
+            $refresh_token = $this->identifier_generator->generate(
+                RefreshToken::create(
+                    $access_token,
+                    $this->resolveRefreshTokenLifetime($client)
+                )
+            );
             $value = $refresh_token->getValue();
             //hash the given value, bc tokens values are stored hashed on DB
             $hashed_value = Hash::compute('sha256', $value);
             $client_id = $refresh_token->getClientId();
             $user_id = $refresh_token->getUserId();
-            $client = $this->client_repository->getClientById($client_id);
             $user = $this->auth_service->getUserById($user_id);
 
             // todo: move to a factory
@@ -1909,7 +1925,7 @@ final class TokenService extends AbstractService implements ITokenService
                 $access_token_db->setClient($client);
                 $access_token_db->setOwner($this->auth_service->getCurrentUser());
 
-                $this->access_token_repository->add($access_token_db);
+                $this->access_token_repository->add($access_token_db, true);
 
                 //check if use refresh tokens...
 

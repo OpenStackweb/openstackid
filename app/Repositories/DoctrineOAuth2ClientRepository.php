@@ -13,6 +13,7 @@
  **/
 
 use Doctrine\ORM\Query;
+use Illuminate\Support\Facades\Log;
 use Doctrine\ORM\QueryBuilder;
 use Models\OAuth2\Client;
 use OAuth2\Repositories\IClientRepository;
@@ -122,10 +123,29 @@ final class DoctrineOAuth2ClientRepository
         $q = $qb->getQuery();
 
         $q->useQueryCache(true);
-        $q->enableResultCache(600, 'client_by_id_'.md5($client_id)); // TTL 10 min
+        $q->enableResultCache(600, self::clientByIdCacheKey($client_id)); // TTL 10 min
         $q->setHint(Query::HINT_READ_ONLY, true);
 
         return $q->getOneOrNullResult();
+    }
+
+    private static function clientByIdCacheKey(string $client_id):string
+    {
+        return 'client_by_id_'.md5($client_id);
+    }
+
+    /**
+     * @param string $client_id
+     * @return void
+     */
+    public function evictClientByIdCache(string $client_id):void
+    {
+        try {
+            $this->getEntityManager()->getConfiguration()->getResultCache()?->deleteItem(self::clientByIdCacheKey($client_id));
+        } catch (\Throwable $ex) {
+            // the update already committed: a stale entry only lives until its TTL
+            Log::warning($ex);
+        }
     }
 
     /**

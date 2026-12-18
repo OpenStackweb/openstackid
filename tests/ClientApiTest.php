@@ -18,8 +18,12 @@ use Illuminate\Support\Facades\App;
 use Illuminate\Support\Facades\Session;
 use Illuminate\Support\Facades\Config;
 use LaravelDoctrine\ORM\Facades\EntityManager;
+use App\ModelSerializers\SerializerRegistry;
 use Services\OAuth2\ClientService;
 use Utils\Services\ILockManagerService;
+use Utils\Services\UtilsServiceCatalog;
+use App\libs\Auth\Factories\UserFactory;
+use Illuminate\Support\Facades\DB;
 /**
  * Class ClientApiTest
  */
@@ -28,6 +32,14 @@ class ClientApiTest extends BrowserKitTestCase {
     private $current_realm;
 
     private $current_host;
+
+    public function createApplication()
+    {
+        $app = parent::createApplication();
+        // lets a test set the global OAuth2.RefreshToken.Lifetime through $_ENV
+        $app->singleton(UtilsServiceCatalog::ServerConfigurationService, StubServerConfigurationService::class);
+        return $app;
+    }
 
     protected function prepareForTests():void
     {
@@ -41,6 +53,13 @@ class ClientApiTest extends BrowserKitTestCase {
 
         $this->be($user);
         Session::start();
+    }
+
+    protected function tearDown(): void
+    {
+        unset($_ENV['refresh.token.lifetime']);
+        unset($_ENV['access.token.lifetime']);
+        parent::tearDown();
     }
 
     public function testGetById(){
@@ -97,6 +116,448 @@ class ClientApiTest extends BrowserKitTestCase {
 
         $this->assertResponseStatus(201);
         $this->assertTrue(isset($json_response->client_id) && !empty($json_response->client_id));
+    }
+
+    private function putRefreshTokenLifetime(Client $client, $value)
+    {
+        return $this->action("PUT", "Api\\ClientApiController@update",
+            [
+                'id'                     => $client->id,
+                'application_type'       => $client->getApplicationType(),
+                'refresh_token_lifetime' => $value,
+            ],
+            [],
+            [],
+            []);
+    }
+
+    /**
+     * Reads the value the way the console edit page does: the admin (private) client serializer,
+     * over a refreshed entity.
+     */
+    private function getRefreshTokenLifetimeFromAdminSerializer(Client $client)
+    {
+        // refresh (not clear): clear() would detach the authenticated user and break the next PUT
+        $fresh = EntityManager::getRepository(Client::class)->find($client->id);
+        EntityManager::refresh($fresh);
+        $values = SerializerRegistry::getInstance()
+            ->getSerializer($fresh, SerializerRegistry::SerializerType_Private)
+            ->serialize();
+        $this->assertArrayHasKey('refresh_token_lifetime', $values);
+        return $values['refresh_token_lifetime'];
+    }
+
+    public function testRefreshTokenLifetimeIsWritableAndReadableThroughAdminApi(){
+
+        $client = EntityManager::getRepository(Client::class)->findOneBy(['app_name' => 'oauth2_native_app']);
+
+        // unset by default => inherit global
+        $this->assertNull($this->getRefreshTokenLifetimeFromAdminSerializer($client));
+
+        $this->putRefreshTokenLifetime($client, 3600);
+        $this->assertResponseStatus(201);
+        $this->assertSame(3600, $this->getRefreshTokenLifetimeFromAdminSerializer($client));
+
+        // 0 is a real value (never expires), distinct from unset
+        $this->putRefreshTokenLifetime($client, 0);
+        $this->assertResponseStatus(201);
+        $this->assertSame(0, $this->getRefreshTokenLifetimeFromAdminSerializer($client));
+
+        // an empty value clears the override (inherit global). The test harness form-encodes the
+        // request, which drops null; JSON null (what the console UI sends) is covered in ClientFactoryTest.
+        $this->putRefreshTokenLifetime($client, '');
+        $this->assertResponseStatus(201);
+        $this->assertNull($this->getRefreshTokenLifetimeFromAdminSerializer($client));
+    }
+
+    public function testUpdateResponseEchoesRefreshTokenLifetime(){
+
+        $client = EntityManager::getRepository(Client::class)->findOneBy(['app_name' => 'oauth2_native_app']);
+
+        foreach ([3600, 0] as $value) {
+            $response = $this->putRefreshTokenLifetime($client, $value);
+            $this->assertResponseStatus(201);
+            $json = json_decode($response->getContent(), true);
+            $this->assertArrayHasKey('refresh_token_lifetime', $json);
+            $this->assertSame($value, $json['refresh_token_lifetime']);
+        }
+
+        // the explicit unset is echoed as null (inherit the global lifetime), not omitted
+        $response = $this->putRefreshTokenLifetime($client, '');
+        $this->assertResponseStatus(201);
+        $json = json_decode($response->getContent(), true);
+        $this->assertArrayHasKey('refresh_token_lifetime', $json);
+        $this->assertNull($json['refresh_token_lifetime']);
+    }
+
+    public function testCreateResponseEchoesRefreshTokenLifetime(){
+
+        $response = $this->action("POST", "Api\\ClientApiController@create",
+            [
+                'app_name'               => 'refresh_lifetime_echo_app',
+                'app_description'        => 'refresh lifetime echo app',
+                'application_type'       => IClient::ApplicationType_Native,
+                'refresh_token_lifetime' => 7200,
+            ],
+            [],
+            [],
+            []);
+
+        $this->assertResponseStatus(201);
+        $json = json_decode($response->getContent(), true);
+        $this->assertArrayHasKey('refresh_token_lifetime', $json);
+        $this->assertSame(7200, $json['refresh_token_lifetime']);
+    }
+
+    public function testGetByIdKeepsThePublicSerializer(){
+
+        $client = EntityManager::getRepository(Client::class)->findOneBy(['app_name' => 'oauth2_native_app']);
+
+        $response = $this->action("GET", "Api\\ClientApiController@get",
+            ['id' => $client->id],
+            [],
+            [],
+            []);
+
+        $this->assertResponseStatus(200);
+        $json = json_decode($response->getContent(), true);
+        $this->assertArrayNotHasKey('refresh_token_lifetime', $json);
+        $this->assertArrayHasKey('client_id', $json);
+    }
+
+    public function testCreateRejectsNonNumericRefreshTokenLifetime(){
+
+        $response = $this->action("POST", "Api\\ClientApiController@create",
+            [
+                'app_name'               => 'refresh_lifetime_invalid_app',
+                'app_description'        => 'refresh lifetime invalid app',
+                'application_type'       => IClient::ApplicationType_Native,
+                'refresh_token_lifetime' => 'abc',
+            ],
+            [],
+            [],
+            []);
+
+        $this->assertResponseStatus(412);
+        $this->assertNull(
+            EntityManager::getRepository(Client::class)->findOneBy(['app_name' => 'refresh_lifetime_invalid_app'])
+        );
+    }
+
+    public function testRefreshTokenLifetimeRejectsValueAboveSigned32BitMax(){
+
+        $client = EntityManager::getRepository(Client::class)->findOneBy(['app_name' => 'oauth2_native_app']);
+
+        $this->putRefreshTokenLifetime($client, 2147483648);
+        $this->assertResponseStatus(412);
+
+        $this->putRefreshTokenLifetime($client, 2147483647);
+        $this->assertResponseStatus(201);
+        $this->assertSame(2147483647, $this->getRefreshTokenLifetimeFromAdminSerializer($client));
+    }
+
+    public function testRefreshTokenLifetimeRejectsNegativeValue(){
+
+        $client = EntityManager::getRepository(Client::class)->findOneBy(['app_name' => 'oauth2_native_app']);
+
+        $this->putRefreshTokenLifetime($client, -1);
+        $this->assertResponseStatus(412);
+    }
+
+    private function accessTokenLifetime(): int
+    {
+        return intval(app(\Utils\Services\UtilsServiceCatalog::ServerConfigurationService)->getConfigValue('OAuth2.AccessToken.Lifetime'));
+    }
+
+    public function testRefreshTokenLifetimeRejectsFiniteValueShorterThanAccessTokenLifetime(){
+
+        $client = EntityManager::getRepository(Client::class)->findOneBy(['app_name' => 'oauth2_native_app']);
+        $access_token_lifetime = $this->accessTokenLifetime();
+        $this->assertGreaterThan(1, $access_token_lifetime);
+
+        $this->putRefreshTokenLifetime($client, $access_token_lifetime);
+        $this->assertResponseStatus(201);
+
+        // the existing override is kept when the new one is rejected
+        foreach ([1, $access_token_lifetime - 1] as $too_short) {
+            $this->putRefreshTokenLifetime($client, $too_short);
+            $this->assertResponseStatus(412);
+            // read straight from the DB: a rejected request closes the entity manager
+            $this->assertSame(
+                $access_token_lifetime,
+                intval(\Illuminate\Support\Facades\DB::table('oauth2_client')->where('id', $client->id)->value('refresh_token_lifetime'))
+            );
+        }
+    }
+
+    public function testRefreshTokenLifetimeRejectsFiniteValueWhenAccessTokenNeverExpires(){
+
+        $client = EntityManager::getRepository(Client::class)->findOneBy(['app_name' => 'oauth2_native_app']);
+        $client_id = $client->id;
+        // an access token that never expires would outlive any finite refresh token and then fail introspection
+        $_ENV['access.token.lifetime'] = 0;
+
+        foreach ([2, 86400] as $finite) {
+            $this->putRefreshTokenLifetime($client, $finite);
+            $this->assertResponseStatus(412);
+            $this->assertNull(
+                \Illuminate\Support\Facades\DB::table('oauth2_client')->where('id', $client_id)->value('refresh_token_lifetime')
+            );
+        }
+    }
+
+    public function testRefreshTokenLifetimeAcceptsZeroAndNullWhenAccessTokenNeverExpires(){
+
+        $client = EntityManager::getRepository(Client::class)->findOneBy(['app_name' => 'oauth2_native_app']);
+        $_ENV['access.token.lifetime'] = 0;
+
+        // 0 (never expires) and null (inherit the global) stay allowed
+        foreach ([0, null] as $value) {
+            $this->putRefreshTokenLifetime($client, $value);
+            $this->assertResponseStatus(201);
+        }
+    }
+
+    public function testCreateRejectsFiniteRefreshTokenLifetimeWhenAccessTokenNeverExpires(){
+
+        $_ENV['access.token.lifetime'] = 0;
+
+        $this->action("POST", "Api\\ClientApiController@create",
+            [
+                'app_name'               => 'refresh_lifetime_never_expiring_access_app',
+                'app_description'        => 'refresh lifetime never expiring access app',
+                'application_type'       => IClient::ApplicationType_Native,
+                'refresh_token_lifetime' => 2,
+            ],
+            [],
+            [],
+            []);
+
+        $this->assertResponseStatus(412);
+        $this->assertNull(
+            EntityManager::getRepository(Client::class)->findOneBy(['app_name' => 'refresh_lifetime_never_expiring_access_app'])
+        );
+    }
+
+    /**
+     * A rejected update must not leave traces: validating the lifetime reads the server configuration, which
+     * flushes the UnitOfWork. If the managed client was already populated, that flush stores the rejected
+     * state in the second level cache (and queues an audit entry for a change that never happened).
+     */
+    public function testRejectedRefreshTokenLifetimeUpdateLeavesNoRejectedStateInTheSecondLevelCache(){
+
+        $client = EntityManager::getRepository(Client::class)->findOneBy(['app_name' => 'oauth2_native_app']);
+        $client_id = $client->id;
+        $old_description = $client->getApplicationDescription();
+        $this->assertGreaterThan(1, $this->accessTokenLifetime());
+
+        $this->action("PUT", "Api\\ClientApiController@update",
+            [
+                'id'                     => $client_id,
+                'application_type'       => $client->getApplicationType(),
+                'app_description'        => 'rejected description',
+                'refresh_token_lifetime' => 1,
+            ],
+            [],
+            [],
+            []);
+        $this->assertResponseStatus(412);
+
+        $this->assertSame(
+            $old_description,
+            \Illuminate\Support\Facades\DB::table('oauth2_client')->where('id', $client_id)->value('app_description')
+        );
+
+        // what a later process would read: a fresh entity manager, served from the second level cache when it holds the client
+        EntityManager::clear();
+        $fresh = EntityManager::find(Client::class, $client_id);
+        $this->assertSame($old_description, $fresh->getApplicationDescription());
+        $this->assertNull($fresh->getRefreshTokenLifetime());
+    }
+
+    public function testRefreshTokenLifetimeAcceptsZeroNullAndValuesFromAccessTokenLifetime(){
+
+        $client = EntityManager::getRepository(Client::class)->findOneBy(['app_name' => 'oauth2_native_app']);
+        $access_token_lifetime = $this->accessTokenLifetime();
+
+        foreach ([0, $access_token_lifetime, $access_token_lifetime + 1, ''] as $value) {
+            $this->putRefreshTokenLifetime($client, $value);
+            $this->assertResponseStatus(201);
+        }
+        $this->assertNull($this->getRefreshTokenLifetimeFromAdminSerializer($client));
+    }
+
+    public function testCreateRejectsFiniteRefreshTokenLifetimeShorterThanAccessTokenLifetime(){
+
+        $this->action("POST", "Api\\ClientApiController@create",
+            [
+                'app_name'               => 'refresh_lifetime_too_short_app',
+                'app_description'        => 'refresh lifetime too short app',
+                'application_type'       => IClient::ApplicationType_Native,
+                'refresh_token_lifetime' => 1,
+            ],
+            [],
+            [],
+            []);
+
+        $this->assertResponseStatus(412);
+        $this->assertNull(
+            EntityManager::getRepository(Client::class)->findOneBy(['app_name' => 'refresh_lifetime_too_short_app'])
+        );
+    }
+
+    /**
+     * Signs in a user that belongs to no group (not a server admin).
+     */
+    private function beNonAdminUser(): User
+    {
+        $user = UserFactory::build([
+            'first_name'     => 'Plain',
+            'last_name'      => 'User',
+            'email'          => 'plain.user@tipit.net',
+            'password'       => '1Qaz2wsx!9',
+            'gender'         => 'male',
+            'country'        => 'AR',
+            'language'       => 'ESP',
+            'active'         => true,
+            'email_verified' => true,
+        ]);
+        EntityManager::persist($user);
+        EntityManager::flush();
+        $this->assertFalse($user->isOpenIdServerAdmin());
+        $this->be($user);
+        return $user;
+    }
+
+    private function storedRefreshTokenLifetime(Client $client): ?int
+    {
+        $value = DB::table('oauth2_client')->where('id', $client->id)->value('refresh_token_lifetime');
+        return is_null($value) ? null : intval($value);
+    }
+
+    public function testRefreshTokenLifetimeNonAdminIsCappedAtFiniteGlobalLifetime(){
+
+        $_ENV['refresh.token.lifetime'] = 86400;
+        $client = EntityManager::getRepository(Client::class)->findOneBy(['app_name' => 'oauth2_native_app']);
+        $this->beNonAdminUser();
+
+        // 0 (never expires) and anything above the global lifetime would opt out of the policy
+        foreach ([0, 86401] as $above_policy) {
+            $this->putRefreshTokenLifetime($client, $above_policy);
+            $this->assertResponseStatus(412);
+            $this->assertNull($this->storedRefreshTokenLifetime($client));
+        }
+    }
+
+    public function testRefreshTokenLifetimeNonAdminCanChooseWithinPolicyAndClearIt(){
+
+        $_ENV['refresh.token.lifetime'] = 86400;
+        $client = EntityManager::getRepository(Client::class)->findOneBy(['app_name' => 'oauth2_native_app']);
+        $this->beNonAdminUser();
+
+        foreach ([3600, 86400] as $within_policy) {
+            $this->putRefreshTokenLifetime($client, $within_policy);
+            $this->assertResponseStatus(201);
+            $this->assertSame($within_policy, $this->storedRefreshTokenLifetime($client));
+        }
+        $this->putRefreshTokenLifetime($client, '');
+        $this->assertResponseStatus(201);
+        $this->assertNull($this->storedRefreshTokenLifetime($client));
+    }
+
+    public function testRefreshTokenLifetimeServerAdminCanExceedFiniteGlobalLifetime(){
+
+        $_ENV['refresh.token.lifetime'] = 86400;
+        $client = EntityManager::getRepository(Client::class)->findOneBy(['app_name' => 'oauth2_native_app']);
+
+        foreach ([0, 172800] as $above_policy) {
+            $this->putRefreshTokenLifetime($client, $above_policy);
+            $this->assertResponseStatus(201);
+            $this->assertSame($above_policy, $this->storedRefreshTokenLifetime($client));
+        }
+    }
+
+    public function testRefreshTokenLifetimeNonAdminIsNotCappedWhenGlobalIsInfinite(){
+
+        $_ENV['refresh.token.lifetime'] = 0;
+        $client = EntityManager::getRepository(Client::class)->findOneBy(['app_name' => 'oauth2_native_app']);
+        $this->beNonAdminUser();
+
+        foreach ([0, 172800] as $value) {
+            $this->putRefreshTokenLifetime($client, $value);
+            $this->assertResponseStatus(201);
+            $this->assertSame($value, $this->storedRefreshTokenLifetime($client));
+        }
+    }
+
+    public function testCreateAppliesTheRefreshTokenLifetimePolicyToNonAdmins(){
+
+        $_ENV['refresh.token.lifetime'] = 86400;
+        $this->beNonAdminUser();
+
+        $this->action("POST", "Api\\ClientApiController@create",
+            [
+                'app_name'               => 'refresh_lifetime_policy_app',
+                'app_description'        => 'refresh lifetime policy app',
+                'application_type'       => IClient::ApplicationType_Native,
+                'refresh_token_lifetime' => 0,
+            ],
+            [],
+            [],
+            []);
+
+        $this->assertResponseStatus(412);
+        $this->assertNull(
+            EntityManager::getRepository(Client::class)->findOneBy(['app_name' => 'refresh_lifetime_policy_app'])
+        );
+    }
+
+    public function testResendingTheStoredRefreshTokenLifetimeDoesNotBlockAnUnrelatedEdit(){
+
+        // the console sends the current value on every save: a value that is outside the rules for the
+        // editing user (set by an admin, or stored before the rules existed) must not block other edits
+        $_ENV['refresh.token.lifetime'] = 86400;
+        $client = EntityManager::getRepository(Client::class)->findOneBy(['app_name' => 'oauth2_native_app']);
+        $this->beNonAdminUser();
+        foreach ([0, 1] as $stored) {
+            // through the entity (not a raw query) so the entity manager holds the stored value too
+            $client->setRefreshTokenLifetime($stored);
+            EntityManager::persist($client);
+            EntityManager::flush();
+            $this->action("PUT", "Api\\ClientApiController@update",
+                [
+                    'id'                     => $client->id,
+                    'application_type'       => $client->getApplicationType(),
+                    'app_description'        => 'edited with the stored lifetime resent ' . $stored,
+                    'refresh_token_lifetime' => $stored,
+                ],
+                [],
+                [],
+                []);
+            $this->assertResponseStatus(201);
+            $this->assertSame($stored, $this->storedRefreshTokenLifetime($client));
+        }
+    }
+
+    public function testUpdateWithoutRefreshTokenLifetimeKeepsAnOlderShortValueAndDoesNotFail(){
+
+        $client = EntityManager::getRepository(Client::class)->findOneBy(['app_name' => 'oauth2_native_app']);
+        // value stored before the rule existed
+        $client->setRefreshTokenLifetime(1);
+        EntityManager::persist($client);
+        EntityManager::flush();
+
+        $this->action("PUT", "Api\\ClientApiController@update",
+            [
+                'id'               => $client->id,
+                'application_type' => $client->getApplicationType(),
+                'app_description'  => 'edited without touching the refresh token lifetime',
+            ],
+            [],
+            [],
+            []);
+        $this->assertResponseStatus(201);
+        $this->assertSame(1, $this->getRefreshTokenLifetimeFromAdminSerializer($client));
     }
 
     public function testUpdateNativeClientAcceptsCustomSchemePostLogoutUrisAndAllowedOrigins(){
