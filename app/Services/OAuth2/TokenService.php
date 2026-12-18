@@ -868,8 +868,14 @@ final class TokenService extends AbstractService implements ITokenService
                 $refresh_token_value = $payload['refresh_token'];
 
                 if (!empty($refresh_token_value)) {
-                    $refresh_token = $this->getRefreshToken($refresh_token_value, true);
-                    $access_token->setRefreshToken($refresh_token);
+                    // an access token stays valid after its refresh token expired by lifetime, but it must still
+                    // fail if the refresh token was explicitly invalidated (rotation / replay detection)
+                    $refresh_token = $this->loadRefreshToken($refresh_token_value, true, true);
+                    if (is_null($refresh_token)) {
+                        Log::debug(sprintf("TokenService::getAccessToken access token %s: associated refresh token is expired, ignoring it", $value));
+                    } else {
+                        $access_token->setRefreshToken($refresh_token);
+                    }
                 }
             } catch (UnacquiredLockException $ex1) {
                 throw new InvalidAccessTokenException(sprintf("Access token %s. ", $value));
@@ -1033,6 +1039,20 @@ final class TokenService extends AbstractService implements ITokenService
      */
     public function getRefreshToken($value, $is_hashed = false)
     {
+        return $this->loadRefreshToken($value, $is_hashed, false);
+    }
+
+    /**
+     * @param string $value
+     * @param bool $is_hashed
+     * @param bool $ignore_expired if true, a refresh token expired by lifetime (and not explicitly invalidated) returns null
+     * @return RefreshToken|null
+     * @throws InvalidGrantTypeException
+     * @throws ReplayAttackRefreshTokenException
+     * @throws RevokedRefreshTokenException
+     */
+    private function loadRefreshToken($value, $is_hashed, bool $ignore_expired): ?RefreshToken
+    {
         //hash the given value, bc tokens values are stored hashed on DB
         $hashed_value = !$is_hashed ? Hash::compute('sha256', $value) : $value;
 
@@ -1045,7 +1065,10 @@ final class TokenService extends AbstractService implements ITokenService
             throw new InvalidGrantTypeException(sprintf("refresh token %s does not exists!", $value));
         }
 
-        if ($refresh_token_db->isVoid()) {
+        // explicitly invalidated (rotation / replay detection) : never ignored
+        // expired by lifetime (ZERO is infinite lifetime) : ignored only when asked for
+        if ($refresh_token_db->isInvalidated() || $refresh_token_db->isExpired()) {
+            if ($ignore_expired && !$refresh_token_db->isInvalidated()) return null;
             throw new ReplayAttackRefreshTokenException
             (
                 $value,
@@ -1055,11 +1078,6 @@ final class TokenService extends AbstractService implements ITokenService
                     $value
                 )
             );
-        }
-
-        //check is refresh token is stills alive... (ZERO is infinite lifetime)
-        if ($refresh_token_db->isVoid()) {
-            throw new InvalidGrantTypeException(sprintf("refresh token %s is expired!", $value));
         }
 
         $client = $refresh_token_db->getClient();
