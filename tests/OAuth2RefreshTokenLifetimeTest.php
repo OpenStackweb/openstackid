@@ -45,6 +45,11 @@ final class OAuth2RefreshTokenLifetimeTest extends OpenStackIDBaseTestCase
     {
         $app = parent::createApplication();
         $app->singleton(UtilsServiceCatalog::ServerConfigurationService, StubServerConfigurationService::class);
+        // Client::getEffectiveRefreshTokenLifetime() reads the global through the ServerConfigurationService
+        // facade, which resolves its own binding: point it at the same stub
+        $app->singleton('serverconfigurationservice', function ($app) {
+            return $app->make(UtilsServiceCatalog::ServerConfigurationService);
+        });
         return $app;
     }
 

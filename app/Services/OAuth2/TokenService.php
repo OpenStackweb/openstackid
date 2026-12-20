@@ -967,21 +967,6 @@ final class TokenService extends AbstractService implements ITokenService
 
 
     /**
-     * Refresh token lifetime (seconds) to apply for a given client.
-     * The per-client override wins when set (0 = never expires); a null override inherits
-     * the global OAuth2.RefreshToken.Lifetime.
-     * @param Client|null $client
-     * @return int
-     */
-    private function resolveRefreshTokenLifetime(?Client $client): int
-    {
-        $client_lifetime = $client instanceof Client ? $client->getRefreshTokenLifetime() : null;
-        if (!is_null($client_lifetime))
-            return $client_lifetime;
-        return intval($this->configuration_service->getConfigValue('OAuth2.RefreshToken.Lifetime'));
-    }
-
-    /**
      * Creates a new refresh token and associate it with given access token
      * @param AccessToken $access_token
      * @param boolean $refresh_cache
@@ -1000,7 +985,7 @@ final class TokenService extends AbstractService implements ITokenService
             $refresh_token = $this->identifier_generator->generate(
                 RefreshToken::create(
                     $access_token,
-                    $this->resolveRefreshTokenLifetime($client)
+                    $client->getEffectiveRefreshTokenLifetime()
                 )
             );
             $value = $refresh_token->getValue();

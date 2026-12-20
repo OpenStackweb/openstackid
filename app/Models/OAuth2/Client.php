@@ -1842,6 +1842,20 @@ class Client extends BaseEntity implements IClient
     }
 
     /**
+     * Lifetime in seconds of a new refresh token of this client: its own override when set
+     * (0 = never expires), otherwise the server wide OAuth2.RefreshToken.Lifetime.
+     * @return int
+     */
+    public function getEffectiveRefreshTokenLifetime(): int
+    {
+        $res = $this->getRefreshTokenLifetime();
+        if (is_null($res)) {
+            $res = intval(ServerConfigurationService::getConfigValue('OAuth2.RefreshToken.Lifetime'));
+        }
+        return $res;
+    }
+
+    /**
      * @param int|null $refresh_token_lifetime null = inherit global, 0 = never expires, N > 0 = N seconds
      */
     public function setRefreshTokenLifetime(?int $refresh_token_lifetime): void
