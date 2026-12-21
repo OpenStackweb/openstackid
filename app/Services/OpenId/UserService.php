@@ -231,9 +231,9 @@ final class UserService extends AbstractService implements IUserService
             return $user->lock();
         });
 
-        // dispatched once the lock is committed
+        // queued once the lock is committed: the worker retries a failed revocation
         if ($revoke_tokens)
-            RevokeUserGrantsOnUserLocked::dispatch($user)->afterResponse();
+            RevokeUserGrantsOnUserLocked::dispatch($user);
 
         return $user;
     }
@@ -522,9 +522,9 @@ final class UserService extends AbstractService implements IUserService
         }
 
         // deactivating the user (the "Active" checkbox of the edit user page) is an administrative lock:
-        // revoke the tokens it holds, once the update is committed
+        // revoke the tokens it holds, queued once the update is committed (the worker retries a failed revocation)
         if ($deactivated)
-            RevokeUserGrantsOnUserLocked::dispatch($user)->afterResponse();
+            RevokeUserGrantsOnUserLocked::dispatch($user);
 
         // after the update transaction: the recovery code service runs its own (it locks the
         // users row and re-hydrates $user, and DoctrineTransactionService does not nest).
