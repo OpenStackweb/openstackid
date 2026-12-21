@@ -141,7 +141,7 @@ const EditUserPage = ({
             confirmButtonText: 'Yes, revoke them!'
         }).then((result) => {
             if (result.value) {
-                revokeAllUserTokens(csrfToken).then(() => {
+                revokeAllUserTokens(token).then(() => {
                     Swal('Tokens revoked', 'All the tokens of the user have been revoked successfully', 'success');
                     setAccessTokensListRefresh(prev => !prev);
                 }).catch((err) => {

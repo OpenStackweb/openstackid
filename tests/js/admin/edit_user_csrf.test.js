@@ -53,6 +53,7 @@ beforeAll(() => {
         SAVE_PROFILE_ENDPOINT: '/admin/api/v1/users/7',
         SAVE_PIC_ENDPOINT: '/admin/api/v1/users/7/pic',
         REVOKE_ACCESS_TOKENS_ENDPOINT: '/admin/api/v1/users/me/tokens/@value?hint=%40hint',
+        REVOKE_ALL_USER_TOKENS_ENDPOINT: '/admin/api/v1/users/7/tokens',
         GET_USER_ACTIONS_ENDPOINT: '/admin/api/v1/users/7/actions',
         GET_USER_ACCESS_TOKENS_ENDPOINT: '/admin/api/v1/access-tokens',
     });
@@ -68,6 +69,16 @@ describe('EditUserPage CSRF token', () => {
 
         await waitFor(() => expect(lastDelete()).toBeDefined());
         expect(lastDelete().url).toContain('/tokens/token-value');
+        expect(tokenOf(lastDelete())).toBe(PAGE_TOKEN);
+    });
+
+    it('sends the page token when every token of the user is revoked', async () => {
+        render(<EditUserPage {...props}/>);
+
+        fireEvent.click(screen.getByText('Revoke All Tokens'));
+
+        await waitFor(() => expect(lastDelete()).toBeDefined());
+        expect(lastDelete().url).toBe('/admin/api/v1/users/7/tokens');
         expect(tokenOf(lastDelete())).toBe(PAGE_TOKEN);
     });
 
@@ -98,6 +109,21 @@ describe('EditUserPage CSRF token', () => {
         await waitFor(() => expect(document.getElementById('_token').value).toBe(FRESH_TOKEN));
         fireEvent.click(screen.getByText('revoke-token'));
         await waitFor(() => expect(lastDelete()).toBeDefined());
+        expect(tokenOf(lastDelete())).toBe(FRESH_TOKEN);
+    });
+
+    it('revokes every token of the user with the token the server returned after the password change', async () => {
+        respondWith((req) => (req.method === 'PUT' && req.url.endsWith('/users/7')) ? {csrf_token: FRESH_TOKEN} : {});
+        render(<EditUserPage {...props}/>);
+
+        fireEvent.click(screen.getByText('set-password'));
+        fireEvent.click(screen.getByText('Save'));
+
+        await waitFor(() => expect(document.getElementById('_token').value).toBe(FRESH_TOKEN));
+        fireEvent.click(screen.getByText('Revoke All Tokens'));
+
+        await waitFor(() => expect(lastDelete()).toBeDefined());
+        expect(lastDelete().url).toBe('/admin/api/v1/users/7/tokens');
         expect(tokenOf(lastDelete())).toBe(FRESH_TOKEN);
     });
 });
