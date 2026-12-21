@@ -792,7 +792,8 @@ final class TokenService extends AbstractService implements ITokenService
                 ];
             }
 
-            $this->access_token_repository->add($access_token_db);
+            // flushed now: the rotation below looks it up (createRefreshToken) in this same transaction
+            $this->access_token_repository->add($access_token_db, true);
 
             //stores brand-new access token hash value on a set by client id...
             $this->cache_service->addMemberSet($client_id . TokenService::ClientAccessTokenPrefixList, $hashed_value);
@@ -1180,7 +1181,6 @@ final class TokenService extends AbstractService implements ITokenService
                 is_null($user_id) ? null : intval($user_id),
                 "Owner of refresh token is not active."
             );
-            $client = $this->client_repository->getClientById($client_id);
 
             // todo: move to a factory
             $refresh_token_db = new RefreshTokenDB;
