@@ -42,7 +42,7 @@
     "league/flysystem": "3.36.0",
     "league/flysystem-aws-s3-v3": "3.35.3",
     "php-opencloud/openstack": "3.17.0",
-    "phpseclib/phpseclib": "^3.0.59",
+    "phpseclib/phpseclib": "^3.0.60",
     "predis/predis": "^3.8",
     "ryangjchandler/laravel-cloudflare-turnstile": "~3.0.3",
     "s-ichikawa/laravel-sendgrid-driver": "^4.0",
