@@ -19,6 +19,7 @@ use Closure;
 use LaravelDoctrine\ORM\Facades\Registry;
 use Doctrine\DBAL\Exception\RetryableException;
 use Exception;
+use Throwable;
 use ErrorException;
 use Utils\Db\ITransactionService;
 /**
@@ -147,11 +148,19 @@ final class DoctrineTransactionService implements ITransactionService
         // A failure goes up to the outermost call, which rolls back and retries the whole unit of work;
         // retrying only the inner part would run it on a new connection, outside the outer transaction,
         // and commit it alone while the outer work is lost.
+        // A caller in between can catch the failure: the transaction is marked rollback only, so the outermost
+        // commit fails (and the unit of work is rolled back) instead of committing the part that ran.
         $em = Registry::getManager($this->manager_name);
         if ($em->isOpen() && $em->getConnection()->isTransactionActive()) {
-            $result = $callback($this);
-            $em->flush();
-            return $result;
+            try {
+                $result = $callback($this);
+                $em->flush();
+                return $result;
+            } catch (Throwable $ex) {
+                Log::warning(sprintf("DoctrineTransactionService::transaction nested transaction failed, marking the outer one rollback only: %s", $ex->getMessage()));
+                $em->getConnection()->setRollbackOnly();
+                throw $ex;
+            }
         }
 
         while (!$done and $retry < self::MaxRetries) {
