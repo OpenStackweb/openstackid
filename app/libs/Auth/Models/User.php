@@ -1931,6 +1931,10 @@ SQL;
         if( $this->active) {
             $this->active = false;
             $this->spam_type = self::SpamTypeSpam;
+            // a lock always forces a new sign-in: a remember me cookie issued before it must not sign the
+            // user in again after the unlock (the cookie lasts 400 days and is only voided if it reaches the
+            // IdP while the account is still locked)
+            $this->remember_token = null;
             Event::dispatch(new UserSpamStateUpdated(
                     $this->getId()
                 )

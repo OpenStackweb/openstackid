@@ -16,10 +16,16 @@ use App\Jobs\AddUserAction;
 use App\Jobs\EmitAuditLogJob;
 use App\Jobs\RevokeUserGrantsOnAdminRequest;
 use App\Jobs\RevokeUserGrantsOnUserLocked;
+use Auth\Repositories\IUserRepository;
 use Auth\User;
+use Illuminate\Cookie\CookieValuePrefix;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Config;
+use Illuminate\Support\Facades\Cookie;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Session;
+use Illuminate\Support\Str;
 use Illuminate\Support\Testing\Fakes\QueueFake;
 use Mockery;
 use LaravelDoctrine\ORM\Facades\EntityManager;
@@ -347,6 +353,40 @@ final class LockUserRevokeTokenTest extends OpenStackIDBaseTestCase
     }
 
     /**
+     * A revocation that runs after the account was unlocked (a delayed job, or a retry) revokes what the
+     * user held when it was locked, not the tokens it got since.
+     */
+    public function testRevocationQueuedByALockDoesNotRevokeTheTokensIssuedAfterTheUnlock(): void
+    {
+        [$locked_access_token] = $this->issueTokens();
+
+        $user_service = app(IUserService::class);
+        $user_service->lockUser($this->user->getId());
+        $job = Queue::pushed(RevokeUserGrantsOnUserLocked::class)->first();
+
+        // created_at has a resolution of one second: the new tokens are born in a later one
+        sleep(1);
+        $user_service->unlockUser($this->user->getId());
+        $this->app['auth']->guard('web')->logout();
+        $this->signIn();
+        // (an access token is enough: the consent given the first time is remembered, and with it
+        // no refresh token is issued again)
+        $response = $this->exchangeCode($this->issueCode());
+        $this->assertResponseStatus(200);
+        $new_access_token = json_decode($response->getContent())->access_token;
+        $this->assertNotEmpty($new_access_token);
+
+        // the worker runs the job now
+        $this->freshRequestContext();
+        $job->handle(app(ITokenService::class));
+
+        $this->introspect($locked_access_token);
+        $this->assertResponseStatus(400);
+        $this->introspect($new_access_token);
+        $this->assertResponseStatus(200);
+    }
+
+    /**
      * If the queue does not take the job (the broker is down) after the lock committed, the revocation runs
      * in the request instead of being lost: the account is not left inactive with its tokens in place.
      */
@@ -412,6 +452,199 @@ final class LockUserRevokeTokenTest extends OpenStackIDBaseTestCase
     private function signIn(): void
     {
         $this->app['auth']->guard('web')->login($this->user);
+    }
+
+    /**
+     * A session opened before the lock stays ended if the account is unlocked before its next request: the
+     * unlock does not bring it back, the user has to sign in again.
+     */
+    public function testSessionOpenedBeforeALockStaysEndedAfterTheUnlock(): void
+    {
+        $this->signIn();
+
+        $user_service = app(IUserService::class);
+        $user_service->lockUser($this->user->getId(), false);
+        $user_service->unlockUser($this->user->getId());
+        $this->assertTrue(app(IUserRepository::class)->getById($this->user->getId())->isActive());
+
+        $this->get('/accounts/user/profile');
+
+        $this->assertRedirectedToAction('UserController@getLogin');
+        $this->assertFalse($this->app['auth']->guard('web')->check());
+    }
+
+    /**
+     * The same on the protocol endpoints that do not go through the auth middleware (OAuth2 authorization):
+     * the pre-lock session does not get a code after the unlock.
+     */
+    public function testSessionOpenedBeforeALockGetsNoAuthorizationCodeAfterTheUnlock(): void
+    {
+        $this->signIn();
+
+        $user_service = app(IUserService::class);
+        $user_service->lockUser($this->user->getId(), false);
+        $user_service->unlockUser($this->user->getId());
+
+        $response = $this->authorize();
+
+        $query = [];
+        parse_str(parse_url($response->getTargetUrl(), PHP_URL_QUERY) ?? '', $query);
+        $this->assertArrayNotHasKey('code', $query);
+        $this->assertFalse($this->app['auth']->guard('web')->check());
+    }
+
+    /**
+     * Deactivating from the edit user page and activating again does the same.
+     */
+    public function testSessionOpenedBeforeADeactivationStaysEndedAfterReactivating(): void
+    {
+        $this->signIn();
+
+        $this->freshRequestContext();
+        $this->put(sprintf('/admin/api/v1/users/%s', $this->user->getId()), ['active' => 0])
+            ->assertResponseStatus(201);
+        DB::table('users')->where('id', $this->user->getId())->update(['active' => 1]);
+        EntityManager::refresh($this->user);
+
+        $this->get('/accounts/user/profile');
+
+        $this->assertRedirectedToAction('UserController@getLogin');
+        $this->assertFalse($this->app['auth']->guard('web')->check());
+    }
+
+    /**
+     * Control: a session opened after the unlock is a new sign in and works.
+     */
+    public function testSessionOpenedAfterTheUnlockReachesTheProfile(): void
+    {
+        $this->signIn();
+
+        $user_service = app(IUserService::class);
+        $user_service->lockUser($this->user->getId(), false);
+        $user_service->unlockUser($this->user->getId());
+
+        $this->app['auth']->guard('web')->logout();
+        $this->signIn();
+        $this->get('/accounts/user/profile');
+
+        $this->assertResponseOk();
+        $this->assertTrue($this->app['auth']->guard('web')->check());
+    }
+
+    /**
+     * Signs the user in with "remember me", the way the sign in page does, and leaves only the cookie: the
+     * session expires.
+     * @return array [name of the cookie, its value as the browser sends it]
+     */
+    private function rememberMeCookieAndDropTheSession(): array
+    {
+        app(IAuthService::class)->loginUser($this->user, true);
+        $name = Auth::guard('web')->getRecallerName();
+        $value = null;
+        foreach (Cookie::getQueuedCookies() as $cookie)
+            if ($cookie->getName() === $name) $value = $cookie->getValue();
+        $this->assertNotEmpty($value, 'precondition: the remember me cookie is set');
+        $this->assertNotEmpty($this->user->getRememberToken(), 'precondition: the user has a remember me token');
+
+        // the session expires: a new, empty one, only the cookie is left
+        Session::save();
+        Session::setId(Str::random(40));
+        Session::start();
+        Session::flush();
+        Auth::forgetGuards();
+
+        return [$name, encrypt(CookieValuePrefix::create($name, app('encrypter')->getKey()) . $value, false)];
+    }
+
+    private function getProfileWithOnlyTheCookie(string $name, string $value)
+    {
+        return $this->call('GET', '/accounts/user/profile', [], [$name => $value]);
+    }
+
+    /**
+     * Control of the tests below: the cookie they build does sign the user in when nothing locked the account.
+     */
+    public function testRememberMeCookieSignsTheUserIn(): void
+    {
+        [$name, $value] = $this->rememberMeCookieAndDropTheSession();
+
+        $this->getProfileWithOnlyTheCookie($name, $value);
+
+        $this->assertResponseOk();
+        $this->assertTrue(Auth::viaRemember());
+    }
+
+    /**
+     * A remember me cookie issued before a lock does not sign the user in after the unlock, even if the
+     * session was dropped and the cookie was never presented while the account was locked.
+     */
+    public function testRememberMeCookieFromBeforeALockDoesNotSignInAfterTheUnlock(): void
+    {
+        [$name, $value] = $this->rememberMeCookieAndDropTheSession();
+
+        $user_service = app(IUserService::class);
+        $user_service->lockUser($this->user->getId(), false);
+        $user_service->unlockUser($this->user->getId());
+        $this->assertTrue(app(IUserRepository::class)->getById($this->user->getId())->isActive());
+
+        $this->getProfileWithOnlyTheCookie($name, $value);
+
+        $this->assertRedirectedToAction('UserController@getLogin');
+        $this->assertFalse(Auth::viaRemember());
+        $this->assertFalse(Auth::guard('web')->check());
+    }
+
+    /**
+     * The three ways of deactivating a user void its remember me token: the administrative lock, the
+     * automatic one (lockUser without revoking tokens) and unchecking Active on the edit user page.
+     */
+    public function testEveryDeactivationVoidsTheRememberMeToken(): void
+    {
+        $user_service = app(IUserService::class);
+        $user_id = $this->user->getId();
+
+        foreach (['administrative lock' => fn() => $user_service->lockUser($user_id),
+                  'automatic lock'      => fn() => $user_service->lockUser($user_id, false),
+                  'unchecking Active'   => function () use ($user_id) {
+                      $this->freshRequestContext();
+                      $this->put(sprintf('/admin/api/v1/users/%s', $user_id), ['active' => 0])->assertResponseStatus(201);
+                  }] as $way => $deactivate) {
+            $this->user->setRememberToken('a-remember-token');
+            EntityManager::flush();
+            $this->assertNotEmpty(DB::table('users')->where('id', $user_id)->value('remember_token'), "precondition for $way");
+
+            $deactivate();
+
+            $this->assertEmpty(DB::table('users')->where('id', $user_id)->value('remember_token'), "$way must void the remember me token");
+
+            // unlocked, and signed in again: the session of before the lock is over
+            DB::table('users')->where('id', $user_id)->update(['active' => 1]);
+            EntityManager::refresh($this->user);
+            $this->signIn();
+        }
+    }
+
+    /**
+     * After the unlock the user signs in again, with and without remember me.
+     */
+    public function testSigningInAfterTheUnlockWorksWithAndWithoutRememberMe(): void
+    {
+        $user_service = app(IUserService::class);
+        $user_service->lockUser($this->user->getId(), false);
+        $user_service->unlockUser($this->user->getId());
+
+        // without remember me
+        $this->app['auth']->guard('web')->logout();
+        app(IAuthService::class)->loginUser($this->user, false);
+        $this->get('/accounts/user/profile');
+        $this->assertResponseOk();
+
+        // with remember me: a new token, and a cookie that works
+        $this->app['auth']->guard('web')->logout();
+        [$name, $value] = $this->rememberMeCookieAndDropTheSession();
+        $this->getProfileWithOnlyTheCookie($name, $value);
+        $this->assertResponseOk();
+        $this->assertTrue(Auth::viaRemember());
     }
 
     /**

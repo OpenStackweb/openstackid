@@ -1443,7 +1443,7 @@ final class TokenService extends AbstractService implements ITokenService
      * @return void
      * @throws Exception
      */
-    public function revokeUsersToken(int $user_id, ?string $client_id = null): void
+    public function revokeUsersToken(int $user_id, ?string $client_id = null, ?\DateTimeInterface $issued_before = null): void
     {
         Log::debug
         (
@@ -1458,8 +1458,9 @@ final class TokenService extends AbstractService implements ITokenService
         // one transaction under the lock of the user (see IUserRepository::getByIdForUpdate): an issuance for
         // the user running now (a refresh, with its rotated refresh token, or a code exchange) commits before
         // the tokens are read, so they are all found; one that starts now waits and then sees its refresh token
-        // void (or the owner inactive, after a lock)
-        $this->tx_service->transaction(function () use ($user_id, $client_id) {
+        // void (or the owner inactive, after a lock). The cutoff of a lock is applied under that lock too: a token
+        // created after it was not there when the account was locked, and is not revoked by a late run of the job
+        $this->tx_service->transaction(function () use ($user_id, $client_id, $issued_before) {
 
             $user = $this->user_repository->getByIdForUpdate($user_id);
             if (is_null($user))
@@ -1467,6 +1468,11 @@ final class TokenService extends AbstractService implements ITokenService
 
             // read from the DB, not from the collections of the user, which can be loaded since before
             foreach ($this->refresh_token_repository->getAllNotVoidByOwnerId($user_id) as $refreshToken) {
+
+                if ($this->wasIssuedAfter($refreshToken, $issued_before)) {
+                    Log::debug(sprintf("TokenService::revokeUsersToken refresh token %s was issued after the cutoff, skipping", $refreshToken->getId()));
+                    continue;
+                }
 
                 if (!empty($client_id) && $refreshToken->hasClient() && $refreshToken->getClient()->getClientId() != $client_id) {
                     Log::debug
@@ -1497,6 +1503,11 @@ final class TokenService extends AbstractService implements ITokenService
             // the access tokens left (the ones of the refresh tokens above are gone already)
             foreach ($this->access_token_repository->getAllByOwnerId($user_id) as $accessToken) {
 
+                if ($this->wasIssuedAfter($accessToken, $issued_before)) {
+                    Log::debug(sprintf("TokenService::revokeUsersToken access token %s was issued after the cutoff, skipping", $accessToken->getId()));
+                    continue;
+                }
+
                 if (!empty($client_id) && $accessToken->hasClient() && $accessToken->getClient()->getClientId() != $client_id) {
                     Log::debug
                     (
@@ -1523,6 +1534,18 @@ final class TokenService extends AbstractService implements ITokenService
                 $this->revokeAccessToken($accessToken->getValue(), true, $user);
             }
         });
+    }
+
+    /**
+     * @param \App\Models\Utils\BaseEntity $token
+     * @param \DateTimeInterface|null $issued_before
+     * @return bool whether the token was created after the cutoff
+     */
+    private function wasIssuedAfter($token, ?\DateTimeInterface $issued_before): bool
+    {
+        if (is_null($issued_before)) return false;
+        $created_at = $token->getCreatedAt();
+        return !is_null($created_at) && $created_at > $issued_before;
     }
 
     /**
