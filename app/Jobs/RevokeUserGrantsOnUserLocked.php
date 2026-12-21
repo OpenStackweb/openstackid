@@ -29,6 +29,8 @@ class RevokeUserGrantsOnUserLocked extends RevokeUserGrants
      */
     public function __construct(User $user, ?int $actor_id = null)
     {
-        parent::__construct($user, null, self::REASON, $actor_id);
+        // built when the lock is committed: it covers the grants the user holds now, not the ones it
+        // gets if the account is unlocked before the job runs (or a retry of it)
+        parent::__construct($user, null, self::REASON, $actor_id, new \DateTimeImmutable('now', new \DateTimeZone('UTC')));
     }
 }
