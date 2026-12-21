@@ -23,11 +23,14 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Session;
 use LaravelDoctrine\ORM\Facades\EntityManager;
 use Mockery;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Models\OAuth2\AccessToken as AccessTokenDB;
+use Models\OAuth2\Client;
 use Models\OAuth2\RefreshToken as RefreshTokenDB;
 use OAuth2\Exceptions\InvalidGrantTypeException;
 use OAuth2\Exceptions\RevokedAccessTokenException;
 use OAuth2\OAuth2Protocol;
+use OAuth2\Repositories\IClientRepository;
 use OAuth2\Services\ITokenService;
 use Services\OAuth2\TokenService;
 use ReflectionProperty;
@@ -291,6 +294,51 @@ final class TokenRevocationRaceTest extends OpenStackIDBaseTestCase
         $response = $this->refresh($former_refresh_token);
         $this->assertResponseStatus(400);
         $this->assertEquals(OAuth2Protocol::OAuth2Protocol_Error_InvalidGrant, json_decode($response->getContent())->error);
+    }
+
+    public static function clientRefreshTokenLifetimeProvider(): array
+    {
+        return ['never expires' => [0], 'one hour' => [3600]];
+    }
+
+    /**
+     * A client with its own refresh token lifetime resolves it without reading the server configuration, so
+     * nothing flushes the access token of the refresh before the rotation looks it up in the same transaction:
+     * the refresh must flush it itself.
+     */
+    #[DataProvider('clientRefreshTokenLifetimeProvider')]
+    public function testRotationOfAClientWithItsOwnRefreshTokenLifetime(int $lifetime): void
+    {
+        [, $former_refresh_token] = $this->issueTokens();
+
+        $client_repository = app(IClientRepository::class);
+        $client = EntityManager::getRepository(Client::class)->findOneBy(['client_id' => self::ClientId]);
+        $client->setRefreshTokenLifetime($lifetime);
+        EntityManager::flush();
+        $client_repository->evictClientByIdCache(self::ClientId);
+
+        try {
+            $response = $this->refresh($former_refresh_token);
+            $this->assertResponseStatus(200);
+            $content = json_decode($response->getContent());
+            $this->assertNotEmpty($content->refresh_token);
+
+            $new = DB::table('oauth2_refresh_token')->where('value', hash('sha256', $content->refresh_token))->first();
+            $this->assertNotNull($new);
+            $this->assertEquals($lifetime, intval($new->lifetime));
+            $this->assertEquals(0, $new->void);
+            $this->assertEquals(
+                1,
+                DB::table('oauth2_refresh_token')->where('value', hash('sha256', $former_refresh_token))->value('void')
+            );
+            $this->assertEquals(
+                $new->id,
+                DB::table('oauth2_access_token')->where('value', hash('sha256', $content->access_token))->value('refresh_token_id')
+            );
+        } finally {
+            DB::table('oauth2_client')->where('client_id', self::ClientId)->update(['refresh_token_lifetime' => null]);
+            $client_repository->evictClientByIdCache(self::ClientId);
+        }
     }
 
     /**
