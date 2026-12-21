@@ -617,8 +617,10 @@ final class TokenRevocationRaceTest extends OpenStackIDBaseTestCase
                 $hashed_value = hash('sha256', uniqid('revoked', true));
                 $token_service->markAccessTokenAsRevoked($hashed_value);
                 $ttl = $cache->ttl('access.token:revoked:' . $hashed_value);
+                // the literal is the minimum the server configuration form promises (min="600"), not the constant
+                // under test: a lowered floor must fail here
                 $this->assertGreaterThan(
-                    TokenService::MinAccessTokenRevokedMarkLifetime - 10,
+                    590,
                     $ttl,
                     sprintf('configured lifetime %d left a mark that expires in %d seconds', $configured, $ttl)
                 );
