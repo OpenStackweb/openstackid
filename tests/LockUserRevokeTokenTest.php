@@ -25,6 +25,7 @@ use OpenId\OpenIdProtocol;
 use OAuth2\OAuth2Protocol;
 use OAuth2\Services\ITokenService;
 use OpenId\Services\IUserService;
+use Services\SecurityPolicies\LockUserCounterMeasure;
 use Utils\Services\IAuthService;
 use Utils\Services\UtilsServiceCatalog;
 
@@ -303,14 +304,49 @@ final class LockUserRevokeTokenTest extends OpenStackIDBaseTestCase
     }
 
     /**
-     * The lock caused by failed login attempts must not sign the user out of every application.
+     * The lock caused by failed login attempts does not revoke the tokens the user already holds: they stay
+     * valid until they expire. It does not let the user get new ones: the refresh token grant rejects the
+     * now inactive owner. Driven through LockUserCounterMeasure (the real path of the automatic lock), so
+     * this fails if the counter measure starts revoking.
      */
     public function testAutomaticLockDoesNotScheduleTokensRevocation(): void
     {
-        app(IUserService::class)->lockUser($this->user->getId(), false);
+        [$access_token, $refresh_token] = $this->issueTokens();
+
+        $max_attempts = intval(app(UtilsServiceCatalog::ServerConfigurationService)->getConfigValue('MaxFailed.Login.Attempts'));
+        $this->assertGreaterThan(0, $max_attempts);
+
+        $this->user->setLoginFailedAttempt(0);
+        EntityManager::flush();
+
+        // the failed attempts up to the threshold only count: the user is still active
+        $counter_measure = app(LockUserCounterMeasure::class);
+        for ($i = 0; $i < $max_attempts; $i++)
+            $counter_measure->trigger(['user_id' => $this->user->getId()]);
+
+        EntityManager::refresh($this->user);
+        $this->assertTrue($this->user->isActive());
+
+        // the next failed attempt past the threshold locks the user
+        $counter_measure->trigger(['user_id' => $this->user->getId()]);
         app()->terminate();
 
+        EntityManager::refresh($this->user);
+        $this->assertFalse($this->user->isActive());
+
         Queue::assertNotPushed(RevokeUserGrantsOnUserLocked::class);
+
+        // the access token issued before the lock is still valid
+        $this->freshRequestContext();
+        $this->introspect($access_token);
+        $this->assertResponseStatus(200);
+
+        // but no new token can be minted from the refresh token
+        $response = $this->refresh($refresh_token);
+        $this->assertResponseStatus(400);
+        $content = json_decode($response->getContent());
+        $this->assertEquals(OAuth2Protocol::OAuth2Protocol_Error_InvalidGrant, $content->error);
+        $this->assertStringContainsString('is not active', $content->error_description);
     }
 
     public function testAdministrativeLockSchedulesTokensRevocation(): void
