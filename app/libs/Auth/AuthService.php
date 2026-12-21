@@ -155,12 +155,12 @@ final class AuthService extends AbstractService implements IAuthService
             return false;
 
         $current_user = $this->getCurrentUser();
-        if (is_null($current_user) || !$current_user->isActive()) {
+        if (is_null($current_user) || $this->isSessionOfLockedUser($current_user)) {
             Log::warning
             (
                 sprintf
                 (
-                    "AuthService::isUserLogged current user %s is not active, ending the session",
+                    "AuthService::isUserLogged current user %s is not active, or was locked after this session was opened, ending the session",
                     is_null($current_user) ? 'N/A' : $current_user->getId()
                 )
             );
@@ -169,6 +169,25 @@ final class AuthService extends AbstractService implements IAuthService
         }
 
         return true;
+    }
+
+    /**
+     * Whether the session of the user has to end: the account is inactive (locked), or it was locked after
+     * this session was opened (and unlocked since).
+     * @param User $user
+     * @return bool
+     */
+    public function isSessionOfLockedUser(User $user): bool
+    {
+        if (!$user->isActive())
+            return true;
+
+        return UserSessionsInvalidation::isInvalidated
+        (
+            $this->cache_service,
+            $user->getId(),
+            Session::get(UserSessionsInvalidation::SessionStartedAtKey)
+        );
     }
 
     /**
@@ -790,7 +809,7 @@ final class AuthService extends AbstractService implements IAuthService
 
     private static function userLogoutKey(int $user_id): string
     {
-        return 'user.logged_out_at.' . $user_id;
+        return UserSessionsInvalidation::loggedOutAtKey($user_id);
     }
 
     /**
@@ -893,6 +912,11 @@ final class AuthService extends AbstractService implements IAuthService
     public function getUserById(int $id): ?User
     {
         return $this->user_repository->getByIdWithGroups($id);
+    }
+
+    public function getUserByIdForUpdate(int $id): ?User
+    {
+        return $this->user_repository->getByIdForUpdate($id);
     }
 
     /**
