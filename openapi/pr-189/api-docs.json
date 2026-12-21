@@ -480,6 +480,44 @@
                     "412": {
                         "description": "Validation Failed"
                     },
+                    "429": {
+                        "description": "Too many failed current_password confirmations (password_confirm limit); see Retry-After",
+                        "headers": {
+                            "Retry-After": {
+                                "description": "Seconds until the lockout ends",
+                                "schema": {
+                                    "type": "integer"
+                                }
+                            },
+                            "X-RateLimit-Limit": {
+                                "description": "Failed attempts allowed per window",
+                                "schema": {
+                                    "type": "integer"
+                                }
+                            },
+                            "X-RateLimit-Remaining": {
+                                "description": "Always 0 when throttled",
+                                "schema": {
+                                    "type": "integer"
+                                }
+                            }
+                        },
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "properties": {
+                                        "error_code": {
+                                            "type": "string"
+                                        },
+                                        "error_message": {
+                                            "type": "string"
+                                        }
+                                    },
+                                    "type": "object"
+                                }
+                            }
+                        }
+                    },
                     "500": {
                         "description": "Server Error"
                     }
@@ -614,6 +652,44 @@
                     },
                     "412": {
                         "description": "Validation Failed"
+                    },
+                    "429": {
+                        "description": "Too many failed current_password confirmations (password_confirm limit); see Retry-After",
+                        "headers": {
+                            "Retry-After": {
+                                "description": "Seconds until the lockout ends",
+                                "schema": {
+                                    "type": "integer"
+                                }
+                            },
+                            "X-RateLimit-Limit": {
+                                "description": "Failed attempts allowed per window",
+                                "schema": {
+                                    "type": "integer"
+                                }
+                            },
+                            "X-RateLimit-Remaining": {
+                                "description": "Always 0 when throttled",
+                                "schema": {
+                                    "type": "integer"
+                                }
+                            }
+                        },
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "properties": {
+                                        "error_code": {
+                                            "type": "string"
+                                        },
+                                        "error_message": {
+                                            "type": "string"
+                                        }
+                                    },
+                                    "type": "object"
+                                }
+                            }
+                        }
                     },
                     "500": {
                         "description": "Server Error"
