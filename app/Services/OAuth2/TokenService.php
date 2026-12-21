@@ -1659,7 +1659,11 @@ final class TokenService extends AbstractService implements ITokenService
             Log::debug(sprintf("TokenService::invalidateRefreshToken value %s is_hashed %b", $value, $is_hashed));
             $hashed_value = !$is_hashed ? Hash::compute('sha256', $value) : $value;
             // under the row lock the refresh token grant takes: a refresh of this token running now commits
-            // before it is voided, so the access tokens it issued are found and revoked afterwards
+            // before it is voided. When the client does not rotate, the access tokens that refresh issued are
+            // linked to this token, so they are found and revoked afterwards. Limit: with the rotate refresh
+            // token policy the refresh moves its new access token to the new refresh token, and nothing links
+            // that one to this token, so it (and its access token) stay valid: the same result as revoking an
+            // already rotated token (revoking the tokens of the user or of the client does cover it)
             $refresh_token = $this->refresh_token_repository->getByValueForUpdate($hashed_value);
             if (is_null($refresh_token)) {
                 Log::debug(sprintf("TokenService::invalidateRefreshToken refresh token %s not found", $value));
@@ -1678,7 +1682,11 @@ final class TokenService extends AbstractService implements ITokenService
     }
 
     /**
-     * Revokes a give refresh token and all related access tokens
+     * Revokes a give refresh token and all related access tokens.
+     * It does not follow a rotation: with the rotate refresh token policy the refresh token that replaced this
+     * one (and its access tokens) stays valid, also when the refresh was running while this revocation waited
+     * for it (see invalidateRefreshToken). Voiding the whole family needs the new refresh token to reference
+     * the one it replaced.
      * @param $value
      * @param bool $is_hashed
      * @param User $current_user
