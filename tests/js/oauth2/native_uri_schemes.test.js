@@ -1,4 +1,4 @@
-import {isDisallowedNativeUriScheme, isValidNativeUri} from "./native_uri_schemes";
+import {isDisallowedNativeUriScheme, isValidNativeUri} from "oauth2/profile/edit_client/components/native_uri_schemes";
 
 // the module reads the backend-injected policy at call time (see edit-client.blade.php);
 // mirror a representative subset of IClient::DISALLOWED_NATIVE_URI_SCHEMES / NATIVE_LOOPBACK_HOSTS
