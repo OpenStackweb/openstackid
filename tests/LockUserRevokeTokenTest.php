@@ -15,6 +15,7 @@
 use App\Jobs\AddUserAction;
 use App\Jobs\RevokeUserGrantsOnAdminRequest;
 use App\Jobs\RevokeUserGrantsOnUserLocked;
+use Auth\Group;
 use Auth\User;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Queue;
@@ -497,20 +498,41 @@ final class LockUserRevokeTokenTest extends OpenStackIDBaseTestCase
     }
 
     /**
-     * /users/me updates the profile but ignores active and email_verified.
+     * /users/me updates the profile but ignores active, email_verified and groups.
+     * The user is active (and a server admin) so the request reaches updateMe: the auth middleware
+     * would end the session of a locked user before the controller runs.
      */
     public function testUserCannotChangeItsAdminFieldsThroughMe(): void
     {
         $this->assertTrue($this->user->isActive());
         $this->assertTrue($this->user->isEmailVerified());
 
-        $this->put('/admin/api/v1/users/me', ['active' => 0, 'email_verified' => 0, 'first_name' => 'Renamed'])
-            ->assertResponseStatus(201);
+        $group_ids = fn() => array_map(fn($g) => $g->getId(), $this->user->getGroups()->toArray());
+        $current_groups = $group_ids();
+        $this->assertNotEmpty($current_groups);
+
+        // a group the user does not belong to: if the groups were applied, the user would join it
+        $other_group = null;
+        foreach (EntityManager::getRepository(Group::class)->findAll() as $group) {
+            if (!in_array($group->getId(), $current_groups)) {
+                $other_group = $group;
+                break;
+            }
+        }
+        $this->assertNotNull($other_group, 'the seeder must provide a group the user does not belong to');
+
+        $this->put('/admin/api/v1/users/me', [
+            'active'         => 0,
+            'email_verified' => 0,
+            'groups'         => array_merge($current_groups, [$other_group->getId()]),
+            'first_name'     => 'Renamed',
+        ])->assertResponseStatus(201);
 
         EntityManager::refresh($this->user);
         $this->assertEquals('Renamed', $this->user->getFirstName());
         $this->assertTrue($this->user->isActive());
         $this->assertTrue($this->user->isEmailVerified());
+        $this->assertEqualsCanonicalizing($current_groups, $group_ids());
     }
 
     // -------------------------------------------------------------------------
