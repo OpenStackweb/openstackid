@@ -138,9 +138,10 @@ final class TokenRevocationConcurrencyTest extends OpenStackIDBaseTestCase
     /**
      * @param array $token_request parameters of the token endpoint request of the issuance
      * @param string $revocation step of the revocation
+     * @param array $revocation_args arguments of the step of the revocation, besides the user id
      * @return array [outcome of the issuance, outcome of the revocation]
      */
-    private function revokeWhileAnIssuanceIsRunning(array $token_request, string $revocation): array
+    private function revokeWhileAnIssuanceIsRunning(array $token_request, string $revocation, array $revocation_args = []): array
     {
         $client_row = $this->holdTheClientRow();
 
@@ -154,13 +155,14 @@ final class TokenRevocationConcurrencyTest extends OpenStackIDBaseTestCase
             'the issuance did not reach the insert of the access token'
         );
 
-        $revoke = $this->startStep($revocation, ['user_id' => $this->user->getId()]);
-        // the revocation either finishes on its own or waits for the lock of the user the issuance holds. Releasing
+        $revoke = $this->startStep($revocation, array_merge(['user_id' => $this->user->getId()], $revocation_args));
+        // the revocation either finishes on its own or waits for the lock the issuance holds (the one of the user, or
+        // the one of the refresh token). Releasing
         // the issuance before either happened would let the revocation run after it, and the scenario would pass
         // without having exercised the race
         $this->assertTrue(
             $this->waitUntil(fn() => !$this->isRunning($revoke) || $this->runningStatements('FOR UPDATE') >= 1, 30),
-            'the revocation neither finished nor reached the lock of the user'
+            'the revocation neither finished nor reached a row lock held by the issuance (the one of the user or of the refresh token)'
         );
 
         $client_row->commit();
@@ -207,6 +209,48 @@ final class TokenRevocationConcurrencyTest extends OpenStackIDBaseTestCase
 
         $this->assertEquals('done', $revocation['status'], json_encode($revocation));
         $this->assertContains($issuance['status'], [200, 400], json_encode($issuance));
+        $this->assertTheUserHoldsNoValidToken($issuance);
+    }
+
+    /**
+     * revokeRefreshToken takes no lock of the user: what serializes it with a refresh of the same (not rotated)
+     * refresh token is the row lock of the refresh token, taken by the refresh grant and by invalidateRefreshToken.
+     *  - without the one of the grant the revocation voids the token and looks for its access tokens while the
+     *    refresh has not stored its own yet, and the access token the refresh issues stays valid (final assertions)
+     *  - without the one of invalidateRefreshToken the revocation does not queue at its SELECT ... FOR UPDATE
+     *    (the synchronization point of the scenario). The end state would still be right here, because the
+     *    UPDATE that voids the token waits for the same row, but the revocation would have read the token before
+     *    the refresh committed
+     */
+    public function testRefreshRunningWhileItsRefreshTokenIsRevoked(): void
+    {
+        // the scenario is the one of a client that does not rotate its refresh tokens (the seeded one does)
+        $client = DB::table('oauth2_client')->where('client_id', self::ClientId);
+        $rotates = $client->value('rotate_refresh_token');
+        $client->update(['rotate_refresh_token' => 0]);
+
+        try {
+            [, $refresh_token] = $this->issueTokens();
+
+            [$issuance, $revocation] = $this->revokeWhileAnIssuanceIsRunning([
+                'grant_type'    => OAuth2Protocol::OAuth2Protocol_GrantType_RefreshToken,
+                'refresh_token' => $refresh_token,
+            ], 'revoke_refresh_token', ['refresh_token' => $refresh_token]);
+        } finally {
+            DB::table('oauth2_client')->where('client_id', self::ClientId)->update(['rotate_refresh_token' => $rotates]);
+        }
+
+        $this->assertEquals('done', $revocation['status'], json_encode($revocation));
+        $this->assertTrue($revocation['revoked'], 'the revocation answered success: ' . json_encode($revocation));
+        // the refresh took the lock of the refresh token first: it commits, and the revocation that waited for it
+        // finds the access token it issued
+        $this->assertEquals(200, $issuance['status'], json_encode($issuance));
+        $this->assertNotEmpty($issuance['body']['access_token'] ?? null, json_encode($issuance));
+        $this->assertEquals(
+            1,
+            DB::table('oauth2_refresh_token')->where('user_id', $this->user->getId())->where('void', 1)->count(),
+            'the refresh token was not voided'
+        );
         $this->assertTheUserHoldsNoValidToken($issuance);
     }
 

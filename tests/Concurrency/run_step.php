@@ -22,6 +22,7 @@
  *  token_endpoint  {"params": {...}, "client_id": "...", "client_secret": "..."}  POST /oauth2/token
  *  introspect      {"token": "...", "client_id": "...", "client_secret": "..."}  POST /oauth2/token/introspection
  *  revoke_all      {"user_id": 1}                                                  ITokenService::revokeUsersToken
+ *  revoke_refresh_token {"refresh_token": "..."}   ITokenService::revokeRefreshToken (takes no lock of the user)
  *  lock_and_revoke {"user_id": 1}         IUserService::lockUser, then the revocation the lock schedules
  */
 
@@ -60,6 +61,10 @@ try {
         case 'revoke_all':
             $app->make(ITokenService::class)->revokeUsersToken(intval($args['user_id']));
             $result = ['status' => 'done'];
+            break;
+        case 'revoke_refresh_token':
+            $revoked = $app->make(ITokenService::class)->revokeRefreshToken($args['refresh_token']);
+            $result = ['status' => 'done', 'revoked' => $revoked];
             break;
         case 'lock_and_revoke':
             // lockUser schedules the revocation after the response; here it runs right after the lock commits
