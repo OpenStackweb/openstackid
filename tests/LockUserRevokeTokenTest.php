@@ -165,7 +165,6 @@ final class LockUserRevokeTokenTest extends OpenStackIDBaseTestCase
      */
     private function runRevokeJob(): void
     {
-        app()->terminate();
         Queue::assertPushed(RevokeUserGrantsOnUserLocked::class);
         $job = Queue::pushed(RevokeUserGrantsOnUserLocked::class)->first();
         // a worker runs the job on a fresh entity manager: drop the user's tokens collection
@@ -299,7 +298,6 @@ final class LockUserRevokeTokenTest extends OpenStackIDBaseTestCase
     {
         $this->put(sprintf('/admin/api/v1/users/%s', $this->user->getId()), ['active' => 1, 'first_name' => 'Sebastian'])
             ->assertResponseStatus(201);
-        app()->terminate();
 
         Queue::assertNotPushed(RevokeUserGrantsOnUserLocked::class);
     }
@@ -330,7 +328,6 @@ final class LockUserRevokeTokenTest extends OpenStackIDBaseTestCase
 
         // the next failed attempt past the threshold locks the user
         $counter_measure->trigger(['user_id' => $this->user->getId()]);
-        app()->terminate();
 
         EntityManager::refresh($this->user);
         $this->assertFalse($this->user->isActive());
@@ -353,7 +350,6 @@ final class LockUserRevokeTokenTest extends OpenStackIDBaseTestCase
     public function testAdministrativeLockSchedulesTokensRevocation(): void
     {
         app(IUserService::class)->lockUser($this->user->getId());
-        app()->terminate();
 
         Queue::assertPushed(RevokeUserGrantsOnUserLocked::class);
     }
