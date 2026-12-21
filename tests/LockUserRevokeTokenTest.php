@@ -16,8 +16,10 @@ use App\Jobs\AddUserAction;
 use App\Jobs\RevokeUserGrantsOnAdminRequest;
 use App\Jobs\RevokeUserGrantsOnUserLocked;
 use Auth\Group;
+use Auth\Repositories\IUserRepository;
 use Auth\User;
 use Illuminate\Support\Facades\Config;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Session;
 use LaravelDoctrine\ORM\Facades\EntityManager;
@@ -201,6 +203,27 @@ final class LockUserRevokeTokenTest extends OpenStackIDBaseTestCase
         $content = json_decode($response->getContent());
         $this->assertEquals(OAuth2Protocol::OAuth2Protocol_Error_InvalidGrant, $content->error);
         $this->assertStringContainsString('is not active', $content->error_description);
+        // the error reaches the client and the logs: it must not echo the credential
+        $this->assertStringNotContainsString($refresh_token, $content->error_description);
+    }
+
+    /**
+     * The owner of the refresh token is checked against the committed state of the account, not against the
+     * entity a previous read left in the entity manager: a lock committed by another process after that read
+     * is not missed (the owner row is read under lock, see TokenService::createAccessTokenFromRefreshToken).
+     */
+    public function testRefreshTokenGrantSeesALockCommittedAfterTheOwnerWasLoaded(): void
+    {
+        [, $refresh_token] = $this->issueTokens();
+
+        // the owner is loaded as active ...
+        $this->assertTrue(app(IAuthService::class)->getUserById($this->user->getId())->isActive());
+        // ... and another process locks the account
+        DB::table('users')->where('id', $this->user->getId())->update(['active' => 0]);
+
+        $response = $this->refresh($refresh_token);
+        $this->assertResponseStatus(400);
+        $this->assertEquals(OAuth2Protocol::OAuth2Protocol_Error_InvalidGrant, json_decode($response->getContent())->error);
     }
 
     // -------------------------------------------------------------------------
@@ -219,7 +242,80 @@ final class LockUserRevokeTokenTest extends OpenStackIDBaseTestCase
         $this->asClientOnly();
         $response = $this->exchangeCode($code);
         $this->assertResponseStatus(400);
-        $this->assertEquals(OAuth2Protocol::OAuth2Protocol_Error_InvalidGrant, json_decode($response->getContent())->error);
+        $content = json_decode($response->getContent());
+        $this->assertEquals(OAuth2Protocol::OAuth2Protocol_Error_InvalidGrant, $content->error);
+        // the error reaches the client and the logs: it must not echo the authorization code
+        $this->assertStringNotContainsString($code, $content->error_description);
+    }
+
+    /**
+     * Same as above, for a lock committed by another process after the owner was loaded as active: the
+     * exchange reads the owner row under lock (TokenService::createAccessToken).
+     */
+    public function testAuthorizationCodeExchangeSeesALockCommittedAfterTheOwnerWasLoaded(): void
+    {
+        $code = $this->issueCode();
+
+        $this->assertTrue(app(IAuthService::class)->getUserById($this->user->getId())->isActive());
+        DB::table('users')->where('id', $this->user->getId())->update(['active' => 0]);
+
+        $this->asClientOnly();
+        $response = $this->exchangeCode($code);
+        $this->assertResponseStatus(400);
+        $content = json_decode($response->getContent());
+        $this->assertEquals(OAuth2Protocol::OAuth2Protocol_Error_InvalidGrant, $content->error);
+        // here the rejection is the one of TokenService::createAccessToken: it must not echo the code either
+        $this->assertStringNotContainsString($code, $content->error_description);
+    }
+
+    /**
+     * Runs the authorization endpoint of the hybrid flow (response_type "code id_token") for the current user
+     * and returns the code of the redirect.
+     */
+    private function issueHybridCode(): string
+    {
+        Session::put("openid.authorization.response", IAuthService::AuthorizationResponse_AllowOnce);
+
+        $response = $this->action("POST", "OAuth2\\OAuth2ProviderController@auth", [
+            OAuth2Protocol::OAuth2Protocol_ClientId     => self::ClientId,
+            OAuth2Protocol::OAuth2Protocol_RedirectUri  => 'https://www.test.com/oauth2',
+            OAuth2Protocol::OAuth2Protocol_ResponseType => 'code id_token',
+            OAuth2Protocol::OAuth2Protocol_Scope        => 'openid profile email',
+            OAuth2Protocol::OAuth2Protocol_Nonce        => 'n-0S6_WzA2Mj',
+        ], [], [], []);
+
+        $url = $response->getTargetUrl();
+        $out = [];
+        parse_str(parse_url($url, PHP_URL_FRAGMENT) ?: (parse_url($url, PHP_URL_QUERY) ?? ''), $out);
+        $this->assertNotEmpty($out['code'] ?? null, 'the hybrid flow returns a code, got ' . $url);
+        return $out['code'];
+    }
+
+    /**
+     * The exchange of a "code id_token" code issues an id_token and no access token, so it never reaches the
+     * owner check of the access token: a code issued before the lock must not give an id_token either.
+     */
+    public function testHybridCodeIssuedBeforeLockGetsNoIdToken(): void
+    {
+        // control: the exchange of a hybrid code gives an id_token to an active user
+        $this->asClientOnly();
+        $this->be($this->user, 'web');
+        $response = $this->exchangeCode($this->issueHybridCode());
+        $this->assertResponseStatus(200);
+        $this->assertNotEmpty(json_decode($response->getContent())->id_token ?? null);
+
+        $this->be($this->user, 'web');
+        $code = $this->issueHybridCode();
+
+        app(IUserService::class)->lockUser($this->user->getId(), false);
+
+        $this->asClientOnly();
+        $response = $this->exchangeCode($code);
+        $this->assertResponseStatus(400);
+        $content = json_decode($response->getContent());
+        $this->assertEquals(OAuth2Protocol::OAuth2Protocol_Error_InvalidGrant, $content->error);
+        $this->assertObjectNotHasProperty('id_token', $content);
+        $this->assertStringNotContainsString($code, $content->error_description);
     }
 
     /**
@@ -388,6 +484,91 @@ final class LockUserRevokeTokenTest extends OpenStackIDBaseTestCase
 
         $this->assertRedirectedToAction('UserController@getLogin');
         $this->assertFalse($this->app['auth']->guard('web')->check());
+    }
+
+    /**
+     * Signs the user in the way the application does (the Login event stamps the session).
+     */
+    private function signIn(): void
+    {
+        $this->app['auth']->guard('web')->login($this->user);
+    }
+
+    /**
+     * A session opened before the lock stays ended if the account is unlocked before its next request: the
+     * unlock does not bring it back, the user has to sign in again.
+     */
+    public function testSessionOpenedBeforeALockStaysEndedAfterTheUnlock(): void
+    {
+        $this->signIn();
+
+        $user_service = app(IUserService::class);
+        $user_service->lockUser($this->user->getId(), false);
+        $user_service->unlockUser($this->user->getId());
+        $this->assertTrue(app(IUserRepository::class)->getById($this->user->getId())->isActive());
+
+        $this->get('/accounts/user/profile');
+
+        $this->assertRedirectedToAction('UserController@getLogin');
+        $this->assertFalse($this->app['auth']->guard('web')->check());
+    }
+
+    /**
+     * The same on the protocol endpoints that do not go through the auth middleware (OAuth2 authorization):
+     * the pre-lock session does not get a code after the unlock.
+     */
+    public function testSessionOpenedBeforeALockGetsNoAuthorizationCodeAfterTheUnlock(): void
+    {
+        $this->signIn();
+
+        $user_service = app(IUserService::class);
+        $user_service->lockUser($this->user->getId(), false);
+        $user_service->unlockUser($this->user->getId());
+
+        $response = $this->authorize();
+
+        $query = [];
+        parse_str(parse_url($response->getTargetUrl(), PHP_URL_QUERY) ?? '', $query);
+        $this->assertArrayNotHasKey('code', $query);
+        $this->assertFalse($this->app['auth']->guard('web')->check());
+    }
+
+    /**
+     * Deactivating from the edit user page and activating again does the same.
+     */
+    public function testSessionOpenedBeforeADeactivationStaysEndedAfterReactivating(): void
+    {
+        $this->signIn();
+
+        $this->freshRequestContext();
+        $this->put(sprintf('/admin/api/v1/users/%s', $this->user->getId()), ['active' => 0])
+            ->assertResponseStatus(201);
+        DB::table('users')->where('id', $this->user->getId())->update(['active' => 1]);
+        EntityManager::refresh($this->user);
+
+        $this->get('/accounts/user/profile');
+
+        $this->assertRedirectedToAction('UserController@getLogin');
+        $this->assertFalse($this->app['auth']->guard('web')->check());
+    }
+
+    /**
+     * Control: a session opened after the unlock is a new sign in and works.
+     */
+    public function testSessionOpenedAfterTheUnlockReachesTheProfile(): void
+    {
+        $this->signIn();
+
+        $user_service = app(IUserService::class);
+        $user_service->lockUser($this->user->getId(), false);
+        $user_service->unlockUser($this->user->getId());
+
+        $this->app['auth']->guard('web')->logout();
+        $this->signIn();
+        $this->get('/accounts/user/profile');
+
+        $this->assertResponseOk();
+        $this->assertTrue($this->app['auth']->guard('web')->check());
     }
 
     /**

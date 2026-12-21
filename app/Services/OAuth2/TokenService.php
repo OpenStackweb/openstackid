@@ -423,19 +423,16 @@ final class TokenService extends AbstractService implements ITokenService
             $client_id = $access_token->getClientId();
             $user_id = $access_token->getUserId();
             $client = $this->client_repository->getClientById($client_id);
-            $user = $this->auth_service->getUserById($user_id);
+            // the owner row is locked until this transaction ends: a lock (deactivation) of the account
+            // either commits before this read, and the exchange is rejected, or waits for the token to be
+            // stored, and the revocation that follows it finds the token
+            $user = is_null($user_id) ? null : $this->auth_service->getUserByIdForUpdate($user_id);
 
             // an authorization code issued before the owner was locked (deactivated) must not be
-            // exchanged for tokens once the lock is in place
+            // exchanged for tokens once the lock is in place. The description is static: the error
+            // reaches the client and the logs, and must not echo the authorization code
             if (!is_null($user_id) && (is_null($user) || !$user->isActive())) {
-                throw new InvalidGrantTypeException
-                (
-                    sprintf
-                    (
-                        "Owner of authorization code %s is not active.",
-                        $auth_code->getValue()
-                    )
-                );
+                throw new InvalidGrantTypeException("Owner of authorization code is not active.");
             }
 
             // TODO; move to a factory
@@ -595,18 +592,13 @@ final class TokenService extends AbstractService implements ITokenService
 
             // a refresh token must not outlive the account that owns it: if the owner was locked
             // (deactivated) after the token was issued, the grant is no longer valid
+            // (the owner row is locked until the end of the transaction, see createAccessToken; the
+            // description is static: the error reaches the client and the logs, and must not echo the token)
             $owner_id = $refresh_token->getUserId();
             if (!is_null($owner_id)) {
-                $owner = $this->auth_service->getUserById($owner_id);
+                $owner = $this->auth_service->getUserByIdForUpdate($owner_id);
                 if (is_null($owner) || !$owner->isActive()) {
-                    throw new InvalidGrantTypeException
-                    (
-                        sprintf
-                        (
-                            "Owner of refresh token %s is not active.",
-                            $refresh_token->getValue()
-                        )
-                    );
+                    throw new InvalidGrantTypeException("Owner of refresh token is not active.");
                 }
             }
 
@@ -1023,7 +1015,13 @@ final class TokenService extends AbstractService implements ITokenService
             $hashed_value = Hash::compute('sha256', $value);
             $client_id = $refresh_token->getClientId();
             $user_id = $refresh_token->getUserId();
-            $user = $this->auth_service->getUserById($user_id);
+            // the refresh token is stored in its own transaction, after the one of its access token: lock the
+            // owner row and check it again, so an account locked in between does not get a refresh token the
+            // revocation that follows the lock would miss (see createAccessToken)
+            $user = is_null($user_id) ? null : $this->auth_service->getUserByIdForUpdate($user_id);
+            if (!is_null($user_id) && (is_null($user) || !$user->isActive())) {
+                throw new InvalidGrantTypeException("Owner of refresh token is not active.");
+            }
 
             // todo: move to a factory
             $refresh_token_db = new RefreshTokenDB;
