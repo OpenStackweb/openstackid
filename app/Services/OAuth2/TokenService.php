@@ -423,10 +423,7 @@ final class TokenService extends AbstractService implements ITokenService
             $client_id = $access_token->getClientId();
             $user_id = $access_token->getUserId();
             $client = $this->client_repository->getClientById($client_id);
-            // the owner row is locked until this transaction ends: a lock (deactivation) of the account
-            // either commits before this read, and the exchange is rejected, or waits for the token to be
-            // stored, and the revocation that follows it finds the token
-            $user = is_null($user_id) ? null : $this->auth_service->getUserByIdForUpdate($user_id);
+            $user = $this->auth_service->getUserById($user_id);
 
             // an authorization code issued before the owner was locked (deactivated) must not be
             // exchanged for tokens once the lock is in place. The description is static: the error
@@ -592,11 +589,11 @@ final class TokenService extends AbstractService implements ITokenService
 
             // a refresh token must not outlive the account that owns it: if the owner was locked
             // (deactivated) after the token was issued, the grant is no longer valid
-            // (the owner row is locked until the end of the transaction, see createAccessToken; the
-            // description is static: the error reaches the client and the logs, and must not echo the token)
+            // (the description is static: the error reaches the client and the logs, and must not echo
+            // the token)
             $owner_id = $refresh_token->getUserId();
             if (!is_null($owner_id)) {
-                $owner = $this->auth_service->getUserByIdForUpdate($owner_id);
+                $owner = $this->auth_service->getUserById($owner_id);
                 if (is_null($owner) || !$owner->isActive()) {
                     throw new InvalidGrantTypeException("Owner of refresh token is not active.");
                 }
@@ -1015,13 +1012,7 @@ final class TokenService extends AbstractService implements ITokenService
             $hashed_value = Hash::compute('sha256', $value);
             $client_id = $refresh_token->getClientId();
             $user_id = $refresh_token->getUserId();
-            // the refresh token is stored in its own transaction, after the one of its access token: lock the
-            // owner row and check it again, so an account locked in between does not get a refresh token the
-            // revocation that follows the lock would miss (see createAccessToken)
-            $user = is_null($user_id) ? null : $this->auth_service->getUserByIdForUpdate($user_id);
-            if (!is_null($user_id) && (is_null($user) || !$user->isActive())) {
-                throw new InvalidGrantTypeException("Owner of refresh token is not active.");
-            }
+            $user = $this->auth_service->getUserById($user_id);
 
             // todo: move to a factory
             $refresh_token_db = new RefreshTokenDB;
@@ -1280,7 +1271,7 @@ final class TokenService extends AbstractService implements ITokenService
      * @return void
      * @throws Exception
      */
-    public function revokeUsersToken(int $user_id, ?string $client_id = null, ?\DateTimeInterface $issued_before = null): void
+    public function revokeUsersToken(int $user_id, ?string $client_id = null): void
     {
         Log::debug
         (
@@ -1297,11 +1288,6 @@ final class TokenService extends AbstractService implements ITokenService
             throw new EntityNotFoundException("User not found.");
 
         foreach ($user->getValidRefreshTokens() as $refreshToken) {
-
-            if ($this->wasIssuedAfter($refreshToken, $issued_before)) {
-                Log::debug(sprintf("TokenService::revokeUsersToken refresh token %s was issued after the cutoff, skipping", $refreshToken->getId()));
-                continue;
-            }
 
             if (!empty($client_id) && $refreshToken->hasClient() && $refreshToken->getClient()->getClientId() != $client_id) {
                 Log::debug
@@ -1330,10 +1316,6 @@ final class TokenService extends AbstractService implements ITokenService
         }
 
         foreach ($user->getAccessTokens() as $accessToken) {
-            if ($this->wasIssuedAfter($accessToken, $issued_before)) {
-                Log::debug(sprintf("TokenService::revokeUsersToken access token %s was issued after the cutoff, skipping", $accessToken->getId()));
-                continue;
-            }
             Log::debug
             (
                 sprintf
@@ -1359,18 +1341,6 @@ final class TokenService extends AbstractService implements ITokenService
                 $this->revokeAccessToken($accessToken->getValue(), true, $user);
             }
         }
-    }
-
-    /**
-     * @param \App\Models\Utils\BaseEntity $token
-     * @param \DateTimeInterface|null $issued_before
-     * @return bool whether the token was created after the cutoff
-     */
-    private function wasIssuedAfter($token, ?\DateTimeInterface $issued_before): bool
-    {
-        if (is_null($issued_before)) return false;
-        $created_at = $token->getCreatedAt();
-        return !is_null($created_at) && $created_at > $issued_before;
     }
 
     /**
