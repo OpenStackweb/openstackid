@@ -128,4 +128,38 @@ final class DoctrineTransactionServiceTest extends TestCase
         $this->assertEquals(1, $outer_runs);
         $this->assertEquals([], $this->labels());
     }
+
+    public function testNestedFailureSwallowedByTheCallerDoesNotCommitPartOfTheUnitOfWork(): void
+    {
+        $outer_runs = 0;
+
+        try {
+            $this->tx_service->transaction(function () use (&$outer_runs) {
+                $outer_runs++;
+                $this->insert('outer');
+                try {
+                    $this->tx_service->transaction(function () {
+                        $this->insert('inner half');
+                        throw $this->deadlock();
+                    });
+                } catch (DeadlockException $ex) {
+                    // a caller in between that catches the failure, like a security policy does
+                }
+                $this->insert('outer after');
+            });
+            $this->fail('the outermost commit should have failed');
+        } catch (RuntimeException $ex) {
+            $this->assertStringContainsString('rollback-only', $ex->getMessage());
+        }
+
+        // nothing of the unit of work was committed, and it was not run again
+        $this->assertEquals(1, $outer_runs);
+        $this->assertEquals([], $this->labels());
+
+        // the connection is usable and no transaction is left open
+        $this->tx_service->transaction(function () {
+            $this->insert('after');
+        });
+        $this->assertEquals(['after'], $this->labels());
+    }
 }
