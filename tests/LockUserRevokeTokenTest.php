@@ -16,11 +16,8 @@ use App\Jobs\AddUserAction;
 use App\Jobs\EmitAuditLogJob;
 use App\Jobs\RevokeUserGrantsOnAdminRequest;
 use App\Jobs\RevokeUserGrantsOnUserLocked;
-use Auth\Group;
-use Auth\Repositories\IUserRepository;
 use Auth\User;
 use Illuminate\Support\Facades\Config;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Session;
 use Illuminate\Support\Testing\Fakes\QueueFake;
@@ -210,25 +207,6 @@ final class LockUserRevokeTokenTest extends OpenStackIDBaseTestCase
         $this->assertStringNotContainsString($refresh_token, $content->error_description);
     }
 
-    /**
-     * The owner of the refresh token is checked against the committed state of the account, not against the
-     * entity a previous read left in the entity manager: a lock committed by another process after that read
-     * is not missed (the owner row is read under lock, see TokenService::createAccessTokenFromRefreshToken).
-     */
-    public function testRefreshTokenGrantSeesALockCommittedAfterTheOwnerWasLoaded(): void
-    {
-        [, $refresh_token] = $this->issueTokens();
-
-        // the owner is loaded as active ...
-        $this->assertTrue(app(IAuthService::class)->getUserById($this->user->getId())->isActive());
-        // ... and another process locks the account
-        DB::table('users')->where('id', $this->user->getId())->update(['active' => 0]);
-
-        $response = $this->refresh($refresh_token);
-        $this->assertResponseStatus(400);
-        $this->assertEquals(OAuth2Protocol::OAuth2Protocol_Error_InvalidGrant, json_decode($response->getContent())->error);
-    }
-
     // -------------------------------------------------------------------------
     // No new tokens for a locked user
     // -------------------------------------------------------------------------
@@ -248,26 +226,6 @@ final class LockUserRevokeTokenTest extends OpenStackIDBaseTestCase
         $content = json_decode($response->getContent());
         $this->assertEquals(OAuth2Protocol::OAuth2Protocol_Error_InvalidGrant, $content->error);
         // the error reaches the client and the logs: it must not echo the authorization code
-        $this->assertStringNotContainsString($code, $content->error_description);
-    }
-
-    /**
-     * Same as above, for a lock committed by another process after the owner was loaded as active: the
-     * exchange reads the owner row under lock (TokenService::createAccessToken).
-     */
-    public function testAuthorizationCodeExchangeSeesALockCommittedAfterTheOwnerWasLoaded(): void
-    {
-        $code = $this->issueCode();
-
-        $this->assertTrue(app(IAuthService::class)->getUserById($this->user->getId())->isActive());
-        DB::table('users')->where('id', $this->user->getId())->update(['active' => 0]);
-
-        $this->asClientOnly();
-        $response = $this->exchangeCode($code);
-        $this->assertResponseStatus(400);
-        $content = json_decode($response->getContent());
-        $this->assertEquals(OAuth2Protocol::OAuth2Protocol_Error_InvalidGrant, $content->error);
-        // here the rejection is the one of TokenService::createAccessToken: it must not echo the code either
         $this->assertStringNotContainsString($code, $content->error_description);
     }
 
@@ -506,40 +464,6 @@ final class LockUserRevokeTokenTest extends OpenStackIDBaseTestCase
     }
 
     /**
-     * A revocation that runs after the account was unlocked (a delayed job, or a retry) revokes what the
-     * user held when it was locked, not the tokens it got since.
-     */
-    public function testRevocationQueuedByALockDoesNotRevokeTheTokensIssuedAfterTheUnlock(): void
-    {
-        [$locked_access_token] = $this->issueTokens();
-
-        $user_service = app(IUserService::class);
-        $user_service->lockUser($this->user->getId());
-        $job = Queue::pushed(RevokeUserGrantsOnUserLocked::class)->first();
-
-        // created_at has a resolution of one second: the new tokens are born in a later one
-        sleep(1);
-        $user_service->unlockUser($this->user->getId());
-        $this->app['auth']->guard('web')->logout();
-        $this->signIn();
-        // (an access token is enough: the consent given the first time is remembered, and with it
-        // no refresh token is issued again)
-        $response = $this->exchangeCode($this->issueCode());
-        $this->assertResponseStatus(200);
-        $new_access_token = json_decode($response->getContent())->access_token;
-        $this->assertNotEmpty($new_access_token);
-
-        // the worker runs the job now
-        $this->freshRequestContext();
-        $job->handle(app(ITokenService::class));
-
-        $this->introspect($locked_access_token);
-        $this->assertResponseStatus(400);
-        $this->introspect($new_access_token);
-        $this->assertResponseStatus(200);
-    }
-
-    /**
      * If the queue does not take the job (the broker is down) after the lock committed, the revocation runs
      * in the request instead of being lost: the account is not left inactive with its tokens in place.
      */
@@ -605,83 +529,6 @@ final class LockUserRevokeTokenTest extends OpenStackIDBaseTestCase
     private function signIn(): void
     {
         $this->app['auth']->guard('web')->login($this->user);
-    }
-
-    /**
-     * A session opened before the lock stays ended if the account is unlocked before its next request: the
-     * unlock does not bring it back, the user has to sign in again.
-     */
-    public function testSessionOpenedBeforeALockStaysEndedAfterTheUnlock(): void
-    {
-        $this->signIn();
-
-        $user_service = app(IUserService::class);
-        $user_service->lockUser($this->user->getId(), false);
-        $user_service->unlockUser($this->user->getId());
-        $this->assertTrue(app(IUserRepository::class)->getById($this->user->getId())->isActive());
-
-        $this->get('/accounts/user/profile');
-
-        $this->assertRedirectedToAction('UserController@getLogin');
-        $this->assertFalse($this->app['auth']->guard('web')->check());
-    }
-
-    /**
-     * The same on the protocol endpoints that do not go through the auth middleware (OAuth2 authorization):
-     * the pre-lock session does not get a code after the unlock.
-     */
-    public function testSessionOpenedBeforeALockGetsNoAuthorizationCodeAfterTheUnlock(): void
-    {
-        $this->signIn();
-
-        $user_service = app(IUserService::class);
-        $user_service->lockUser($this->user->getId(), false);
-        $user_service->unlockUser($this->user->getId());
-
-        $response = $this->authorize();
-
-        $query = [];
-        parse_str(parse_url($response->getTargetUrl(), PHP_URL_QUERY) ?? '', $query);
-        $this->assertArrayNotHasKey('code', $query);
-        $this->assertFalse($this->app['auth']->guard('web')->check());
-    }
-
-    /**
-     * Deactivating from the edit user page and activating again does the same.
-     */
-    public function testSessionOpenedBeforeADeactivationStaysEndedAfterReactivating(): void
-    {
-        $this->signIn();
-
-        $this->freshRequestContext();
-        $this->put(sprintf('/admin/api/v1/users/%s', $this->user->getId()), ['active' => 0])
-            ->assertResponseStatus(201);
-        DB::table('users')->where('id', $this->user->getId())->update(['active' => 1]);
-        EntityManager::refresh($this->user);
-
-        $this->get('/accounts/user/profile');
-
-        $this->assertRedirectedToAction('UserController@getLogin');
-        $this->assertFalse($this->app['auth']->guard('web')->check());
-    }
-
-    /**
-     * Control: a session opened after the unlock is a new sign in and works.
-     */
-    public function testSessionOpenedAfterTheUnlockReachesTheProfile(): void
-    {
-        $this->signIn();
-
-        $user_service = app(IUserService::class);
-        $user_service->lockUser($this->user->getId(), false);
-        $user_service->unlockUser($this->user->getId());
-
-        $this->app['auth']->guard('web')->logout();
-        $this->signIn();
-        $this->get('/accounts/user/profile');
-
-        $this->assertResponseOk();
-        $this->assertTrue($this->app['auth']->guard('web')->check());
     }
 
     /**
@@ -772,58 +619,6 @@ final class LockUserRevokeTokenTest extends OpenStackIDBaseTestCase
     // -------------------------------------------------------------------------
     // The owner of an account cannot change its admin fields
     // -------------------------------------------------------------------------
-
-    /**
-     * A locked user with a session opened before the lock cannot reactivate itself through /users/me.
-     */
-    public function testLockedUserCannotReactivateItselfThroughMe(): void
-    {
-        app(IUserService::class)->lockUser($this->user->getId(), false);
-
-        $this->be($this->user, 'web');
-        $this->put('/admin/api/v1/users/me', ['active' => 1]);
-
-        EntityManager::refresh($this->user);
-        $this->assertFalse($this->user->isActive());
-    }
-
-    /**
-     * /users/me updates the profile but ignores active, email_verified and groups.
-     * The user is active (and a server admin) so the request reaches updateMe: the auth middleware
-     * would end the session of a locked user before the controller runs.
-     */
-    public function testUserCannotChangeItsAdminFieldsThroughMe(): void
-    {
-        $this->assertTrue($this->user->isActive());
-        $this->assertTrue($this->user->isEmailVerified());
-
-        $group_ids = fn() => array_map(fn($g) => $g->getId(), $this->user->getGroups()->toArray());
-        $current_groups = $group_ids();
-        $this->assertNotEmpty($current_groups);
-
-        // a group the user does not belong to: if the groups were applied, the user would join it
-        $other_group = null;
-        foreach (EntityManager::getRepository(Group::class)->findAll() as $group) {
-            if (!in_array($group->getId(), $current_groups)) {
-                $other_group = $group;
-                break;
-            }
-        }
-        $this->assertNotNull($other_group, 'the seeder must provide a group the user does not belong to');
-
-        $this->put('/admin/api/v1/users/me', [
-            'active'         => 0,
-            'email_verified' => 0,
-            'groups'         => array_merge($current_groups, [$other_group->getId()]),
-            'first_name'     => 'Renamed',
-        ])->assertResponseStatus(201);
-
-        EntityManager::refresh($this->user);
-        $this->assertEquals('Renamed', $this->user->getFirstName());
-        $this->assertTrue($this->user->isActive());
-        $this->assertTrue($this->user->isEmailVerified());
-        $this->assertEqualsCanonicalizing($current_groups, $group_ids());
-    }
 
     // -------------------------------------------------------------------------
     // Revoke every token of a user

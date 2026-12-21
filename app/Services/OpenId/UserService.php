@@ -35,7 +35,6 @@ use Auth\Group;
 use Auth\IUserNameGeneratorService;
 use Auth\Repositories\IUserRepository;
 use Auth\User;
-use Auth\UserSessionsInvalidation;
 use Doctrine\Common\Collections\ArrayCollection;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Auth;
@@ -55,7 +54,6 @@ use OAuth2\Repositories\IClientRepository;
 use OpenId\Services\IUserService;
 use Utils\Db\ITransactionService;
 use Utils\IPHelper;
-use Utils\Services\ICacheService;
 use Utils\Services\ILogService;
 use Utils\Services\IServerConfigurationService;
 
@@ -106,11 +104,6 @@ final class UserService extends AbstractService implements IUserService
     private $rate_limit_service;
 
     /**
-     * @var ICacheService
-     */
-    private $cache_service;
-
-    /**
      * @var IUserIdentifierGeneratorService
      */
     private $identifier_service;
@@ -153,12 +146,10 @@ final class UserService extends AbstractService implements IUserService
         IClientRepository $client_repository,
         IRecoveryCodeService $recovery_code_service,
         ITwoFactorAuditService $two_factor_audit_service,
-        ITwoFactorRateLimitService $rate_limit_service,
-        ICacheService $cache_service
+        ITwoFactorRateLimitService $rate_limit_service
     )
     {
         parent::__construct($tx_service);
-        $this->cache_service = $cache_service;
         $this->rate_limit_service = $rate_limit_service;
         $this->recovery_code_service = $recovery_code_service;
         $this->two_factor_audit_service = $two_factor_audit_service;
@@ -239,9 +230,6 @@ final class UserService extends AbstractService implements IUserService
             if (!$user instanceof User) throw new EntityNotFoundException();
             return $user->lock();
         });
-
-        // the sessions opened before the lock stay ended even if the account is unlocked before their next request
-        UserSessionsInvalidation::mark($this->cache_service, $user->getId());
 
         if ($revoke_tokens)
             $this->revokeGrantsOnLock($user);
@@ -556,7 +544,6 @@ final class UserService extends AbstractService implements IUserService
         // deactivating the user (the "Active" checkbox of the edit user page) is an administrative lock:
         // revoke the tokens it holds, queued once the update is committed (the worker retries a failed revocation)
         if ($deactivated) {
-            UserSessionsInvalidation::mark($this->cache_service, $user->getId());
             $this->revokeGrantsOnLock($user);
         }
 

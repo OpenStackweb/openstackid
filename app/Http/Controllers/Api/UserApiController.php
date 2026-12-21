@@ -50,17 +50,6 @@ use Utils\Services\ILogService;
  */
 final class UserApiController extends APICRUDController
 {
-    /**
-     * fields only a server admin can set (PUT /admin/api/v1/users/{id}), never the user through /users/me
-     */
-    const AdminOnlyFields = ['active', 'email_verified', 'groups'];
-
-    /**
-     * true while the /users/me endpoint runs: the owner of the account is the one updating it
-     * @var bool
-     */
-    private bool $updating_me = false;
-
 
     use RequestProcessor;
 
@@ -272,12 +261,6 @@ final class UserApiController extends APICRUDController
 
     protected function curateUpdatePayload(array $payload): array
     {
-        // the admin fields of an account are not editable by its owner: otherwise a locked user with a live
-        // session could reactivate itself (as OAuth2UserApiController does for the OAuth2 "me" endpoint)
-        if ($this->updating_me)
-            foreach (self::AdminOnlyFields as $field)
-                unset($payload[$field]);
-
         if (array_key_exists("bio", $payload)) {
             $payload["bio"] = strip_tags($payload["bio"]);
         }
@@ -315,9 +298,6 @@ final class UserApiController extends APICRUDController
         if (!Auth::check())
             return $this->error403();
 
-        // goes through update() (not _update()) so the response keeps the rotated csrf_token after a
-        // password change; the admin fields are stripped in curateUpdatePayload()
-        $this->updating_me = true;
         return $this->update(Auth::user()->getId());
     }
 

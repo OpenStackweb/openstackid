@@ -148,22 +148,6 @@ interface IAuthService
     public function getUserById(int $id):?User;
 
     /**
-     * Whether the current session of the user has to end: the account is inactive (locked), or it was locked
-     * after the session was opened, even if it was unlocked since.
-     * @param User $user
-     * @return bool
-     */
-    public function isSessionOfLockedUser(User $user): bool;
-
-    /**
-     * Same as getUserById, with the `users` row locked (inside the caller's transaction) and the entity
-     * re-hydrated from it: the account state read is the committed one.
-     * @param int $id
-     * @return User|null
-     */
-    public function getUserByIdForUpdate(int $id):?User;
-
-    /**
      * @return string
      */
     public function getUserAuthorizationResponse();
