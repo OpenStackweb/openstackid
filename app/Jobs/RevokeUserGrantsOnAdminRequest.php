@@ -37,7 +37,8 @@ class RevokeUserGrantsOnAdminRequest extends RevokeUserGrants
                 "admin request by user %s (%s)",
                 !is_null($admin) ? $admin->getEmail() : 'N/A',
                 !is_null($admin) ? $admin->getId() : 'N/A'
-            )
+            ),
+            !is_null($admin) ? $admin->getId() : null
         );
     }
 }

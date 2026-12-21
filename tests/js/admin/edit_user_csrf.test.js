@@ -23,7 +23,8 @@ jest.mock('../../../resources/js/components/password_change_panel',
         formik.setFieldValue('password_confirmation', 'NewP@ssw0rd!99');
     }}>set-password</button>);
 
-import {requests, respondWith, reset} from '../helpers/superagent_mock';
+import Swal from 'sweetalert2';
+import {requests, respondWith, respondWithStatus, reset} from '../helpers/superagent_mock';
 import {EditUserPage} from '../../../resources/js/admin/edit_user/edit_user';
 
 const PAGE_TOKEN = 'page-token';
@@ -59,7 +60,10 @@ beforeAll(() => {
     });
 });
 
-beforeEach(() => reset());
+beforeEach(() => {
+    reset();
+    Swal.mockClear();
+});
 
 describe('EditUserPage CSRF token', () => {
     it('sends the page token when an access token is revoked', async () => {
@@ -80,6 +84,29 @@ describe('EditUserPage CSRF token', () => {
         await waitFor(() => expect(lastDelete()).toBeDefined());
         expect(lastDelete().url).toBe('/admin/api/v1/users/7/tokens');
         expect(tokenOf(lastDelete())).toBe(PAGE_TOKEN);
+    });
+
+    it('does not announce that the tokens were revoked when the server denied the request with a 200', async () => {
+        // the server admin middleware answers a denial as a 200 with an error body
+        respondWith((req) => req.method === 'DELETE' ? {error: 'you are not allowed to perform this operation'} : {});
+        respondWithStatus(() => 200);
+        render(<EditUserPage {...props}/>);
+
+        fireEvent.click(screen.getByText('Revoke All Tokens'));
+
+        // the confirmation, then the failure: never "Tokens revoked"
+        await waitFor(() => expect(Swal).toHaveBeenCalledTimes(2));
+        expect(Swal.mock.calls.map((c) => c[0])).not.toContain('Tokens revoked');
+        expect(Swal.mock.calls[1][0]).toBe('Something went wrong!');
+    });
+
+    it('announces it when the server answered 204', async () => {
+        render(<EditUserPage {...props}/>);
+
+        fireEvent.click(screen.getByText('Revoke All Tokens'));
+
+        await waitFor(() => expect(Swal).toHaveBeenCalledTimes(2));
+        expect(Swal.mock.calls[1][0]).toBe('Tokens revoked');
     });
 
     it('sends the page token on save and on the picture upload', async () => {

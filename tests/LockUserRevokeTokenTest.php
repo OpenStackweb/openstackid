@@ -13,6 +13,7 @@
  **/
 
 use App\Jobs\AddUserAction;
+use App\Jobs\EmitAuditLogJob;
 use App\Jobs\RevokeUserGrantsOnAdminRequest;
 use App\Jobs\RevokeUserGrantsOnUserLocked;
 use Auth\Group;
@@ -22,6 +23,8 @@ use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Session;
+use Illuminate\Support\Testing\Fakes\QueueFake;
+use Mockery;
 use LaravelDoctrine\ORM\Facades\EntityManager;
 use Models\OpenId\OpenIdTrustedSite;
 use OpenId\OpenIdProtocol;
@@ -448,6 +451,116 @@ final class LockUserRevokeTokenTest extends OpenStackIDBaseTestCase
         app(IUserService::class)->lockUser($this->user->getId());
 
         Queue::assertPushed(RevokeUserGrantsOnUserLocked::class);
+    }
+
+    /**
+     * @return User a user other than the signed in server admin
+     */
+    private function otherUser(): User
+    {
+        foreach (EntityManager::getRepository(User::class)->findAll() as $user) {
+            if ($user->getId() != $this->user->getId())
+                return $user;
+        }
+        $this->fail('the seeder must provide another user');
+    }
+
+    /**
+     * The audit event of a revocation asked by an administrator says who acted (auth.user.id, as every
+     * audit event of AuditLogOtlpStrategy) and who was affected (audit.entity_id).
+     */
+    public function testAdminRevocationAuditsTheAdminAsTheActor(): void
+    {
+        Config::set('opentelemetry.enabled', true);
+        $target = $this->otherUser();
+
+        $service = Mockery::mock(ITokenService::class);
+        $service->shouldReceive('revokeUsersToken')->once();
+        (new RevokeUserGrantsOnAdminRequest($target, $this->user))->handle($service);
+
+        Queue::assertPushed(EmitAuditLogJob::class, function (EmitAuditLogJob $emitted) use ($target) {
+            return $emitted->logMessage === 'audit.security.tokens_revoked'
+                && $emitted->auditData['auth.user.id']    === $this->user->getId()
+                && $emitted->auditData['audit.entity_id'] === (string)$target->getId();
+        });
+    }
+
+    /**
+     * Same for the revocation queued by the administrative lock of another user.
+     */
+    public function testAdministrativeLockAuditsTheAdminAsTheActor(): void
+    {
+        Config::set('opentelemetry.enabled', true);
+        $target = $this->otherUser();
+
+        app(IUserService::class)->lockUser($target->getId());
+
+        $service = Mockery::mock(ITokenService::class);
+        $service->shouldReceive('revokeUsersToken')->once();
+        Queue::pushed(RevokeUserGrantsOnUserLocked::class)->first()->handle($service);
+
+        Queue::assertPushed(EmitAuditLogJob::class, function (EmitAuditLogJob $emitted) use ($target) {
+            return $emitted->auditData['auth.user.id']    === $this->user->getId()
+                && $emitted->auditData['audit.entity_id'] === (string)$target->getId();
+        });
+    }
+
+    /**
+     * A revocation that runs after the account was unlocked (a delayed job, or a retry) revokes what the
+     * user held when it was locked, not the tokens it got since.
+     */
+    public function testRevocationQueuedByALockDoesNotRevokeTheTokensIssuedAfterTheUnlock(): void
+    {
+        [$locked_access_token] = $this->issueTokens();
+
+        $user_service = app(IUserService::class);
+        $user_service->lockUser($this->user->getId());
+        $job = Queue::pushed(RevokeUserGrantsOnUserLocked::class)->first();
+
+        // created_at has a resolution of one second: the new tokens are born in a later one
+        sleep(1);
+        $user_service->unlockUser($this->user->getId());
+        $this->app['auth']->guard('web')->logout();
+        $this->signIn();
+        // (an access token is enough: the consent given the first time is remembered, and with it
+        // no refresh token is issued again)
+        $response = $this->exchangeCode($this->issueCode());
+        $this->assertResponseStatus(200);
+        $new_access_token = json_decode($response->getContent())->access_token;
+        $this->assertNotEmpty($new_access_token);
+
+        // the worker runs the job now
+        $this->freshRequestContext();
+        $job->handle(app(ITokenService::class));
+
+        $this->introspect($locked_access_token);
+        $this->assertResponseStatus(400);
+        $this->introspect($new_access_token);
+        $this->assertResponseStatus(200);
+    }
+
+    /**
+     * If the queue does not take the job (the broker is down) after the lock committed, the revocation runs
+     * in the request instead of being lost: the account is not left inactive with its tokens in place.
+     */
+    public function testRevocationRunsInTheRequestWhenTheQueueRejectsTheJob(): void
+    {
+        [$access_token] = $this->issueTokens();
+
+        Queue::swap(new class($this->app) extends QueueFake {
+            public function push($job, $data = '', $queue = null)
+            {
+                if ($job instanceof RevokeUserGrantsOnUserLocked)
+                    throw new \RuntimeException('the broker is down');
+                return parent::push($job, $data, $queue);
+            }
+        });
+
+        $this->freshRequestContext();
+        app(IUserService::class)->lockUser($this->user->getId());
+
+        $this->introspect($access_token);
+        $this->assertResponseStatus(400);
     }
 
     // -------------------------------------------------------------------------
