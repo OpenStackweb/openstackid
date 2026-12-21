@@ -156,7 +156,8 @@ export const deleteRawRequest = (endpoint) => (headers = {}) => {
         deadline: 60000,
     }).then((res) => {
         let json = res.body;
-        return Promise.resolve({response: json});
+        // the status goes along: some routes answer a denial as a 200 with an error body
+        return Promise.resolve({response: json, status: res.status});
     }).catch((error) => {
         return Promise.reject(error);
     })

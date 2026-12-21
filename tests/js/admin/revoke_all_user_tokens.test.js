@@ -11,12 +11,12 @@ jest.mock('superagent', () => ({
 import request from 'superagent';
 import {revokeAllUserTokens} from '../../../resources/js/admin/edit_user/actions';
 
-function makeChainableRequest({body = {}, error = null} = {}) {
+function makeChainableRequest({body = {}, status = 204, error = null} = {}) {
     const req = {};
     req.set = jest.fn(() => req);
     req.timeout = jest.fn(() => req);
     req.then = (onFulfilled, onRejected) =>
-        (error ? Promise.reject(error) : Promise.resolve({body})).then(onFulfilled, onRejected);
+        (error ? Promise.reject(error) : Promise.resolve({body, status})).then(onFulfilled, onRejected);
     req.catch = (onRejected) => req.then(undefined, onRejected);
     return req;
 }
@@ -41,6 +41,27 @@ describe('admin edit user revokeAllUserTokens (unmocked request layer)', () => {
         expect(req.set).toHaveBeenCalledWith({'X-CSRF-TOKEN': 'page-csrf-token'});
         expect(request.post).not.toHaveBeenCalled();
         expect(request.put).not.toHaveBeenCalled();
+    });
+
+    it('resolves when the server answers 204', async () => {
+        request.delete.mockReturnValue(makeChainableRequest({status: 204}));
+
+        await expect(revokeAllUserTokens('page-csrf-token')).resolves.toBeDefined();
+    });
+
+    it('rejects a 200 with an error body: the server admin middleware answers a denial that way, and nothing was revoked', async () => {
+        request.delete.mockReturnValue(makeChainableRequest({
+            status: 200,
+            body: {error: 'you are not allowed to perform this operation'},
+        }));
+
+        await expect(revokeAllUserTokens('page-csrf-token')).rejects.toThrow('you are not allowed to perform this operation');
+    });
+
+    it('rejects any other success status than 204', async () => {
+        request.delete.mockReturnValue(makeChainableRequest({status: 200, body: {}}));
+
+        await expect(revokeAllUserTokens('page-csrf-token')).rejects.toThrow();
     });
 
     it('rejects when the server refuses the request, so the page does not reload the grid as if it had worked', async () => {

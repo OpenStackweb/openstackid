@@ -243,11 +243,31 @@ final class UserService extends AbstractService implements IUserService
         // the sessions opened before the lock stay ended even if the account is unlocked before their next request
         UserSessionsInvalidation::mark($this->cache_service, $user->getId());
 
-        // queued once the lock is committed: the worker retries a failed revocation
         if ($revoke_tokens)
-            RevokeUserGrantsOnUserLocked::dispatch($user);
+            $this->revokeGrantsOnLock($user);
 
         return $user;
+    }
+
+    /**
+     * Revokes the tokens of a user the administrator just locked (the lock is committed). It is queued, so
+     * the worker retries a failed revocation. The lock cannot be taken back and nothing would retry the
+     * push, so if the queue does not accept the job (broker down) it runs here and now: the account is
+     * never left inactive with its tokens in place. A failure of that too reaches the caller.
+     * @param User $user
+     * @return void
+     */
+    private function revokeGrantsOnLock(User $user): void
+    {
+        $admin = Auth::user();
+        $actor_id = $admin instanceof User ? $admin->getId() : null;
+        try {
+            RevokeUserGrantsOnUserLocked::dispatch($user, $actor_id);
+        } catch (\Throwable $ex) {
+            Log::error(sprintf("UserService::revokeGrantsOnLock could not queue the revocation for user %s: %s", $user->getId(), $ex->getMessage()));
+            // not dispatchSync(): for a job that is queued it goes through the queue again
+            Bus::dispatchNow(new RevokeUserGrantsOnUserLocked($user, $actor_id));
+        }
     }
 
     /**
@@ -537,7 +557,7 @@ final class UserService extends AbstractService implements IUserService
         // revoke the tokens it holds, queued once the update is committed (the worker retries a failed revocation)
         if ($deactivated) {
             UserSessionsInvalidation::mark($this->cache_service, $user->getId());
-            RevokeUserGrantsOnUserLocked::dispatch($user);
+            $this->revokeGrantsOnLock($user);
         }
 
         // after the update transaction: the recovery code service runs its own (it locks the

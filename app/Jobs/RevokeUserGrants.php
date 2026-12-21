@@ -55,12 +55,29 @@ abstract class RevokeUserGrants implements ShouldQueue
     protected string $client_ip;
 
     /**
+     * Who asked for the revocation, when it is not the owner of the grants (an administrator).
+     * @var int|null
+     */
+    protected ?int $actor_id;
+
+    /**
+     * When set, only the grants created at or before it are revoked: a delayed run or a retry of a job
+     * queued by a lock must not revoke what the user got after the account was unlocked.
+     * @var \DateTimeInterface|null
+     */
+    protected ?\DateTimeInterface $issued_before;
+
+    /**
      * @param User $user
      * @param string|null $client_id  null = revoke across all clients
      * @param string $reason          audit message suffix
+     * @param int|null $actor_id      the administrator who asked for it; null when the owner did (or the system)
+     * @param \DateTimeInterface|null $issued_before revoke only the grants created at or before it
      */
-    public function __construct(User $user, ?string $client_id, string $reason)
+    public function __construct(User $user, ?string $client_id, string $reason, ?int $actor_id = null, ?\DateTimeInterface $issued_before = null)
     {
+        $this->actor_id      = $actor_id;
+        $this->issued_before = $issued_before;
         $this->user_id    = $user->getId();
         $this->client_id  = $client_id;
         $this->reason     = $reason;
@@ -78,7 +95,10 @@ abstract class RevokeUserGrants implements ShouldQueue
         Log::debug("RevokeUserGrants::handle");
 
         try {
-            $service->revokeUsersToken($this->user_id, $this->client_id);
+            if (is_null($this->issued_before))
+                $service->revokeUsersToken($this->user_id, $this->client_id);
+            else
+                $service->revokeUsersToken($this->user_id, $this->client_id, $this->issued_before);
         } catch (\Exception $ex) {
             Log::warning(sprintf("RevokeUserGrants::handle attempt %d failed: %s",
                 $this->attempts(), $ex->getMessage()));
@@ -108,7 +128,8 @@ abstract class RevokeUserGrants implements ShouldQueue
                 'audit.description' => $action,
                 'audit.reason'      => $this->reason,
                 'audit.scope'       => $scope,
-                'auth.user.id'      => $this->user_id,
+                // auth.user.id is who acted (see AuditLogOtlpStrategy), audit.entity_id who was affected
+                'auth.user.id'      => $this->actor_id ?? $this->user_id,
                 'client.ip'         => $this->client_ip,
                 'elasticsearch.index' => config('opentelemetry.logs.elasticsearch_index', 'logs-audit'),
             ]);
