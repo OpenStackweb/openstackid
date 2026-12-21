@@ -95,9 +95,11 @@ final class RecoveryCodeService implements IRecoveryCodeService
      */
     public function enableTwoFactorAndGenerateCodes(User $user, string $method): RecoveryCodesBatch
     {
-        // Everything lives in a single transaction() call: 2FA is enabled and its
-        // codes are generated in one unit of work, with no second call nested
-        // inside it (e.g. generateRecoveryCodes()).
+        // Everything lives in a single transaction() call. A second call nested
+        // inside it (e.g. by calling generateRecoveryCodes() here) would not open
+        // its own transaction but join this one: it would flush the pending changes
+        // of this one when it ends, and a failure of it would mark this one
+        // rollback-only. One call keeps a single, visible unit of work.
         $batch = $this->tx_service->transaction(function () use ($user, $method) {
             // The lock re-hydrates $user from the database, so it must come
             // before enable2FA() mutates the entity.
@@ -267,9 +269,10 @@ final class RecoveryCodeService implements IRecoveryCodeService
             }
         }
 
-        // a single transaction() call: a nested one (e.g. through the audit service)
-        // joins this transaction, and its failure, even when caught, marks the whole
-        // unit of work rollback-only
+        // a single transaction() call: another one nested inside it (e.g. through the
+        // audit service) would join this transaction, and its failure, even when
+        // caught, would mark it rollback-only and undo the disable.
+        // The audit is written after the commit, best effort
         $revoked_devices = $this->tx_service->transaction(function () use ($user) {
             // serializes with a concurrent regenerate: it also deletes and inserts
             // codes. The lock re-hydrates $user, so it must precede disable2FA().
