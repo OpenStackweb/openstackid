@@ -184,16 +184,22 @@ final class LockUserRevokeTokenTest extends OpenStackIDBaseTestCase
     {
         [, $refresh_token] = $this->issueTokens();
 
-        // sanity check: the refresh token works while the user is active
-        $this->refresh($refresh_token);
+        // sanity check: the refresh token works while the user is active.
+        // The client rotates refresh tokens, so this voids $refresh_token: keep the new one, otherwise
+        // the post-lock refresh would be rejected as a replay and not because the owner is locked.
+        $response = $this->refresh($refresh_token);
         $this->assertResponseStatus(200);
+        $refresh_token = json_decode($response->getContent())->refresh_token;
+        $this->assertNotEmpty($refresh_token);
 
         // automatic lock: nothing is revoked, only the account is deactivated
         app(IUserService::class)->lockUser($this->user->getId(), false);
 
         $response = $this->refresh($refresh_token);
         $this->assertResponseStatus(400);
-        $this->assertEquals(OAuth2Protocol::OAuth2Protocol_Error_InvalidGrant, json_decode($response->getContent())->error);
+        $content = json_decode($response->getContent());
+        $this->assertEquals(OAuth2Protocol::OAuth2Protocol_Error_InvalidGrant, $content->error);
+        $this->assertStringContainsString('is not active', $content->error_description);
     }
 
     // -------------------------------------------------------------------------
