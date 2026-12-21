@@ -144,7 +144,8 @@ final class DeviceTrustService implements IDeviceTrustService
     /**
      * Best-effort, after the revocation is committed: an audit failure must not
      * 500 a request whose device is already revoked, and audit_service->log()
-     * opens its own transaction, which cannot be nested inside ours (see
+     * opens its own transaction: inside ours it would join it, and a failure of
+     * the audit would mark it rollback only and undo the revocation (see
      * RecoveryCodeService::enableTwoFactorAndGenerateCodes()).
      */
     private function logDeviceRevoked(User $user, UserTrustedDevice $device): void

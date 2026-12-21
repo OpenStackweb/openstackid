@@ -551,7 +551,9 @@ final class UserService extends AbstractService implements IUserService
         }
 
         // after the update transaction: the recovery code service runs its own (it locks the
-        // users row and re-hydrates $user, and DoctrineTransactionService does not nest).
+        // users row and re-hydrates $user). Called inside the update, it would join the update
+        // transaction (DoctrineTransactionService joins a nested call), and a failure of the 2FA
+        // change would roll back the profile changes too.
         // Every business rule that could refuse the change was checked inside the update
         // transaction above, so only an infrastructure failure gets here; the profile
         // changes are committed by then, so they are still published and audited.

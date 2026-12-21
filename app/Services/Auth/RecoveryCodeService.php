@@ -95,12 +95,12 @@ final class RecoveryCodeService implements IRecoveryCodeService
      */
     public function enableTwoFactorAndGenerateCodes(User $user, string $method): RecoveryCodesBatch
     {
-        // Everything must live in a single transaction() call: it opens/commits
-        // its own connection-level transaction and closes the entity manager on
-        // failure (see DoctrineTransactionService::transaction()), so nesting a
-        // second call inside it (e.g. by calling generateRecoveryCodes() here)
-        // would let an inner failure tear down the EM out from under this
-        // still-running outer transaction.
+        // Everything lives in a single transaction() call. A second call nested
+        // inside it (e.g. by calling generateRecoveryCodes() here) would not open
+        // its own transaction but join this one (see
+        // DoctrineTransactionService::transaction()): it would flush the pending
+        // changes of this one when it ends, and a failure of it would mark this
+        // one rollback only. One call keeps a single, visible unit of work.
         $batch = $this->tx_service->transaction(function () use ($user, $method) {
             // The lock re-hydrates $user from the database, so it must come
             // before enable2FA() mutates the entity.
@@ -270,9 +270,10 @@ final class RecoveryCodeService implements IRecoveryCodeService
             }
         }
 
-        // a single transaction() call: nesting another one (e.g. through the audit
-        // service) inside it would let an inner failure close the entity manager
-        // under this still-running outer transaction
+        // a single transaction() call: another one nested inside it (e.g. through the
+        // audit service) would join this transaction, and a failure of it (an audit
+        // that cannot be written) would mark it rollback only and undo the disable.
+        // The audit is written after the commit, best effort
         $revoked_devices = $this->tx_service->transaction(function () use ($user) {
             // serializes with a concurrent regenerate: it also deletes and inserts
             // codes. The lock re-hydrates $user, so it must precede disable2FA().
