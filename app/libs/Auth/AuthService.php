@@ -164,7 +164,8 @@ final class AuthService extends AbstractService implements IAuthService
                     is_null($current_user) ? 'N/A' : $current_user->getId()
                 )
             );
-            $this->logout(false);
+            // this device only (see Authenticate::handle)
+            $this->logoutCurrentDevice(false);
             return false;
         }
 

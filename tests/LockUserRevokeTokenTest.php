@@ -566,6 +566,50 @@ final class LockUserRevokeTokenTest extends OpenStackIDBaseTestCase
     }
 
     /**
+     * Another device signs in with remember me after the unlock, then the session of before the lock shows up:
+     * ending it must not rotate the remember me token, which would sign the new device out too.
+     */
+    private function assertEndingTheStaleSessionKeepsTheRememberMeTokenOfAnotherDevice(callable $request): void
+    {
+        $this->signIn();
+
+        $user_service = app(IUserService::class);
+        $user_service->lockUser($this->user->getId(), false);
+        $user_service->unlockUser($this->user->getId());
+
+        // the remember me token another browser got when it signed in after the unlock
+        $this->user->setRememberToken('remember-token-of-the-other-browser');
+        EntityManager::flush();
+        $this->assertEquals('remember-token-of-the-other-browser', DB::table('users')->where('id', $this->user->getId())->value('remember_token'));
+
+        // the session of before the lock is presented
+        $request();
+
+        $this->assertFalse($this->app['auth']->guard('web')->check(), 'the stale session must be over');
+        $this->assertEquals
+        (
+            'remember-token-of-the-other-browser',
+            DB::table('users')->where('id', $this->user->getId())->value('remember_token'),
+            'ending the stale session must not rotate the remember me token of the other devices'
+        );
+    }
+
+    public function testEndingAStaleSessionInTheAuthMiddlewareKeepsTheRememberMeOfOtherDevices(): void
+    {
+        $this->assertEndingTheStaleSessionKeepsTheRememberMeTokenOfAnotherDevice(function () {
+            $this->get('/accounts/user/profile');
+            $this->assertRedirectedToAction('UserController@getLogin');
+        });
+    }
+
+    public function testEndingAStaleSessionOnTheAuthorizationEndpointKeepsTheRememberMeOfOtherDevices(): void
+    {
+        $this->assertEndingTheStaleSessionKeepsTheRememberMeTokenOfAnotherDevice(function () {
+            $this->authorize();
+        });
+    }
+
+    /**
      * Control: a session opened after the unlock is a new sign in and works.
      */
     public function testSessionOpenedAfterTheUnlockReachesTheProfile(): void

@@ -65,7 +65,9 @@ class Authenticate
                     $current_user->getId()
                 )
             );
-            $this->auth_service->logout();
+            // this device only: logout() would rotate the remember me token and sign the user out of the
+            // devices that signed in after an unlock
+            $this->auth_service->logoutCurrentDevice();
         }
 
        if (Auth::guard($guard)->guest()) {
