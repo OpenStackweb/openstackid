@@ -13,8 +13,10 @@
  **/
 use App\Models\Utils\BaseEntity;
 use App\Repositories\IServerConfigurationRepository;
-use App\Services\Utils\DoctrineTransactionService;
+use Doctrine\Persistence\ManagerRegistry;
 use Illuminate\Contracts\Support\DeferrableProvider;
+// fntechgit/base-api-utils-lv; lower case as declared there, the composer class map is case sensitive
+use services\utils\DoctrineTransactionService;
 use Utils\Services\IdentifierGenerator;
 use Utils\Services\UniqueIdentifierGenerator;
 use Utils\Services\UtilsServiceCatalog;
@@ -37,7 +39,7 @@ final class UtilsProvider extends ServiceProvider implements DeferrableProvider 
 
         App::singleton(UtilsServiceCatalog::CacheService, RedisCacheService::class);
 	    App::singleton(UtilsServiceCatalog::TransactionService, function(){
-            return new DoctrineTransactionService(BaseEntity::EntityManager);
+            return new DoctrineTransactionService(App::make(ManagerRegistry::class), BaseEntity::EntityManager);
         });
         App::singleton(UtilsServiceCatalog::LogService, LogService::class);
         App::singleton(UtilsServiceCatalog::LockManagerService,  LockManagerService::class);

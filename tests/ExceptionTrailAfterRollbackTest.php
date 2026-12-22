@@ -20,12 +20,12 @@ use Illuminate\Support\Facades\App;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use LaravelDoctrine\ORM\Facades\EntityManager;
-use Utils\Db\ITransactionService;
+use libs\utils\ITransactionService;
 use Utils\Services\UtilsServiceCatalog;
 
 /**
- * A rolled back transaction replaces the entity manager, so the user the session
- * guard already holds is unknown to the new one.
+ * A rolled back transaction clears the entity manager, so the user the session
+ * guard already holds is no longer managed by it.
  */
 final class ExceptionTrailAfterRollbackTest extends BrowserKitTestCase
 {

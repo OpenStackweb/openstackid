@@ -74,7 +74,7 @@ use OAuth2\Services\IUserConsentService;
 use Services\OAuth2\ResourceServer\UserService;
 use utils\Base64UrlRepresentation;
 use utils\ByteUtil;
-use Utils\Db\ITransactionService;
+use libs\utils\ITransactionService;
 use Utils\Exceptions\ConfigurationException;
 use Utils\Exceptions\UnacquiredLockException;
 use Utils\IPHelper;

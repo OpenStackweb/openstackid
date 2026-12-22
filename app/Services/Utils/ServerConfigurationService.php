@@ -18,7 +18,7 @@ use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Log;
 use Models\ServerConfiguration;
 use OpenId\Services\IServerConfigurationService;
-use Utils\Db\ITransactionService;
+use libs\utils\ITransactionService;
 use Utils\Services\ICacheService;
 use Utils\Services\IServerConfigurationService as IOpenIdServerConfigurationService;
 /**

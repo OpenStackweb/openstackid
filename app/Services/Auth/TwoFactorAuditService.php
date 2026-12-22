@@ -18,7 +18,7 @@ use App\libs\Auth\Models\TwoFactorAuditLog;
 use Auth\Repositories\ITwoFactorAuditLogRepository;
 use Auth\User;
 use Illuminate\Support\Facades\Log;
-use Utils\Db\ITransactionService;
+use libs\utils\ITransactionService;
 
 /**
  * Class TwoFactorAuditService

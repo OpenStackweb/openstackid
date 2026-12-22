@@ -22,7 +22,7 @@ use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Queue;
 use Mockery;
 use Tests\TestCase;
-use Utils\Db\ITransactionService;
+use libs\utils\ITransactionService;
 
 /**
  * Class TwoFactorAuditServiceTest

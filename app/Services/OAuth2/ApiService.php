@@ -21,7 +21,7 @@ use models\utils\IEntity;
 use OAuth2\Repositories\IApiRepository;
 use OAuth2\Repositories\IResourceServerRepository;
 use OAuth2\Services\IApiService;
-use Utils\Db\ITransactionService;
+use libs\utils\ITransactionService;
 /**
  * Class ApiService
  * @package Services\OAuth2

@@ -22,7 +22,7 @@ use OAuth2\Exceptions\InvalidClientException;
 use OAuth2\Exceptions\InvalidRedeemAuthCodeException;
 use OAuth2\Exceptions\OAuth2ClientBaseException;
 use OAuth2\Repositories\IClientRepository;
-use Utils\Db\ITransactionService;
+use libs\utils\ITransactionService;
 use Utils\Services\ISecurityPolicy;
 use Utils\Services\ISecurityPolicyCounterMeasure;
 use Models\OAuth2\OAuth2TrailException;

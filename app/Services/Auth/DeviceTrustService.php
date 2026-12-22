@@ -23,7 +23,7 @@ use DateTimeZone;
 use Illuminate\Support\Facades\Log;
 use models\exceptions\EntityNotFoundException;
 use Utils\IPHelper;
-use Utils\Db\ITransactionService;
+use libs\utils\ITransactionService;
 
 /**
  * Class DeviceTrustService

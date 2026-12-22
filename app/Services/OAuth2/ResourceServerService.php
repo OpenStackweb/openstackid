@@ -21,7 +21,7 @@ use OAuth2\Repositories\IClientRepository;
 use OAuth2\Repositories\IResourceServerRepository;
 use OAuth2\Services\IClientService;
 use OAuth2\Services\IResourceServerService;
-use Utils\Db\ITransactionService;
+use libs\utils\ITransactionService;
 /**
  * Class ResourceServerService
  * @package Services\OAuth2

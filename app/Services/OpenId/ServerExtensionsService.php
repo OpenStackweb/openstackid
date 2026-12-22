@@ -16,7 +16,7 @@ use App\Repositories\IServerExtensionRepository;
 use App\Services\AbstractService;
 use OpenId\Services\IServerExtensionsService;
 use ReflectionClass;
-use Utils\Db\ITransactionService;
+use libs\utils\ITransactionService;
 use Utils\Services\ServiceLocator;
 
 /**

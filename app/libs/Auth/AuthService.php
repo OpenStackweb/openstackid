@@ -42,7 +42,7 @@ use OpenId\Services\IUserService;
 use Services\IUserActionService;
 use Strategies\MFA\IMFAChallengeStrategy;
 use utils\Base64UrlRepresentation;
-use Utils\Db\ITransactionService;
+use libs\utils\ITransactionService;
 use Utils\IPHelper;
 use Utils\Services\IAuthService;
 use Utils\Services\ICacheService;
