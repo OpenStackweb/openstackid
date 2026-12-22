@@ -48,9 +48,10 @@ class OnUserLogin
     {
         $user = $event->user;
         Log::debug(sprintf("OnUserLogin::handle user %s (%s)", $user->getEmail(), $user->getId()));
-        // when this session signed in: a lock of the account after it ends the session for good, even if
-        // the account is unlocked before the next request (see UserSessionsInvalidation)
-        Session::put(UserSessionsInvalidation::SessionStartedAtKey, microtime(true));
+        // the epoch of the sessions of the user when this one signed in: a lock of the account after it ends
+        // the session for good, even if the account is unlocked before the next request (see
+        // UserSessionsInvalidation)
+        Session::put(UserSessionsInvalidation::SessionEpochKey, UserSessionsInvalidation::epochOf($user));
         // A "remember me" cookie signed the user in on a new session (SessionGuard::user()
         // through the recaller): no Auth::login(), so no sign-in path registered the
         // principal. Without it the session has no auth_time and the logout cutoff

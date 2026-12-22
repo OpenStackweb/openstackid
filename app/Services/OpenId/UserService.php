@@ -248,9 +248,9 @@ final class UserService extends AbstractService implements IUserService
      * @return User
      * @throws EntityNotFoundException
      */
-    private function commitLock(int $user_id): User
+    private function commitLock(int $user_id, bool $revoke_tokens): User
     {
-        return $this->tx_service->transaction(function () use ($user_id) {
+        return $this->tx_service->transaction(function () use ($user_id, $revoke_tokens) {
             // under the lock of the user: an issuance of tokens running now commits before the lock does,
             // so the revocation that follows sees its tokens (see IUserRepository::getByIdExclusiveLock)
             $user = $this->repository->getByIdExclusiveLock($user_id);
@@ -270,6 +270,10 @@ final class UserService extends AbstractService implements IUserService
             $this->tx_service->afterCommit(function () use ($user_id, $action) {
                 AddUserAction::dispatch($user_id, IPHelper::getUserIp(), $action);
             });
+            // the instant of the lock is taken here, under the lock of the row: the revocation job, its fallback,
+            // the refresh and the code exchange all read it from the user (the automatic lock revokes nothing)
+            if ($revoke_tokens)
+                $user->markTokensRevoked();
             return $user;
         });
     }
@@ -293,7 +297,7 @@ final class UserService extends AbstractService implements IUserService
      */
     private function lockAccount(int $user_id, bool $revoke_tokens): User
     {
-        $user = $this->commitLock($user_id);
+        $user = $this->commitLock($user_id, $revoke_tokens);
 
         $this->onUserLocked($user, $revoke_tokens);
 
@@ -301,11 +305,11 @@ final class UserService extends AbstractService implements IUserService
     }
 
     /**
-     * What follows a lock once it is committed: the marker of the sessions it ends and, when asked, the
-     * revocation of the tokens. Neither may keep the other from running: the marker is written to the cache,
+     * What follows a lock once it is committed: the logout cutoff of the id_tokens and, when asked, the
+     * revocation of the tokens. Neither may keep the other from running: the cutoff is written to the cache,
      * and a cache that is down must not leave the account inactive with its tokens in place. A failure of the
-     * marker is not swallowed (without it an unlock would bring the old sessions back unnoticed): it reaches
-     * the caller once the revocation was attempted.
+     * cutoff is not swallowed (an id_token_hint minted before the lock could still restore a session): it
+     * reaches the caller once the revocation was attempted.
      * @param User $user
      * @param bool $revoke_tokens
      * @return void
@@ -314,10 +318,10 @@ final class UserService extends AbstractService implements IUserService
     {
         $marker_failure = null;
         try {
-            // the sessions opened before the lock stay ended even if the account is unlocked before their next request
-            UserSessionsInvalidation::mark($this->cache_service, $user->getId());
+            // (the web sessions opened before the lock are ended by the epoch written in the lock itself)
+            UserSessionsInvalidation::markLoggedOut($this->cache_service, $user->getId());
         } catch (\Throwable $ex) {
-            Log::error(sprintf("UserService::onUserLocked could not mark the sessions of user %s as ended by the lock: %s", $user->getId(), $ex->getMessage()));
+            Log::error(sprintf("UserService::onUserLocked could not move the logout cutoff of user %s: %s", $user->getId(), $ex->getMessage()));
             $marker_failure = $ex;
         }
 
@@ -595,6 +599,8 @@ final class UserService extends AbstractService implements IUserService
             if ($former_active && !$user->isActive()) {
                 Log::warning(sprintf("UserService::update user id %s - deactivated", $id));
                 $deactivated = true;
+                // same as lockUser(): the instant is taken in this transaction, under the lock of the row
+                $user->markTokensRevoked();
             }
 
             // enable2FA() runs after this transaction commits, so check its precondition here

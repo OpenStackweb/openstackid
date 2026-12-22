@@ -185,9 +185,8 @@ final class AuthService extends AbstractService implements IAuthService
 
         return UserSessionsInvalidation::isInvalidated
         (
-            $this->cache_service,
-            $user->getId(),
-            Session::get(UserSessionsInvalidation::SessionStartedAtKey)
+            $user,
+            Session::get(UserSessionsInvalidation::SessionEpochKey)
         );
     }
 
