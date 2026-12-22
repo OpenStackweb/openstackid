@@ -51,7 +51,7 @@ final class UserSessionsInvalidation
     }
 
     /**
-     * A marker has to outlive the sessions and the id_tokens it invalidates.
+     * The logout cutoff has to outlive the id_tokens it invalidates (and the sessions it ends).
      * @return int seconds
      */
     private static function ttl(): int
@@ -61,12 +61,16 @@ final class UserSessionsInvalidation
 
     /**
      * Writes the marker of the sessions the lock ends: call it once the lock is committed.
+     * The marker of the lock does not expire. session.lifetime is an idle timeout: a session that requests a
+     * public route (/oauth2/check-session) keeps being renewed without going through the check, so no
+     * lifetime of the marker is long enough to be sure that every session of before the lock is gone. A
+     * session stamped at or before it is dead for good; a later lock moves it forward.
      * @param ICacheService $cache_service
      * @param int $user_id
      */
     public static function mark(ICacheService $cache_service, int $user_id): void
     {
-        $cache_service->setSingleValue(self::lockedAtKey($user_id), (string)microtime(true), self::ttl());
+        $cache_service->setSingleValue(self::lockedAtKey($user_id), (string)microtime(true));
         $cache_service->setSingleValue(self::loggedOutAtKey($user_id), (string)time(), self::ttl());
     }
 
