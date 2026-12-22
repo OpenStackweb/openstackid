@@ -20,10 +20,12 @@ use Auth\Repositories\IUserRepository;
 use Auth\User;
 use Illuminate\Cookie\CookieValuePrefix;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Cookie;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Facades\Redis;
 use Illuminate\Support\Facades\Session;
 use Illuminate\Support\Str;
 use Illuminate\Support\Testing\Fakes\QueueFake;
@@ -412,6 +414,124 @@ final class LockUserRevokeTokenTest extends OpenStackIDBaseTestCase
     }
 
     // -------------------------------------------------------------------------
+    // The instants of the lock live in the user: nothing depends on the revocation job having run
+    // -------------------------------------------------------------------------
+
+    private function lockColumns(): object
+    {
+        return DB::table('users')->where('id', $this->user->getId())
+            ->first(['sessions_invalid_before', 'tokens_revoked_before']);
+    }
+
+    /**
+     * A refresh token of before the lock cannot be redeemed after the unlock, even if the revocation job did
+     * not run yet: what the refresh would issue is newer than the cutoff of the job, so the job would leave it.
+     */
+    public function testRefreshTokenOfBeforeALockCannotBeRedeemedAfterTheUnlockWhileTheJobIsHeld(): void
+    {
+        [, $refresh_token] = $this->issueTokens();
+
+        $user_service = app(IUserService::class);
+        $user_service->lockUser($this->user->getId());
+        Queue::assertPushed(RevokeUserGrantsOnUserLocked::class);   // pushed, not run
+        $user_service->unlockUser($this->user->getId());
+
+        $response = $this->refresh($refresh_token);
+        $this->assertResponseStatus(400);
+        $content = json_decode($response->getContent());
+        $this->assertEquals(OAuth2Protocol::OAuth2Protocol_Error_InvalidGrant, $content->error);
+        $this->assertStringContainsString('lock', $content->error_description);
+        $this->assertStringNotContainsString($refresh_token, $content->error_description);
+    }
+
+    /**
+     * The same for an authorization code of before the lock.
+     */
+    public function testAuthorizationCodeOfBeforeALockCannotBeExchangedAfterTheUnlockWhileTheJobIsHeld(): void
+    {
+        $code = $this->issueCode();
+
+        $user_service = app(IUserService::class);
+        $user_service->lockUser($this->user->getId());
+        $user_service->unlockUser($this->user->getId());
+
+        $this->asClientOnly();
+        $response = $this->exchangeCode($code);
+        $this->assertResponseStatus(400);
+        $content = json_decode($response->getContent());
+        $this->assertEquals(OAuth2Protocol::OAuth2Protocol_Error_InvalidGrant, $content->error);
+        $this->assertStringNotContainsString($code, $content->error_description);
+    }
+
+    /**
+     * The automatic lock (failed sign ins) ends the sessions but revokes nothing: the tokens of the user
+     * work again after the unlock.
+     */
+    public function testRefreshTokenOfBeforeAnAutomaticLockWorksAfterTheUnlock(): void
+    {
+        [, $refresh_token] = $this->issueTokens();
+
+        $user_service = app(IUserService::class);
+        $user_service->lockUser($this->user->getId(), false);
+        $user_service->unlockUser($this->user->getId());
+
+        $this->refresh($refresh_token);
+        $this->assertResponseStatus(200);
+    }
+
+    /**
+     * Both instants are written in the lock (and the cutoff of the job is the same instant), the automatic
+     * lock writes only the one of the sessions, and a later lock never moves them back.
+     */
+    public function testTheLockWritesItsInstantsInTheUser(): void
+    {
+        $this->assertNull($this->lockColumns()->sessions_invalid_before);
+        $this->assertNull($this->lockColumns()->tokens_revoked_before);
+
+        $user_service = app(IUserService::class);
+        $user_service->lockUser($this->user->getId(), false);
+        $after_automatic = $this->lockColumns();
+        $this->assertNotNull($after_automatic->sessions_invalid_before);
+        $this->assertNull($after_automatic->tokens_revoked_before, 'the automatic lock revokes nothing');
+
+        $user_service->unlockUser($this->user->getId());
+        $this->freshRequestContext();
+        $user_service->lockUser($this->user->getId());
+        $after_admin = $this->lockColumns();
+        $this->assertGreaterThanOrEqual(intval($after_automatic->sessions_invalid_before), intval($after_admin->sessions_invalid_before));
+        $this->assertNotNull($after_admin->tokens_revoked_before);
+
+        // the job (the queued one, a retry and the synchronous fallback alike) cuts off at that instant
+        $job = Queue::pushed(RevokeUserGrantsOnUserLocked::class)->first();
+        $cutoff = (new \ReflectionProperty($job, 'issued_before'))->getValue($job);
+        $this->assertSame
+        (
+            intval($after_admin->tokens_revoked_before),
+            intval($cutoff->format('U')) * 1000000 + intval($cutoff->format('u'))
+        );
+    }
+
+    /**
+     * The instants are in the database: a flush of the cache (an eviction, a restart without persistence)
+     * does not bring the session of before the lock back.
+     */
+    public function testSessionOfBeforeALockStaysEndedAfterTheCacheIsFlushed(): void
+    {
+        $this->signIn();
+
+        $user_service = app(IUserService::class);
+        $user_service->lockUser($this->user->getId(), false);
+        $user_service->unlockUser($this->user->getId());
+
+        Redis::connection()->flushall();
+        Cache::flush();
+
+        $this->get('/accounts/user/profile');
+        $this->assertRedirectedToAction('UserController@getLogin');
+        $this->assertFalse($this->app['auth']->guard('web')->check());
+    }
+
+    // -------------------------------------------------------------------------
     // The web session of a locked user ends
     // -------------------------------------------------------------------------
 
@@ -448,9 +568,9 @@ final class LockUserRevokeTokenTest extends OpenStackIDBaseTestCase
     }
 
     /**
-     * Makes the write of the marker of the sessions a lock ends fail, as it does when the cache is down.
+     * Makes the write of the logout cutoff (the part kept in the cache) fail, as it does when the cache is down.
      */
-    private function breakTheSessionMarker(): void
+    private function breakTheLogoutCutoff(): void
     {
         $cache = Mockery::mock(ICacheService::class)->shouldIgnoreMissing();
         $cache->shouldReceive('setSingleValue')->andThrow(new \RuntimeException('the cache is down'));
@@ -461,17 +581,17 @@ final class LockUserRevokeTokenTest extends OpenStackIDBaseTestCase
     }
 
     /**
-     * The lock is committed when the marker is written: a failure of the write must not keep the revocation of
+     * The lock is committed when the cutoff is written: a failure of the write must not keep the revocation of
      * the tokens from being queued (the account would stay inactive with its tokens in place), and it is not
      * swallowed either: the caller sees it.
      */
-    public function testAdministrativeLockRevokesTheTokensEvenIfTheSessionMarkerFails(): void
+    public function testAdministrativeLockRevokesTheTokensEvenIfTheLogoutCutoffFails(): void
     {
-        $this->breakTheSessionMarker();
+        $this->breakTheLogoutCutoff();
 
         try {
             app(IUserService::class)->lockUser($this->user->getId());
-            $this->fail('the failure of the marker must reach the caller');
+            $this->fail('the failure of the cache must reach the caller');
         } catch (\RuntimeException $ex) {
             $this->assertEquals('the cache is down', $ex->getMessage());
         }
@@ -483,14 +603,14 @@ final class LockUserRevokeTokenTest extends OpenStackIDBaseTestCase
     /**
      * The same for unchecking Active on the edit user page.
      */
-    public function testDeactivatingFromTheEditUserPageRevokesTheTokensEvenIfTheSessionMarkerFails(): void
+    public function testDeactivatingFromTheEditUserPageRevokesTheTokensEvenIfTheLogoutCutoffFails(): void
     {
-        $this->breakTheSessionMarker();
+        $this->breakTheLogoutCutoff();
         $this->freshRequestContext();
 
         try {
             app(IUserService::class)->update($this->user->getId(), ['active' => 0]);
-            $this->fail('the failure of the marker must reach the caller');
+            $this->fail('the failure of the cache must reach the caller');
         } catch (\RuntimeException $ex) {
             $this->assertEquals('the cache is down', $ex->getMessage());
         }

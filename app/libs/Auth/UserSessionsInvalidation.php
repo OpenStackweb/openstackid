@@ -18,26 +18,33 @@ use Utils\Services\ICacheService;
 /**
  * Class UserSessionsInvalidation
  * Locking (deactivating) a user ends its web session on the next request, because the account is inactive.
- * Unlocking it before that request would let the session resume without a fresh sign-in: a marker, written
- * when the lock commits, tells the sessions opened before it apart, so they stay ended after the unlock.
- * Every sign-in stamps its session (OnUserLogin); the sessions stamped at or before the marker are invalid.
- * The marker also moves the logout cutoff, so no id_token_hint minted before the lock can restore a session.
+ * Unlocking it before that request would let the session resume without a fresh sign-in.
+ *
+ * The lock writes its instant in the user (User::$sessions_invalid_before), in the transaction of the lock and
+ * under the lock of the row: no clock of the caller and no window between the commit and a later write.
+ * Every sign-in stamps its session with the value the user has at that moment (the epoch of the sessions of
+ * the user); a session whose epoch is not the current one was opened before a lock and is over for good.
+ * A session that signs in while the lock commits reads either the old epoch (stale, so it is over) or the
+ * account already inactive (so it cannot sign in): it never ends up with the new one by mistake.
+ *
+ * The logout cutoff is the part kept in the cache: no id_token_hint minted before the lock can restore a
+ * session (see AuthService::markUserLoggedOut()).
  * @package Auth
  */
 final class UserSessionsInvalidation
 {
     /**
-     * Session key: when this session signed in (microtime).
+     * Session key: the epoch of the sessions of the user when this session signed in.
      */
-    const SessionStartedAtKey = 'session_started_at';
+    const SessionEpochKey = 'sessions_epoch';
 
     /**
-     * @param int $user_id
-     * @return string
+     * @param User $user
+     * @return int the epoch to stamp a session that signs in now: 0 if the user was never locked
      */
-    public static function lockedAtKey(int $user_id): string
+    public static function epochOf(User $user): int
     {
-        return 'user.sessions_locked_at.' . $user_id;
+        return $user->getSessionsInvalidBefore() ?? 0;
     }
 
     /**
@@ -60,31 +67,23 @@ final class UserSessionsInvalidation
     }
 
     /**
-     * Writes the marker of the sessions the lock ends: call it once the lock is committed.
-     * The marker of the lock does not expire. session.lifetime is an idle timeout: a session that requests a
-     * public route (/oauth2/check-session) keeps being renewed without going through the check, so no
-     * lifetime of the marker is long enough to be sure that every session of before the lock is gone. A
-     * session stamped at or before it is dead for good; a later lock moves it forward.
+     * Moves the logout cutoff of the user to now: call it once the lock is committed.
      * @param ICacheService $cache_service
      * @param int $user_id
      */
-    public static function mark(ICacheService $cache_service, int $user_id): void
+    public static function markLoggedOut(ICacheService $cache_service, int $user_id): void
     {
-        $cache_service->setSingleValue(self::lockedAtKey($user_id), (string)microtime(true));
         $cache_service->setSingleValue(self::loggedOutAtKey($user_id), (string)time(), self::ttl());
     }
 
     /**
-     * @param ICacheService $cache_service
-     * @param int $user_id
-     * @param mixed $session_started_at the SessionStartedAtKey of the session, null if it has none
-     * @return bool whether the session was opened before the user was locked
+     * @param User $user
+     * @param mixed $session_epoch the SessionEpochKey of the session, null if it has none
+     * @return bool whether the session was opened before the last lock of the user. A session without epoch
+     *              predates the column: it is valid only while the user was never locked.
      */
-    public static function isInvalidated(ICacheService $cache_service, int $user_id, $session_started_at): bool
+    public static function isInvalidated(User $user, $session_epoch): bool
     {
-        $locked_at = $cache_service->getSingleValue(self::lockedAtKey($user_id));
-        if (empty($locked_at)) return false;
-        // a session without stamp predates the marker
-        return empty($session_started_at) || floatval($session_started_at) <= floatval($locked_at);
+        return intval($session_epoch) !== self::epochOf($user);
     }
 }

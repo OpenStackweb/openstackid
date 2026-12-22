@@ -712,6 +712,16 @@ final class TokenService extends AbstractService implements ITokenService
                 "Owner of refresh token is not active."
             );
 
+            // a lock that revokes the tokens also ends the refresh tokens created before it, whether the
+            // revocation job ran or not: the account can be unlocked before it does, and what this refresh
+            // issues (and a rotated refresh token) is newer than its cutoff, so the job would leave it alone.
+            // The owner row is locked, so the instant read here is the committed one
+            $issued = $refresh_token->getIssued();
+            if (!is_null($owner) && !empty($issued) && $owner->hasLockRevokedGrantsCreatedAt(new \DateTimeImmutable($issued, new \DateTimeZone('UTC')))) {
+                Log::warning(sprintf("TokenService::createAccessTokenFromRefreshToken refresh token of user %s was created before a lock that revoked the tokens.", $owner->getId()));
+                throw new InvalidGrantTypeException("Refresh token was revoked by a lock of its owner.");
+            }
+
             $refresh_token_value = $refresh_token->getValue();
             $refresh_token_hashed_value = Hash::compute('sha256', $refresh_token_value);
 

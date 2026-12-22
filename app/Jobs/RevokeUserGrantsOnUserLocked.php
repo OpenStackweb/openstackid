@@ -29,8 +29,8 @@ class RevokeUserGrantsOnUserLocked extends RevokeUserGrants
      */
     public function __construct(User $user, ?int $actor_id = null)
     {
-        // built when the lock is committed: it covers the grants the user holds now, not the ones it
-        // gets if the account is unlocked before the job runs (or a retry of it)
-        parent::__construct($user, null, self::REASON, $actor_id, new \DateTimeImmutable('now', new \DateTimeZone('UTC')));
+        // the instant of the lock, taken under the lock of the row (User::markTokensRevoked): the queue, a retry
+        // and the synchronous fallback all use it, so none of them reaches what the user got after the unlock
+        parent::__construct($user, null, self::REASON, $actor_id, $user->getTokensRevokedBeforeDate() ?? new \DateTimeImmutable('now', new \DateTimeZone('UTC')));
     }
 }

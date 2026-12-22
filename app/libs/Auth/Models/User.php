@@ -152,6 +152,22 @@ class User extends BaseEntity
     private $login_failed_attempt;
 
     /**
+     * Instant of the last lock (unix time in microseconds), taken in the transaction of the lock under the lock
+     * of the row. The web sessions that signed in before it are over (see UserSessionsInvalidation).
+     * @var int|null
+     */
+    #[ORM\Column(name: 'sessions_invalid_before', nullable: true, type: 'bigint')]
+    private $sessions_invalid_before;
+
+    /**
+     * Instant of the last lock that revokes the tokens (unix time in microseconds), taken like the one above.
+     * The refresh tokens and authorization codes created at or before it cannot be redeemed.
+     * @var int|null
+     */
+    #[ORM\Column(name: 'tokens_revoked_before', nullable: true, type: 'bigint')]
+    private $tokens_revoked_before;
+
+    /**
      * @var string
      */
     #[ORM\Column(name: 'remember_token', nullable: true, type: 'string')]
@@ -1935,11 +1951,80 @@ SQL;
             // user in again after the unlock (the cookie lasts 400 days and is only voided if it reaches the
             // IdP while the account is still locked)
             $this->remember_token = null;
+            // and so does a web session opened before it: the instant is taken here, in the transaction of the
+            // lock, not after it commits
+            $this->sessions_invalid_before = self::nowInMicroseconds($this->sessions_invalid_before);
             Event::dispatch(new UserSpamStateUpdated(
                     $this->getId()
                 )
             );
         }
+    }
+
+    /**
+     * Marks the tokens of the user as revoked by a lock: call it in the transaction of an administrative lock (or
+     * of unchecking Active), next to deActivate(). The revocation job takes this instant as its cutoff.
+     * @return int the instant (unix time in microseconds)
+     */
+    public function markTokensRevoked(): int
+    {
+        $this->tokens_revoked_before = self::nowInMicroseconds($this->tokens_revoked_before);
+        return $this->tokens_revoked_before;
+    }
+
+    /**
+     * Never goes back: a later lock moves the instant forward, whatever the clock does.
+     * @param int|string|null $previous
+     * @return int
+     */
+    private static function nowInMicroseconds($previous): int
+    {
+        return max(intval($previous), intval(microtime(true) * 1000000));
+    }
+
+    /**
+     * @return int|null instant of the last lock (unix time in microseconds), null if the user was never locked
+     */
+    public function getSessionsInvalidBefore(): ?int
+    {
+        return is_null($this->sessions_invalid_before) ? null : intval($this->sessions_invalid_before);
+    }
+
+    /**
+     * @return int|null instant of the last lock that revokes the tokens (unix time in microseconds)
+     */
+    public function getTokensRevokedBefore(): ?int
+    {
+        return is_null($this->tokens_revoked_before) ? null : intval($this->tokens_revoked_before);
+    }
+
+    /**
+     * @return \DateTimeImmutable|null the instant of the last lock that revokes the tokens
+     */
+    public function getTokensRevokedBeforeDate(): ?\DateTimeImmutable
+    {
+        $us = $this->getTokensRevokedBefore();
+        if (is_null($us)) return null;
+        return \DateTimeImmutable::createFromFormat
+        (
+            'U.u',
+            sprintf('%d.%06d', intdiv($us, 1000000), $us % 1000000),
+            new \DateTimeZone('UTC')
+        );
+    }
+
+    /**
+     * Whether a lock revoked the grants (refresh tokens, authorization codes) created at the given time: they
+     * cannot be redeemed, even if the account was unlocked before the revocation job ran.
+     * @param \DateTimeInterface $created_at
+     * @return bool
+     */
+    public function hasLockRevokedGrantsCreatedAt(\DateTimeInterface $created_at): bool
+    {
+        $revoked_before = $this->getTokensRevokedBefore();
+        if (is_null($revoked_before)) return false;
+        $created_us = $created_at->getTimestamp() * 1000000 + intval($created_at->format('u'));
+        return $created_us <= $revoked_before;
     }
 
     /**
