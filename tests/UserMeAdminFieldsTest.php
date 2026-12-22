@@ -141,4 +141,26 @@ final class UserMeAdminFieldsTest extends OpenStackIDBaseTestCase
         $this->assertEquals(1, $row->email_verified);
         $this->assertEquals($current_groups, $this->getGroupIds($user->getId()));
     }
+
+    /**
+     * The ignored fields are not validated: a malformed value does not reject the rest of the update.
+     */
+    public function testMalformedAdminFieldsAreIgnoredThroughMe(): void
+    {
+        $user = $this->buildUser();
+        $this->be($user, 'web');
+
+        $this->put('/admin/api/v1/users/me', [
+            'active'         => 'abc',
+            'email_verified' => 'abc',
+            'groups'         => 'abc',
+            'first_name'     => 'Renamed',
+        ])->assertResponseStatus(201);
+
+        $row = $this->getUserRow($user->getId());
+        $this->assertEquals('Renamed', $row->first_name);
+        $this->assertEquals(1, $row->active);
+        $this->assertEquals(1, $row->email_verified);
+        $this->assertEquals([], $this->getGroupIds($user->getId()));
+    }
 }

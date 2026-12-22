@@ -253,7 +253,12 @@ final class UserApiController extends APICRUDController
      */
     protected function getUpdatePayloadValidationRules(): array
     {
-        return UserValidationRulesFactory::build([], true, Auth::user());
+        $rules = UserValidationRulesFactory::build([], true, Auth::user());
+        // the admin fields are ignored for the owner (curateUpdatePayload), so they are not validated either
+        if ($this->updating_me)
+            foreach (self::AdminOnlyFields as $field)
+                unset($rules[$field]);
+        return $rules;
     }
 
     protected function curateUpdatePayload(array $payload): array
