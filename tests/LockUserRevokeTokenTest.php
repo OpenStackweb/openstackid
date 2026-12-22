@@ -37,6 +37,7 @@ use OpenId\Services\IUserService;
 use Services\SecurityPolicies\LockUserCounterMeasure;
 use Tests\Traits\OAuth2CodeFlow;
 use Utils\Services\IAuthService;
+use Utils\Services\ICacheService;
 use Utils\Services\UtilsServiceCatalog;
 
 /**
@@ -444,6 +445,58 @@ final class LockUserRevokeTokenTest extends OpenStackIDBaseTestCase
 
         $this->assertRedirectedToAction('UserController@getLogin');
         $this->assertFalse($this->app['auth']->guard('web')->check());
+    }
+
+    /**
+     * Makes the write of the marker of the sessions a lock ends fail, as it does when the cache is down.
+     */
+    private function breakTheSessionMarker(): void
+    {
+        $cache = Mockery::mock(ICacheService::class)->shouldIgnoreMissing();
+        $cache->shouldReceive('setSingleValue')->andThrow(new \RuntimeException('the cache is down'));
+
+        $service = app(IUserService::class);
+        $property = new \ReflectionProperty(get_class($service), 'cache_service');
+        $property->setValue($service, $cache);
+    }
+
+    /**
+     * The lock is committed when the marker is written: a failure of the write must not keep the revocation of
+     * the tokens from being queued (the account would stay inactive with its tokens in place), and it is not
+     * swallowed either: the caller sees it.
+     */
+    public function testAdministrativeLockRevokesTheTokensEvenIfTheSessionMarkerFails(): void
+    {
+        $this->breakTheSessionMarker();
+
+        try {
+            app(IUserService::class)->lockUser($this->user->getId());
+            $this->fail('the failure of the marker must reach the caller');
+        } catch (\RuntimeException $ex) {
+            $this->assertEquals('the cache is down', $ex->getMessage());
+        }
+
+        $this->assertEquals(0, DB::table('users')->where('id', $this->user->getId())->value('active'));
+        Queue::assertPushed(RevokeUserGrantsOnUserLocked::class);
+    }
+
+    /**
+     * The same for unchecking Active on the edit user page.
+     */
+    public function testDeactivatingFromTheEditUserPageRevokesTheTokensEvenIfTheSessionMarkerFails(): void
+    {
+        $this->breakTheSessionMarker();
+        $this->freshRequestContext();
+
+        try {
+            app(IUserService::class)->update($this->user->getId(), ['active' => 0]);
+            $this->fail('the failure of the marker must reach the caller');
+        } catch (\RuntimeException $ex) {
+            $this->assertEquals('the cache is down', $ex->getMessage());
+        }
+
+        $this->assertEquals(0, DB::table('users')->where('id', $this->user->getId())->value('active'));
+        Queue::assertPushed(RevokeUserGrantsOnUserLocked::class);
     }
 
     /**

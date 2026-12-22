@@ -242,13 +242,37 @@ final class UserService extends AbstractService implements IUserService
             return $user->lock();
         });
 
-        // the sessions opened before the lock stay ended even if the account is unlocked before their next request
-        UserSessionsInvalidation::mark($this->cache_service, $user->getId());
+        $this->onUserLocked($user, $revoke_tokens);
+
+        return $user;
+    }
+
+    /**
+     * What follows a lock once it is committed: the marker of the sessions it ends and, when asked, the
+     * revocation of the tokens. Neither may keep the other from running: the marker is written to the cache,
+     * and a cache that is down must not leave the account inactive with its tokens in place. A failure of the
+     * marker is not swallowed (without it an unlock would bring the old sessions back unnoticed): it reaches
+     * the caller once the revocation was attempted.
+     * @param User $user
+     * @param bool $revoke_tokens
+     * @return void
+     */
+    private function onUserLocked(User $user, bool $revoke_tokens): void
+    {
+        $marker_failure = null;
+        try {
+            // the sessions opened before the lock stay ended even if the account is unlocked before their next request
+            UserSessionsInvalidation::mark($this->cache_service, $user->getId());
+        } catch (\Throwable $ex) {
+            Log::error(sprintf("UserService::onUserLocked could not mark the sessions of user %s as ended by the lock: %s", $user->getId(), $ex->getMessage()));
+            $marker_failure = $ex;
+        }
 
         if ($revoke_tokens)
             $this->revokeGrantsOnLock($user);
 
-        return $user;
+        if (!is_null($marker_failure))
+            throw $marker_failure;
     }
 
     /**
@@ -559,8 +583,7 @@ final class UserService extends AbstractService implements IUserService
         // deactivating the user (the "Active" checkbox of the edit user page) is an administrative lock:
         // revoke the tokens it holds, queued once the update is committed (the worker retries a failed revocation)
         if ($deactivated) {
-            UserSessionsInvalidation::mark($this->cache_service, $user->getId());
-            $this->revokeGrantsOnLock($user);
+            $this->onUserLocked($user, true);
         }
 
         // after the update transaction: the recovery code service runs its own (it locks the
