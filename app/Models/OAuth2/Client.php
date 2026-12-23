@@ -359,6 +359,15 @@ class Client extends BaseEntity implements IClient
     private $edited_by;
 
     /**
+     * The client that created this one through the service-client API;
+     * null for clients created in the web console.
+     * @var Client|null
+     */
+    #[ORM\JoinColumn(name: 'created_by_client_id', referencedColumnName: 'id', nullable: true, onDelete: 'SET NULL')]
+    #[ORM\ManyToOne(targetEntity: Client::class)]
+    private $created_by_client;
+
+    /**
      * @var ResourceServer
      */
     #[ORM\JoinColumn(name: 'resource_server_id', referencedColumnName: 'id')]
@@ -1321,6 +1330,34 @@ class Client extends BaseEntity implements IClient
     public function setEditedBy(User $editing_user){
         $this->edited_by = $editing_user;
         return $this;
+    }
+
+    /**
+     * @return Client|null
+     */
+    public function getCreatedByClient(): ?Client
+    {
+        return $this->created_by_client;
+    }
+
+    /**
+     * @param Client $client
+     * @return $this
+     */
+    public function setCreatedByClient(Client $client)
+    {
+        $this->created_by_client = $client;
+        return $this;
+    }
+
+    /**
+     * @param Client $client
+     * @return bool true when this client was created by $client through the service-client API
+     */
+    public function wasCreatedBy(Client $client): bool
+    {
+        $creator = $this->created_by_client;
+        return !is_null($creator) && !is_null($client->getId()) && intval($creator->getId()) === intval($client->getId());
     }
 
     public function getEditedByNice()

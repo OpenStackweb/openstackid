@@ -325,10 +325,14 @@ create table if not exists oauth2_client
 	id_token_encrypted_response_alg enum('RSA1_5', 'RSA-OAEP', 'RSA-OAEP-256', 'dir', 'none') default 'none' not null,
 	id_token_encrypted_response_enc enum('A128CBC-HS256', 'A192CBC-HS384', 'A256CBC-HS512', 'none') default 'none' not null,
 	edited_by_id bigint unsigned null,
+	created_by_client_id bigint unsigned null,
 	constraint oauth2_client_client_id_unique
 		unique (client_id),
 	constraint oauth2_client_edited_by_id_foreign
 		foreign key (edited_by_id) references openid_users (id),
+	constraint FK_OAUTH2_CLIENT_CREATED_BY_CLIENT_ID
+		foreign key (created_by_client_id) references oauth2_client (id)
+			on delete set null,
 	constraint oauth2_client_resource_server_id_foreign
 		foreign key (resource_server_id) references oauth2_resource_server (id),
 	constraint oauth2_client_user_id_foreign
@@ -368,6 +372,10 @@ create index oauth2_assymetric_keys_oauth2_client_id_index
 
 create index oauth2_client_edited_by_id_index
 	on oauth2_client (edited_by_id)
+;
+
+create index IDX_OAUTH2_CLIENT_CREATED_BY_CLIENT_ID
+	on oauth2_client (created_by_client_id)
 ;
 
 create index oauth2_client_resource_server_id_index
