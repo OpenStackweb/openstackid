@@ -12,6 +12,7 @@
  * limitations under the License.
  **/
 
+use Closure;
 use DateTime;
 use DateTimeZone;
 use Illuminate\Support\Facades\App;
@@ -25,6 +26,8 @@ use Models\OAuth2\ClientPublicKey;
 use OAuth2\Models\IClient;
 use OAuth2\OAuth2Protocol;
 use OAuth2\Services\IServiceClientRegistrationService;
+use Utils\Exceptions\UnacquiredLockException;
+use Utils\Services\ILockManagerService;
 
 /**
  * Class ServiceClientRegistrationServiceTest
@@ -224,6 +227,27 @@ final class ServiceClientRegistrationServiceTest extends OpenStackIDBaseTestCase
         $this->assertFalse($second->wasCreated());
         $this->assertSame($first->getClient()->getClientId(), $second->getClient()->getClientId());
         $this->assertSame($count, $this->clientCount());
+    }
+
+    public function testRegisterWhileAnotherRegistrationHoldsTheLockAsksToRetryAndWritesNothing(): void
+    {
+        // another request for the same key holds the registration lock
+        $this->app->instance(ILockManagerService::class, new class implements ILockManagerService {
+            public function acquireLock($name, $lifetime = 3600) { throw new UnacquiredLockException($name); }
+            public function releaseLock($name) { }
+            public function lock($name, Closure $callback, $lifetime = 3600) { throw new UnacquiredLockException($name); }
+        });
+        $this->app->forgetInstance(IServiceClientRegistrationService::class);
+        $service = App::make(IServiceClientRegistrationService::class);
+        $before = $this->clientCount();
+
+        try {
+            $service->register(self::CallerClientId, $this->payload());
+            $this->fail('the registration was expected to be rejected');
+        } catch (ValidationException $ex) {
+            $this->assertStringContainsString('retry', $ex->getMessage());
+        }
+        $this->assertSame($before, $this->clientCount());
     }
 
     public function testRegisterWithTheKeyOfAnotherCallersClientIsRejected(): void
