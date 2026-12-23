@@ -163,11 +163,14 @@ final class ServiceClientRegistrationService extends AbstractService implements 
      */
     public function revoke(string $caller_client_id, string $client_id): void
     {
-        $caller = $this->client_repository->getClientById($caller_client_id);
         $client = $this->client_repository->getClientById(trim($client_id));
-        // the same answer for a client that does not exist and for one the caller did not create
-        if (is_null($caller) || is_null($client) || !$client->wasCreatedBy($caller))
+        // not found only when the client does not exist: the caller reads it as already deleted
+        if (is_null($client))
             throw new EntityNotFoundException(sprintf('client %s not found.', $client_id));
+
+        $caller = $this->client_repository->getClientById($caller_client_id);
+        if (is_null($caller) || !$client->wasCreatedBy($caller))
+            throw new ValidationException(sprintf('client %s was not created by the calling client.', $client_id));
 
         // dispatches oauth2.client.delete, which revokes the client's tokens
         $this->client_service->delete(intval($client->getId()));

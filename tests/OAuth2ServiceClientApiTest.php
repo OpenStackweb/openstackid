@@ -269,11 +269,12 @@ final class OAuth2ServiceClientApiTest extends OpenStackIDBaseTestCase
     // revoke
     // ------------------------------------------------------------------
 
-    public function testRevokeOfAConsoleClientAnswers404AndKeepsIt(): void
+    public function testRevokeOfAConsoleClientAnswers412AndKeepsIt(): void
     {
         $before = $this->clientCount();
 
-        $this->assertSame(404, $this->revokeClient(self::ConsoleClientId)->getStatusCode());
+        // 404 is kept for a client that does not exist, which the caller reads as already deleted
+        $this->assertSame(412, $this->revokeClient(self::ConsoleClientId)->getStatusCode());
 
         $this->assertSame($before, $this->clientCount());
         $this->assertSame(1, intval(DB::table('oauth2_client')->where('client_id', self::ConsoleClientId)->count()));

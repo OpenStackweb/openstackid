@@ -112,7 +112,7 @@ final class OAuth2ClientApiController extends OAuth2ProtectedController
         path: '/api/v1/clients/{client_id}',
         operationId: 'revokeServiceClient',
         summary: 'Revoke a service client',
-        description: 'Deletes a client that the calling client created, with its keys, and revokes its tokens. Any other client id answers 404.',
+        description: 'Deletes a client that the calling client created, with its keys, and revokes its tokens. A client id that does not exist answers 404; a client that the calling client did not create answers 412 and is kept.',
         tags: ['Clients'],
         security: [['OAuth2ClientsSecurity' => [IClientScopes::Write]]],
         x: ['x-required-client-type' => 'SERVICE'],
@@ -129,7 +129,8 @@ final class OAuth2ClientApiController extends OAuth2ProtectedController
             new OA\Response(response: HttpResponse::HTTP_NO_CONTENT, description: 'Deleted'),
             new OA\Response(response: HttpResponse::HTTP_UNAUTHORIZED, description: 'Unauthorized'),
             new OA\Response(response: HttpResponse::HTTP_FORBIDDEN, description: 'Forbidden - only service accounts holding clients/write are allowed'),
-            new OA\Response(response: HttpResponse::HTTP_NOT_FOUND, description: 'No client with that id was created by the calling client'),
+            new OA\Response(response: HttpResponse::HTTP_NOT_FOUND, description: 'No client with that id exists'),
+            new OA\Response(response: HttpResponse::HTTP_PRECONDITION_FAILED, description: 'The client exists but was not created by the calling client; it is kept'),
             new OA\Response(response: HttpResponse::HTTP_INTERNAL_SERVER_ERROR, description: 'Server error'),
         ]
     )]
