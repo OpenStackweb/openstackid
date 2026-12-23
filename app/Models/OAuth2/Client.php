@@ -801,6 +801,14 @@ class Client extends BaseEntity implements IClient
         return $this->user;
     }
 
+    /**
+     * @return bool
+     */
+    public function hasOwner(): bool
+    {
+        return !is_null($this->user);
+    }
+
     public function getId()
     {
         return $this->id;

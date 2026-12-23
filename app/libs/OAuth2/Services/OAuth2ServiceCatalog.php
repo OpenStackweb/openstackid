@@ -20,4 +20,5 @@ abstract class OAuth2ServiceCatalog
     const AuthenticationStrategy             = \OAuth2\Strategies\IOAuth2AuthenticationStrategy::class;
     const PrincipalService                   = \OAuth2\Services\IPrincipalService::class;
     const SecurityContextService             = \OAuth2\Services\ISecurityContextService::class;
+    const ServiceClientRegistrationService   = \OAuth2\Services\IServiceClientRegistrationService::class;
 }
