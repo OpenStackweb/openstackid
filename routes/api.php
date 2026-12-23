@@ -58,6 +58,13 @@ Route::group(['prefix' => 'groups'], function () {
     Route::get('', 'OAuth2GroupApiController@getAll');
 });
 
+// service clients: created and revoked by approved services
+Route::group(['prefix' => 'clients', 'middleware' => 'service.account'], function () {
+    Route::post('', 'OAuth2ClientApiController@create');
+    // console client ids can contain "/": any id reaches the controller and its uniform 404
+    Route::delete('{client_id}', 'OAuth2ClientApiController@delete')->where('client_id', '.+');
+});
+
 // 3rd Party SSO integrations
 
 Route::group(['prefix' => 'sso'], function () {
