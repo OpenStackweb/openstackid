@@ -12,6 +12,7 @@
  * limitations under the License.
  **/
 
+use App\libs\OAuth2\IClientScopes;
 use App\libs\OAuth2\IGroupScopes;
 use OAuth2\OAuth2Protocol;
 use Models\OAuth2\Api;
@@ -34,6 +35,7 @@ class ApiScopeSeeder extends Seeder {
         $this->seedRegistrationScopes();
         $this->seedSSOScopes();
         $this->seedGroupScopes();
+        $this->seedClientScopes();
     }
 
     private function seedUsersScopes(){
@@ -170,5 +172,18 @@ class ApiScopeSeeder extends Seeder {
             ],
 
         ], 'groups');
+    }
+
+    private function seedClientScopes(){
+        SeedUtils::seedScopes([
+            [
+                'name'               => IClientScopes::Write,
+                'short_description'  => 'Allows to create and revoke service clients.',
+                'description'        => 'Allows an approved service to create SERVICE clients with a public key and a configured set of scopes, and to revoke the clients it created.',
+                'system'             => false,
+                'default'            => false,
+                'groups'             => false,
+            ],
+        ], 'clients');
     }
 }
