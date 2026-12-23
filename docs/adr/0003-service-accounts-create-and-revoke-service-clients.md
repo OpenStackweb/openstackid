@@ -1,0 +1,66 @@
+# 3. Service accounts create and revoke their own service clients
+
+Date: 2026-12-23
+
+## Status
+
+Accepted
+
+## Context
+
+stream-api gives each digital sign its own identity (FN vault `sds/stream-api.md`, D54 and S8). A sign makes an RSA key pair that can't be exported and registers its public key with stream-api. When an admin approves it, stream-api creates a `SERVICE` client in the IdP for that sign, with that key and the scopes `signage/read` and `ably-token/create`. The sign then gets its tokens with `client_credentials` and `private_key_jwt` (RFC 7523). When the sign is replaced or revoked, stream-api deletes the client. S8 also expects that a retried create returns the same client for the same key, and that a 404 on delete means the client is already gone. Ticket: https://app.clickup.com/t/1k5eh57ddzx.
+
+Before this change, only the web console could create a client:
+
+- `ClientService::create()` needs a signed-in user, takes the console's payload, and makes that user the owner.
+- `POST clients` on `routes/web.php` is a console route, behind the session.
+- No API let a service create or delete a client, and nothing recorded which client created another one.
+
+What the IdP already had and this change reuses: `ClientFactory`, `ClientCredentialGenerator`, `ClientPublicKey::buildFromPEM()`, `private_key_jwt` client authentication, the lock manager, `ClientService::delete()` (which revokes the client's tokens through the `oauth2.client.delete` event), the `service.account` middleware, and the `oauth2.endpoint` scope check.
+
+## Decision
+
+1. **Two endpoints on the OAuth2-protected API, for service accounts only.** `POST /api/v1/clients` creates a client, and `DELETE /api/v1/clients/{client_id}` deletes one. Both sit behind `service.account`, so a token of a user application answers 403, and they need the new scope `clients/write` (API `clients`), so a token without it answers 403 too. The migration `Version20261223150100` seeds the API, the scope and both endpoints. The calling service is the client of the access token, never a field of the request.
+2. **A separate service, not a variant of the console's create.** `IServiceClientRegistrationService` (`ServiceClientRegistrationService`) owns `register()` and `revoke()`. `OAuth2ClientApiController` validates the body and calls it once. The console's `ClientService::create()` is not given a flag for this caller: the two operations differ in payload, authorization and owner rule.
+3. **The created client is always the same kind.** It is a confidential `SERVICE` client with `token_endpoint_auth_method` `private_key_jwt`. `ClientCredentialGenerator` still generates a secret, as for every confidential client, but the response never carries it and it can't be used: the token endpoint accepts only the client's registered method (`ClientPlainCredentialsAuthContextValidator`). Its owner is the calling client's owner, and the new column `oauth2_client.created_by_client_id` records the calling client (a foreign key with `ON DELETE SET NULL`).
+4. **Each caller has a fixed list of scopes it may give out.** `OAUTH2_SERVICE_CLIENTS_ALLOWED_SCOPES` is a JSON object from the caller's `client_id` to scope names (`config/oauth2.php`, `service_clients.allowed_scopes`, default `{}`). A requested scope must be in the caller's list, exist, be active, and not be a system scope; otherwise the create answers 412. The new client gets exactly the requested scopes: the default scopes the factory adds, such as `openid`, are removed. A caller with no entry can't create anything.
+5. **The caller sends the public key, and the key identifies the client.** The key must be an RSA public key longer than 1024 bits. It is stored in a canonical PKCS#8 PEM, with type `RSA`, use `sig`, the requested `alg` (`RS256` by default, any of `RS256` to `PS512`), the given `kid` (`app_name` by default), and valid from now for `OAUTH2_SERVICE_CLIENTS_PUBLIC_KEY_LIFETIME_YEARS` years (default 10). A key registered on any other client answers 412.
+6. **A repeated create is safe.** If the caller already registered that key (also when it is sent with other line breaks or another PEM encoding), the answer is 200 with the existing client and nothing changes; the repeat's `app_name`, `scopes`, `alg` and `kid` are ignored. A new client answers 201. The create runs under a lock keyed on the canonical key, so two concurrent creates with one key make one client; the one that can't take the lock answers 412 and can retry. This is the retry S8 expects.
+7. **A caller can delete only the clients it created.** The delete calls `ClientService::delete()`, which removes the client with its keys and revokes its access and refresh tokens. It answers 204. Any other `client_id` (unknown, already deleted, another caller's, or made in the console) answers the same 404, so the endpoint tells nothing about clients the caller doesn't own.
+8. **Errors follow the codebase's mapping.** A body that is not JSON answers 400; a missing, invalid or expired token 401; a user token or a token without `clients/write` 403; a client the caller did not create 404; and every validation or policy failure 412 (missing or invalid field, scope not allowed, invalid, weak or private key, key in use, `app_name` taken, caller inactive, locked or without an owner, lock contention). The OpenAPI document describes both operations under the `Clients` tag with the scheme `OAuth2ClientsSecurity` (client credentials).
+
+### Alternatives considered
+
+- **Dynamic client registration (RFC 7591).** Rejected: it lets anyone, or anyone with an initial access token, register a client of their choosing. Here a known service needs one narrow kind of client, with an owner and scopes it can't choose freely.
+- **A flag on the console's `ClientService::create()`.** Rejected: that method depends on a signed-in user and the console's payload, and a flag would mix two authorization rules in one path (FN vault `patterns/software-design-patterns.md`). The cost is a second creation path to keep in step with the console's.
+- **A fixed system user as owner.** Rejected (Sebastian, 2026-12-23): the client inherits the calling client's owner, so whoever owns stream-api's client also owns the clients it makes.
+- **Any scope the caller itself holds.** Rejected (Sebastian, 2026-12-23): the limit belongs to the calling service, so a list per caller bounds what a compromised caller can hand out.
+- **Key validity sent in the request.** Rejected (Sebastian, 2026-12-23): it is fixed by configuration, so a caller can't register a key that never expires.
+
+## Consequences
+
+**Enabled:**
+- stream-api can create a sign's client when an admin approves the sign, and delete it on replace or revoke, without anyone using the console.
+- A created client gets tokens with `client_credentials` and `private_key_jwt`; no secret leaves the IdP, and the private key never leaves the sign.
+- `created_by_client_id` records which service made each client.
+
+**Enabling a calling service in an environment:**
+1. Run the migrations. `Version20261223150000` adds `created_by_client_id`; `Version20261223150100` seeds the `clients` API, `clients/write` and the endpoints.
+2. In the console, give the caller's `SERVICE` client the scope `clients/write`.
+3. Set the caller's list in `OAUTH2_SERVICE_CLIENTS_ALLOWED_SCOPES`, for stream-api `{"<stream-api client_id>":["signage/read","ably-token/create"]}`. The value is set per environment in argocd-apps, in a separate PR. Where the config is cached, rebuild the cache or redeploy after a change.
+4. Make sure every listed scope exists and is active on its resource server. `signage/read` comes from https://app.clickup.com/t/1k5eh57ft1r; until it exists a create that asks for it answers 412.
+
+**Accepted trade-offs:**
+- **A second creation path.** A rule later added to the console's create (a new required field, a new check) does not reach this path by itself.
+- **The allowed scopes live in configuration, not in the database.** Changing a caller's list needs a deploy, and the console does not show it.
+- **A deleted client's access token can outlive the delete at a resource server.** The IdP rejects it at once, but a resource server that caches introspection can accept it until its cache entry expires.
+- **`app_name` is checked, not locked.** The lock is per key, so two concurrent creates with different keys and the same `app_name` can both pass the check; the column has no unique index, as for the console's clients. stream-api names its clients `sign-<sign_id>`, so its names don't collide.
+- **A lost key means a new client.** There is no endpoint to replace a client's key; a sign that loses its key registers again and gets a new client, as S8 already describes.
+- **No rate limit on these endpoints.** Only service accounts with `clients/write` and an entry in the list can reach them.
+
+## References
+
+- Implementation plan: `docs/plans/2026-12-23-service-client-api.md`
+- FN vault `sds/stream-api.md`: D54 and §5.1 S8 (a sign's identity), row 17a (`finish_sign_revoke`)
+- Ticket: https://app.clickup.com/t/1k5eh57ddzx
+- [RFC 7523 — JWT Profile for OAuth 2.0 Client Authentication](https://www.rfc-editor.org/rfc/rfc7523)
