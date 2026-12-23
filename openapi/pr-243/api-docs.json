@@ -91,7 +91,7 @@
                     "Clients"
                 ],
                 "summary": "Revoke a service client",
-                "description": "Deletes a client that the calling client created, with its keys, and revokes its tokens. Any other client id answers 404.",
+                "description": "Deletes a client that the calling client created, with its keys, and revokes its tokens. A client id that does not exist answers 404; a client that the calling client did not create answers 412 and is kept.",
                 "operationId": "revokeServiceClient",
                 "parameters": [
                     {
@@ -115,7 +115,10 @@
                         "description": "Forbidden - only service accounts holding clients/write are allowed"
                     },
                     "404": {
-                        "description": "No client with that id was created by the calling client"
+                        "description": "No client with that id exists"
+                    },
+                    "412": {
+                        "description": "The client exists but was not created by the calling client; it is kept"
                     },
                     "500": {
                         "description": "Server error"
