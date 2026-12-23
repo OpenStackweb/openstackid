@@ -243,6 +243,16 @@ final class OAuth2ServiceClientApiTest extends OpenStackIDBaseTestCase
         $this->assertSame($before, $this->clientCount());
     }
 
+    public function testAKeyThatIsNotAStringIsRejected(): void
+    {
+        $before = $this->clientCount();
+
+        $this->createClient($this->signPayload(['public_key_pem' => [self::$public_keys['sign']]]));
+
+        $this->assertResponseStatus(412);
+        $this->assertSame($before, $this->clientCount());
+    }
+
     public function testAMissingFieldIsRejected(): void
     {
         $payload = $this->signPayload();
