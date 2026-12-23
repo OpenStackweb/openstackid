@@ -1836,6 +1836,13 @@ final class TokenService extends AbstractService implements ITokenService
 
         $otp = $this->tx_service->transaction(function () use ($payload, $client, $lifetime_override, $purpose) {
 
+            if (!is_null($client)) {
+                // loaded again inside the transaction: after a retry the one the caller passed belongs
+                // to the entity manager that was discarded, and the code added to it would not be stored
+                $client = $this->client_repository->getById($client->getId());
+                if (is_null($client)) throw new EntityNotFoundException('Client not found.');
+            }
+
             $otp = OTPFactory::buildFromPayload($payload, $this->identifier_generator, $client, $lifetime_override);
             $otp->setPurpose($purpose);
 

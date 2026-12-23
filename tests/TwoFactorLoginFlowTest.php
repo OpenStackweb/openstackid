@@ -428,6 +428,51 @@ final class TwoFactorLoginFlowTest extends OpenStackIDBaseTestCase
         $this->assertFalse(Auth::check());
     }
 
+    public function testACodeIssuedToAClientIsStoredWhenItsTransactionIsRetried(): void
+    {
+        $client = EntityManager::getRepository(Client::class)->findAll()[0];
+
+        // a deadlock, once, on the flush that stores the new code: the transaction runs again
+        $state = new \stdClass();
+        $state->raised = false;
+        \LaravelDoctrine\ORM\Facades\Registry::getManager('model')->getEventManager()->addEventListener(
+            \Doctrine\ORM\Events::onFlush,
+            new class($state) {
+                public function __construct(private object $state)
+                {
+                }
+
+                public function onFlush(\Doctrine\ORM\Event\OnFlushEventArgs $args): void
+                {
+                    if ($this->state->raised) return;
+                    foreach ($args->getObjectManager()->getUnitOfWork()->getScheduledEntityInsertions() as $entity) {
+                        if (!$entity instanceof OAuth2OTP) continue;
+                        $this->state->raised = true;
+                        throw new \Doctrine\DBAL\Exception\DeadlockException(
+                            new class('Deadlock found when trying to get lock; try restarting transaction', 1213) extends \Exception implements \Doctrine\DBAL\Driver\Exception {
+                                public function getSQLState(): ?string
+                                {
+                                    return '40001';
+                                }
+                            },
+                            null
+                        );
+                    }
+                }
+            }
+        );
+
+        $code = App::make(ITokenService::class)->createOTPFromPayload([
+            'connection' => OAuth2Protocol::OAuth2PasswordlessConnectionEmail,
+            'send'       => OAuth2Protocol::OAuth2PasswordlessSendCode,
+            'email'      => self::ADMIN_EMAIL,
+            'scope'      => 'openid',
+        ], $client)->getValue();
+
+        $this->assertTrue($state->raised, 'the deadlock was not injected');
+        $this->assertSame(1, DB::table('oauth2_otp')->where('value', $code)->count(), 'the code was sent but never stored');
+    }
+
     public function testA2FACodeIssuedToAClientIsFoundWithNoClient(): void
     {
         $client = EntityManager::getRepository(Client::class)->findAll()[0];
