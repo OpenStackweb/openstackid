@@ -1,0 +1,4045 @@
+{
+    "openapi": "3.0.0",
+    "info": {
+        "title": "IDP API",
+        "description": "IDP API Documentation - OAuth2, OpenID Connect, and User Management",
+        "contact": {
+            "name": "FNTECH",
+            "email": "support@fntech.com"
+        },
+        "license": {
+            "name": "Apache 2.0",
+            "url": "http://www.apache.org/licenses/LICENSE-2.0"
+        },
+        "version": "1.0.0"
+    },
+    "servers": [
+        {
+            "url": "http://localhost",
+            "description": "IDP API Server"
+        }
+    ],
+    "paths": {
+        "/api/v1/clients": {
+            "post": {
+                "tags": [
+                    "Clients"
+                ],
+                "summary": "Create a service client",
+                "description": "Creates a SERVICE client that authenticates with private_key_jwt using the given public key, with the given scopes, owned by the owner of the calling client. The scopes must be in the list configured for the calling client. Sending a key that the calling client already registered answers 200 with that client and changes nothing. The response never carries a client secret.",
+                "operationId": "createServiceClient",
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/CreateServiceClientRequest"
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "201": {
+                        "description": "Created",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ServiceClient"
+                                }
+                            }
+                        }
+                    },
+                    "200": {
+                        "description": "The calling client already created a client with this key; that client is returned unchanged",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ServiceClient"
+                                }
+                            }
+                        }
+                    },
+                    "400": {
+                        "description": "The body is not JSON"
+                    },
+                    "401": {
+                        "description": "Unauthorized"
+                    },
+                    "403": {
+                        "description": "Forbidden - only service accounts holding clients/write are allowed"
+                    },
+                    "412": {
+                        "description": "Validation failed: missing field, scope not allowed for the calling client, invalid or weak key, key already in use, or app name taken"
+                    },
+                    "500": {
+                        "description": "Server error"
+                    }
+                },
+                "security": [
+                    {
+                        "OAuth2ClientsSecurity": [
+                            "clients/write"
+                        ]
+                    }
+                ],
+                "x-x-required-client-type": "SERVICE"
+            }
+        },
+        "/api/v1/clients/{client_id}": {
+            "delete": {
+                "tags": [
+                    "Clients"
+                ],
+                "summary": "Revoke a service client",
+                "description": "Deletes a client that the calling client created, with its keys, and revokes its tokens. Any other client id answers 404.",
+                "operationId": "revokeServiceClient",
+                "parameters": [
+                    {
+                        "name": "client_id",
+                        "in": "path",
+                        "description": "OAuth2 client id returned when the client was created",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "Deleted"
+                    },
+                    "401": {
+                        "description": "Unauthorized"
+                    },
+                    "403": {
+                        "description": "Forbidden - only service accounts holding clients/write are allowed"
+                    },
+                    "404": {
+                        "description": "No client with that id was created by the calling client"
+                    },
+                    "500": {
+                        "description": "Server error"
+                    }
+                },
+                "security": [
+                    {
+                        "OAuth2ClientsSecurity": [
+                            "clients/write"
+                        ]
+                    }
+                ],
+                "x-x-required-client-type": "SERVICE"
+            }
+        },
+        "/api/v1/sso/disqus/{forum_slug}/profile": {
+            "get": {
+                "tags": [
+                    "Disqus SSO"
+                ],
+                "summary": "Get Disqus user profile for a forum",
+                "operationId": "getDisqusUserProfile",
+                "parameters": [
+                    {
+                        "name": "forum_slug",
+                        "in": "path",
+                        "description": "Forum slug",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/DisqusUserProfileSerialized"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found"
+                    },
+                    "412": {
+                        "description": "Validation Error"
+                    },
+                    "500": {
+                        "description": "Server Error"
+                    },
+                    "401": {
+                        "description": "Unauthorized"
+                    },
+                    "403": {
+                        "description": "Forbidden"
+                    }
+                },
+                "security": [
+                    {
+                        "OAuth2DisqusSSOSecurity": [
+                            "sso"
+                        ]
+                    }
+                ]
+            }
+        },
+        "/api/v1/groups": {
+            "get": {
+                "tags": [
+                    "Groups"
+                ],
+                "summary": "Get all groups",
+                "description": "Retrieves a paginated list of groups with optional filtering and ordering. No route-level middleware enforcement; requires valid OAuth2 bearer token only.",
+                "operationId": "getGroups",
+                "parameters": [
+                    {
+                        "name": "page",
+                        "in": "query",
+                        "description": "Page number for pagination",
+                        "required": false,
+                        "schema": {
+                            "type": "integer",
+                            "default": 1,
+                            "minimum": 1,
+                            "example": 1
+                        }
+                    },
+                    {
+                        "name": "per_page",
+                        "in": "query",
+                        "description": "Number of items per page",
+                        "required": false,
+                        "schema": {
+                            "type": "integer",
+                            "default": 5,
+                            "maximum": 100,
+                            "minimum": 5,
+                            "example": 10
+                        }
+                    },
+                    {
+                        "name": "filter",
+                        "in": "query",
+                        "description": "Filter criteria. Supported filters: slug== (exact match). Example: filter=slug==administrators",
+                        "required": false,
+                        "schema": {
+                            "type": "string",
+                            "example": "slug==administrators"
+                        }
+                    },
+                    {
+                        "name": "order",
+                        "in": "query",
+                        "description": "Ordering criteria. Supported fields: id, name, slug. Use + for ascending, - for descending. Example: +name or -id",
+                        "required": false,
+                        "schema": {
+                            "type": "string",
+                            "example": "+name"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Successful response with paginated groups",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/PaginatedGroupResponse"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized"
+                    },
+                    "403": {
+                        "description": "Forbidden - insufficient scope"
+                    },
+                    "404": {
+                        "description": "Not Found"
+                    },
+                    "412": {
+                        "description": "Validation failed, invalid filter or order parameter"
+                    },
+                    "500": {
+                        "description": "Server error"
+                    }
+                },
+                "security": [
+                    {
+                        "OAuth2GroupsSecurity": [
+                            "groups/read-all"
+                        ]
+                    }
+                ]
+            }
+        },
+        "/api/v1/sso/rocket-chat/{forum_slug}/profile": {
+            "get": {
+                "tags": [
+                    "Rocket Chat SSO"
+                ],
+                "summary": "Get Rocket Chat user profile for a forum.",
+                "description": "Returns Rocket Chat user profile data for the authenticated user in the context of the specified forum. The content of the response is defined by \"data\" portion of the Rocket Chat login endpoint response structure",
+                "operationId": "getRocketChatUserProfile",
+                "parameters": [
+                    {
+                        "name": "forum_slug",
+                        "in": "path",
+                        "description": "Forum slug",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK, returns Rocket Chat user profile data on login success",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/RocketChatUserProfile"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found"
+                    },
+                    "412": {
+                        "description": "Validation Error"
+                    },
+                    "500": {
+                        "description": "Server Error"
+                    }
+                },
+                "security": [
+                    {
+                        "OAuth2RocketChatSSOSecurity": [
+                            "sso"
+                        ]
+                    }
+                ]
+            }
+        },
+        "/api/v1/sso/stream-chat/{forum_slug}/profile": {
+            "get": {
+                "tags": [
+                    "Stream Chat SSO"
+                ],
+                "summary": "Get Stream Chat user profile for a forum",
+                "description": "Returns the Stream Chat user profile and authentication token for the given forum. Requires SSO scope.",
+                "operationId": "getStreamChatUserProfile",
+                "parameters": [
+                    {
+                        "name": "forum_slug",
+                        "in": "path",
+                        "description": "Forum slug",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/StreamChatUserProfile"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found"
+                    },
+                    "412": {
+                        "description": "Validation Error"
+                    },
+                    "500": {
+                        "description": "Server Error"
+                    },
+                    "401": {
+                        "description": "Unauthorized - invalid or missing token"
+                    },
+                    "403": {
+                        "description": "Forbidden - insufficient scope"
+                    }
+                },
+                "security": [
+                    {
+                        "OAuth2StreamChatSSOSecurity": [
+                            "sso"
+                        ]
+                    }
+                ]
+            }
+        },
+        "/api/v1/users": {
+            "get": {
+                "tags": [
+                    "Users"
+                ],
+                "summary": "Get all users",
+                "operationId": "getUsers",
+                "parameters": [
+                    {
+                        "name": "page",
+                        "in": "query",
+                        "description": "Page number",
+                        "required": false,
+                        "schema": {
+                            "type": "integer"
+                        }
+                    },
+                    {
+                        "name": "per_page",
+                        "in": "query",
+                        "description": "Items per page (5-100)",
+                        "required": false,
+                        "schema": {
+                            "type": "integer"
+                        }
+                    },
+                    {
+                        "name": "filter",
+                        "in": "query",
+                        "description": "Filter (first_name, last_name, email, primary_email)",
+                        "required": false,
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "order",
+                        "in": "query",
+                        "description": "Order",
+                        "required": false,
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "expand",
+                        "in": "query",
+                        "description": "Expand relations: groups",
+                        "required": false,
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/PaginatedUserResponse"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found"
+                    },
+                    "412": {
+                        "description": "Validation Failed"
+                    },
+                    "500": {
+                        "description": "Server Error"
+                    }
+                },
+                "security": [
+                    {
+                        "OAuth2UserSecurity": [
+                            "users-read-all"
+                        ]
+                    }
+                ]
+            },
+            "post": {
+                "tags": [
+                    "Users"
+                ],
+                "summary": "Create a new user",
+                "operationId": "createUser",
+                "requestBody": {
+                    "description": "User data",
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/CreateUserRequest"
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "201": {
+                        "description": "Created",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/User"
+                                }
+                            }
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request"
+                    },
+                    "404": {
+                        "description": "Not Found"
+                    },
+                    "412": {
+                        "description": "Validation Failed"
+                    },
+                    "500": {
+                        "description": "Server Error"
+                    }
+                },
+                "security": [
+                    {
+                        "OAuth2UserSecurity": [
+                            "users/write"
+                        ]
+                    }
+                ]
+            }
+        },
+        "/api/v1/users/me": {
+            "get": {
+                "tags": [
+                    "Users"
+                ],
+                "summary": "Get current user basic info",
+                "description": "Gets User Basic Info",
+                "operationId": "getCurrentUser",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/User"
+                                }
+                            }
+                        }
+                    },
+                    "500": {
+                        "description": "Server Error"
+                    }
+                },
+                "security": [
+                    {
+                        "OAuth2UserSecurity": [
+                            "profile"
+                        ]
+                    },
+                    {
+                        "OAuth2UserSecurity": [
+                            "email"
+                        ]
+                    },
+                    {
+                        "OAuth2UserSecurity": [
+                            "address"
+                        ]
+                    }
+                ]
+            },
+            "put": {
+                "tags": [
+                    "Users"
+                ],
+                "summary": "Update current user",
+                "operationId": "updateCurrentUser",
+                "requestBody": {
+                    "description": "User data to update",
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/UpdateUserRequest"
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "201": {
+                        "description": "Updated",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/User"
+                                }
+                            }
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request"
+                    },
+                    "404": {
+                        "description": "Not Found"
+                    },
+                    "412": {
+                        "description": "Validation Failed"
+                    },
+                    "429": {
+                        "description": "Too many failed current_password confirmations (password_confirm limit); see Retry-After",
+                        "headers": {
+                            "Retry-After": {
+                                "description": "Seconds until the lockout ends",
+                                "schema": {
+                                    "type": "integer"
+                                }
+                            },
+                            "X-RateLimit-Limit": {
+                                "description": "Failed attempts allowed per window",
+                                "schema": {
+                                    "type": "integer"
+                                }
+                            },
+                            "X-RateLimit-Remaining": {
+                                "description": "Always 0 when throttled",
+                                "schema": {
+                                    "type": "integer"
+                                }
+                            }
+                        },
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "properties": {
+                                        "error_code": {
+                                            "type": "string"
+                                        },
+                                        "error_message": {
+                                            "type": "string"
+                                        }
+                                    },
+                                    "type": "object"
+                                }
+                            }
+                        }
+                    },
+                    "500": {
+                        "description": "Server Error"
+                    }
+                },
+                "security": [
+                    {
+                        "OAuth2UserSecurity": [
+                            "me/write"
+                        ]
+                    }
+                ]
+            }
+        },
+        "/api/v1/users/{id}": {
+            "get": {
+                "tags": [
+                    "Users"
+                ],
+                "summary": "Get a user by ID",
+                "operationId": "getUserById",
+                "parameters": [
+                    {
+                        "name": "id",
+                        "in": "path",
+                        "description": "User ID",
+                        "required": true,
+                        "schema": {
+                            "type": "integer"
+                        }
+                    },
+                    {
+                        "name": "expand",
+                        "in": "query",
+                        "description": "Expand relations: groups",
+                        "required": false,
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "fields",
+                        "in": "query",
+                        "description": "Comma-separated list of scalar fields to return, e.g. first_name,last_name,pic,public_profile_allow_chat_with_me",
+                        "required": false,
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "relations",
+                        "in": "query",
+                        "description": "Comma-separated list of relations to include (supported: groups)",
+                        "required": false,
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/User"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found"
+                    },
+                    "412": {
+                        "description": "Validation Failed"
+                    },
+                    "500": {
+                        "description": "Server Error"
+                    }
+                },
+                "security": [
+                    {
+                        "OAuth2UserSecurity": [
+                            "users-read-all"
+                        ]
+                    }
+                ]
+            },
+            "put": {
+                "tags": [
+                    "Users"
+                ],
+                "summary": "Update a user by ID",
+                "operationId": "updateUser",
+                "parameters": [
+                    {
+                        "name": "id",
+                        "in": "path",
+                        "description": "User ID",
+                        "required": true,
+                        "schema": {
+                            "type": "integer"
+                        }
+                    }
+                ],
+                "requestBody": {
+                    "description": "User data to update",
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/UpdateUserRequest"
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "201": {
+                        "description": "Updated",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/User"
+                                }
+                            }
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request"
+                    },
+                    "404": {
+                        "description": "Not Found"
+                    },
+                    "412": {
+                        "description": "Validation Failed"
+                    },
+                    "429": {
+                        "description": "Too many failed current_password confirmations (password_confirm limit); see Retry-After",
+                        "headers": {
+                            "Retry-After": {
+                                "description": "Seconds until the lockout ends",
+                                "schema": {
+                                    "type": "integer"
+                                }
+                            },
+                            "X-RateLimit-Limit": {
+                                "description": "Failed attempts allowed per window",
+                                "schema": {
+                                    "type": "integer"
+                                }
+                            },
+                            "X-RateLimit-Remaining": {
+                                "description": "Always 0 when throttled",
+                                "schema": {
+                                    "type": "integer"
+                                }
+                            }
+                        },
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "properties": {
+                                        "error_code": {
+                                            "type": "string"
+                                        },
+                                        "error_message": {
+                                            "type": "string"
+                                        }
+                                    },
+                                    "type": "object"
+                                }
+                            }
+                        }
+                    },
+                    "500": {
+                        "description": "Server Error"
+                    }
+                },
+                "security": [
+                    {
+                        "OAuth2UserSecurity": [
+                            "users/write"
+                        ]
+                    }
+                ]
+            }
+        },
+        "/api/v1/users/me/pic": {
+            "put": {
+                "tags": [
+                    "Users"
+                ],
+                "summary": "Update current user profile picture",
+                "operationId": "updateCurrentUserProfilePicture",
+                "requestBody": {
+                    "description": "Profile picture file",
+                    "required": true,
+                    "content": {
+                        "multipart/form-data": {
+                            "schema": {
+                                "$ref": "#/components/schemas/UpdateUserPicRequest"
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "201": {
+                        "description": "Updated",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/User"
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden"
+                    },
+                    "404": {
+                        "description": "Not Found"
+                    },
+                    "412": {
+                        "description": "Validation Failed"
+                    },
+                    "500": {
+                        "description": "Server Error"
+                    }
+                },
+                "security": [
+                    {
+                        "OAuth2UserSecurity": [
+                            "me/write"
+                        ]
+                    }
+                ]
+            }
+        },
+        "/api/v1/users/info": {
+            "get": {
+                "tags": [
+                    "Users"
+                ],
+                "summary": "Get current user info (OpenID Connect UserInfo)",
+                "operationId": "getUserInfo",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/UserInfoResponse"
+                                }
+                            }
+                        }
+                    },
+                    "500": {
+                        "description": "Server Error"
+                    }
+                },
+                "security": [
+                    {
+                        "OAuth2UserSecurity": [
+                            "profile"
+                        ]
+                    },
+                    {
+                        "OAuth2UserSecurity": [
+                            "email"
+                        ]
+                    },
+                    {
+                        "OAuth2UserSecurity": [
+                            "address"
+                        ]
+                    }
+                ]
+            },
+            "post": {
+                "tags": [
+                    "Users"
+                ],
+                "summary": "Get current user info (OpenID Connect UserInfo)",
+                "operationId": "getUserInfoPost",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/UserInfoResponse"
+                                }
+                            }
+                        }
+                    },
+                    "500": {
+                        "description": "Server Error"
+                    }
+                },
+                "security": [
+                    {
+                        "OAuth2UserSecurity": [
+                            "profile"
+                        ]
+                    },
+                    {
+                        "OAuth2UserSecurity": [
+                            "email"
+                        ]
+                    },
+                    {
+                        "OAuth2UserSecurity": [
+                            "address"
+                        ]
+                    }
+                ]
+            }
+        },
+        "/api/v2/users/{id}": {
+            "get": {
+                "tags": [
+                    "Users",
+                    "V2"
+                ],
+                "summary": "Get a user by ID",
+                "description": "Retrieves user details by their numeric ID.",
+                "operationId": "getUserByIdV2",
+                "parameters": [
+                    {
+                        "name": "id",
+                        "in": "path",
+                        "description": "User ID",
+                        "required": true,
+                        "schema": {
+                            "type": "integer"
+                        }
+                    },
+                    {
+                        "name": "expand",
+                        "in": "query",
+                        "description": "Expand relations: groups",
+                        "required": false,
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "fields",
+                        "in": "query",
+                        "description": "Comma-separated list of scalar fields to return, e.g. first_name,last_name,pic,public_profile_allow_chat_with_me",
+                        "required": false,
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "relations",
+                        "in": "query",
+                        "description": "Comma-separated list of relations to include (supported: groups)",
+                        "required": false,
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/User"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found"
+                    },
+                    "500": {
+                        "description": "Server Error"
+                    },
+                    "403": {
+                        "description": "Forbidden - Only service accounts are allowed"
+                    }
+                },
+                "security": [
+                    {
+                        "OAuth2UserSecurity": [
+                            "users-read-all"
+                        ]
+                    }
+                ],
+                "x-x-required-client-type": "SERVICE"
+            }
+        },
+        "/api/v1/users/{id}/groups": {
+            "put": {
+                "tags": [
+                    "Users"
+                ],
+                "summary": "Update user group assignments",
+                "operationId": "updateUserGroups",
+                "parameters": [
+                    {
+                        "name": "id",
+                        "in": "path",
+                        "description": "User ID",
+                        "required": true,
+                        "schema": {
+                            "type": "integer"
+                        }
+                    }
+                ],
+                "requestBody": {
+                    "description": "Group IDs to assign",
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/UpdateUserGroupsRequest"
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "201": {
+                        "description": "Updated"
+                    },
+                    "400": {
+                        "description": "Bad Request"
+                    },
+                    "404": {
+                        "description": "Not Found"
+                    },
+                    "412": {
+                        "description": "Validation Failed"
+                    },
+                    "500": {
+                        "description": "Server Error"
+                    },
+                    "403": {
+                        "description": "Forbidden - Only service accounts are allowed"
+                    }
+                },
+                "security": [
+                    {
+                        "OAuth2UserSecurity": [
+                            "users/groups/write"
+                        ]
+                    }
+                ],
+                "x-x-required-client-type": "SERVICE"
+            }
+        },
+        "/api/v1/user-registration-requests": {
+            "get": {
+                "tags": [
+                    "User Registration Requests"
+                ],
+                "summary": "Get all user registration requests",
+                "description": "Class OAuth2UserRegistrationRequestApiController",
+                "operationId": "getUserRegistrationRequests",
+                "parameters": [
+                    {
+                        "name": "page",
+                        "in": "query",
+                        "description": "Page number",
+                        "required": false,
+                        "schema": {
+                            "type": "integer"
+                        }
+                    },
+                    {
+                        "name": "per_page",
+                        "in": "query",
+                        "description": "Items per page",
+                        "required": false,
+                        "schema": {
+                            "type": "integer"
+                        }
+                    },
+                    {
+                        "name": "filter",
+                        "in": "query",
+                        "description": "Filter criteria (first_name, last_name, email, is_redeemed) (\"=@\" starts with, \"==\" exact match); is_redeemed supports \"==\" only.",
+                        "required": false,
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "order",
+                        "in": "query",
+                        "description": "Order criteria. Accepted fields: id. Use +id for ascending, -id for descending.",
+                        "required": false,
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/PaginatedUserRegistrationRequestResponse"
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden"
+                    },
+                    "401": {
+                        "description": "Unauthorized"
+                    },
+                    "412": {
+                        "description": "Precondition Failed"
+                    },
+                    "500": {
+                        "description": "Server Error"
+                    }
+                },
+                "security": [
+                    {
+                        "OAuth2UserRegistrationRequestApi": [
+                            "user-registration"
+                        ]
+                    }
+                ]
+            },
+            "post": {
+                "tags": [
+                    "User Registration Requests"
+                ],
+                "summary": "Create a user registration request",
+                "operationId": "createUserRegistrationRequest",
+                "requestBody": {
+                    "description": "User registration request data",
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/CreateUserRegistrationRequestRequest"
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "201": {
+                        "description": "Created",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/UserRegistrationRequest"
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden"
+                    },
+                    "401": {
+                        "description": "Unauthorized"
+                    },
+                    "400": {
+                        "description": "Bad Request"
+                    },
+                    "412": {
+                        "description": "Precondition Failed"
+                    },
+                    "404": {
+                        "description": "Not Found"
+                    },
+                    "500": {
+                        "description": "Server Error"
+                    }
+                },
+                "security": [
+                    {
+                        "OAuth2UserRegistrationRequestApi": [
+                            "user-registration"
+                        ]
+                    }
+                ]
+            }
+        },
+        "/api/v1/user-registration-requests/{id}": {
+            "put": {
+                "tags": [
+                    "User Registration Requests"
+                ],
+                "summary": "Update a user registration request",
+                "operationId": "updateUserRegistrationRequest",
+                "parameters": [
+                    {
+                        "name": "id",
+                        "in": "path",
+                        "description": "Registration request ID",
+                        "required": true,
+                        "schema": {
+                            "type": "integer"
+                        }
+                    }
+                ],
+                "requestBody": {
+                    "description": "User registration request data to update",
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/UpdateUserRegistrationRequestRequest"
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "201": {
+                        "description": "Updated",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/UserRegistrationRequest"
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden"
+                    },
+                    "401": {
+                        "description": "Unauthorized"
+                    },
+                    "400": {
+                        "description": "Bad Request"
+                    },
+                    "412": {
+                        "description": "Precondition Failed"
+                    },
+                    "404": {
+                        "description": "Not Found"
+                    },
+                    "500": {
+                        "description": "Server Error"
+                    }
+                },
+                "security": [
+                    {
+                        "OAuth2UserRegistrationRequestApi": [
+                            "user-registration"
+                        ]
+                    }
+                ]
+            }
+        },
+        "/oauth2/auth": {
+            "get": {
+                "tags": [
+                    "OAuth2 / OpenID Connect"
+                ],
+                "summary": "OAuth2 Authorization Endpoint (GET)",
+                "description": "Initiates an OAuth2 authorization flow. Supports Authorization Code, Implicit, Hybrid, and OpenID Connect flows. Per RFC 6749 §3.1, GET is required.",
+                "operationId": "oauth2AuthorizeGet",
+                "parameters": [
+                    {
+                        "name": "response_type",
+                        "in": "query",
+                        "description": "The OAuth 2.0 specification allows for registration of space-separated response_type parameter values. If a Response Type contains one of more space characters (%20), it is compared as a space-delimited list of values in which the order of values does not matter. Possible values are: code, token, id_token and otp.",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "client_id",
+                        "in": "query",
+                        "description": "OAuth2 client identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "redirect_uri",
+                        "in": "query",
+                        "description": "Redirect URI. Required, except with response_type=otp.",
+                        "required": false,
+                        "schema": {
+                            "type": "string",
+                            "format": "uri"
+                        }
+                    },
+                    {
+                        "name": "scope",
+                        "in": "query",
+                        "description": "Space-delimited scopes. Required: an empty scope, or one the client is not allowed, is rejected.",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "state",
+                        "in": "query",
+                        "description": "Opaque state parameter",
+                        "required": false,
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "approval_prompt",
+                        "in": "query",
+                        "description": "Indicates whether the user should be re-prompted for consent. The default is auto, so a given user should only see the consent page for a given set of scopes the first time through the sequence. If the value is force, then the user sees a consent page even if they previously gave consent to your application for a given set of scopes.",
+                        "required": false,
+                        "schema": {
+                            "type": "string",
+                            "enum": [
+                                "auto",
+                                "force"
+                            ]
+                        }
+                    },
+                    {
+                        "name": "access_type",
+                        "in": "query",
+                        "description": "Indicates whether your application needs to access an API when the user is not present at the browser. This parameter defaults to online. If your application needs to refresh access tokens when the user is not present at the browser, then use offline. This will result in your application obtaining a refresh token the first time your application exchanges an authorization code for a user. The OpenID Connect alternative is the offline_access scope with prompt=consent; access_type=offline together with the offline_access scope is rejected.",
+                        "required": false,
+                        "schema": {
+                            "type": "string",
+                            "enum": [
+                                "online",
+                                "offline"
+                            ]
+                        }
+                    },
+                    {
+                        "name": "response_mode",
+                        "in": "query",
+                        "description": "OPTIONAL. Informs the Authorization Server of the mechanism to be used for returning Authorization Response parameters from the Authorization Endpoint. This use of this parameter is NOT RECOMMENDED with a value that specifies the same Response Mode as the default Response Mode for the Response Type used.\\nThe default Response Mode for the OAuth 2.0 code Response Type is the query encoding. For purposes of this specification, the default Response Mode for the OAuth 2.0 token Response Type is the fragment encoding.",
+                        "required": false,
+                        "schema": {
+                            "type": "string",
+                            "enum": [
+                                "query",
+                                "fragment",
+                                "form_post",
+                                "direct"
+                            ]
+                        }
+                    },
+                    {
+                        "name": "code_challenge",
+                        "in": "query",
+                        "description": "PKCE code challenge",
+                        "required": false,
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "code_challenge_method",
+                        "in": "query",
+                        "description": "PKCE challenge method. Required when code_challenge is sent.",
+                        "required": false,
+                        "schema": {
+                            "type": "string",
+                            "enum": [
+                                "plain",
+                                "S256"
+                            ]
+                        }
+                    },
+                    {
+                        "name": "display",
+                        "in": "query",
+                        "description": "UI display preference (OIDC)",
+                        "required": false,
+                        "schema": {
+                            "type": "string",
+                            "enum": [
+                                "page",
+                                "popup",
+                                "touch",
+                                "wap",
+                                "native"
+                            ]
+                        }
+                    },
+                    {
+                        "name": "tenant",
+                        "in": "query",
+                        "description": "Tenant identifier",
+                        "required": false,
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "nonce",
+                        "in": "query",
+                        "description": "Value bound to the ID token to mitigate replay attacks. Required with response_type=otp, and with scope openid unless response_type is code.",
+                        "required": false,
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "prompt",
+                        "in": "query",
+                        "description": "OpenID Connect (scope openid). Space-delimited list of: none (no user interaction; fails if login or consent is needed; cannot be combined with other values), login (the user must sign in again), consent (show the consent screen; required with the offline_access scope), select_account (show the account chooser).",
+                        "required": false,
+                        "schema": {
+                            "type": "string"
+                        },
+                        "example": "login consent"
+                    },
+                    {
+                        "name": "max_age",
+                        "in": "query",
+                        "description": "OpenID Connect (scope openid). Maximum seconds since the user last signed in; an older session, or one restored from a remember-me cookie, must sign in again. Defaults to the client default_max_age.",
+                        "required": false,
+                        "schema": {
+                            "type": "integer",
+                            "minimum": 0
+                        }
+                    },
+                    {
+                        "name": "login_hint",
+                        "in": "query",
+                        "description": "OpenID Connect (scope openid). Email, or user id, of the user the request is for. Pre-fills the login, skips the account chooser, and pins the request to that user: it cannot be switched to another account.",
+                        "required": false,
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "id_token_hint",
+                        "in": "query",
+                        "description": "OpenID Connect (scope openid). ID token (JWS or JWE) previously issued to this client, identifying the user the request is for. Pins the request to that user: it cannot be switched to another account.",
+                        "required": false,
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "otp_login_hint",
+                        "in": "query",
+                        "description": "OpenID Connect (scope openid). One-time code that signs the user given in login_hint in without the login page. Sent together with login_hint.",
+                        "required": false,
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "provider",
+                        "in": "query",
+                        "description": "OpenID Connect (scope openid). Third-party identity provider to send the user to instead of the login page. It must be enabled for the tenant (see third_party_identity_providers in the discovery document). Ignored with prompt=select_account, unless login_hint or id_token_hint names the user.",
+                        "required": false,
+                        "schema": {
+                            "type": "string",
+                            "enum": [
+                                "facebook",
+                                "linkedin",
+                                "apple",
+                                "okta",
+                                "lfid"
+                            ]
+                        }
+                    },
+                    {
+                        "name": "ui_locales",
+                        "in": "query",
+                        "description": "OpenID Connect (scope openid). Accepted for compatibility; the server does not use it.",
+                        "required": false,
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "acr_values",
+                        "in": "query",
+                        "description": "OpenID Connect (scope openid). Accepted for compatibility; the server does not use it.",
+                        "required": false,
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "connection",
+                        "in": "query",
+                        "description": "Passwordless (response_type=otp), required. Where the one-time code goes: email, or inline (returned in the response body; only for a resource server client allowed to act for this client, authenticated with its own credentials). The request validator also accepts sms, but no SMS delivery exists and the request fails.",
+                        "required": false,
+                        "schema": {
+                            "type": "string",
+                            "enum": [
+                                "email",
+                                "inline"
+                            ]
+                        }
+                    },
+                    {
+                        "name": "send",
+                        "in": "query",
+                        "description": "Passwordless (response_type=otp), required. Only code (send the one-time code) is delivered: the request validator also accepts link, but the request fails.",
+                        "required": false,
+                        "schema": {
+                            "type": "string",
+                            "enum": [
+                                "code"
+                            ]
+                        }
+                    },
+                    {
+                        "name": "email",
+                        "in": "query",
+                        "description": "Passwordless (response_type=otp). Required with connection=email.",
+                        "required": false,
+                        "schema": {
+                            "type": "string",
+                            "format": "email"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Authorization request processed (response in body), depends on \"response_mode\" param"
+                    },
+                    "302": {
+                        "description": "Redirect to client redirect_uri with authorization code, tokens, or error"
+                    },
+                    "400": {
+                        "description": "Bad Request. A browser request (GET or form POST) gets the HTML error page; a request sent with a JSON Content-Type gets the JSON error.",
+                        "content": {
+                            "text/html": {
+                                "schema": {
+                                    "type": "string"
+                                }
+                            },
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/OAuth2ErrorResponse"
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            "post": {
+                "tags": [
+                    "OAuth2 / OpenID Connect"
+                ],
+                "summary": "OAuth2 Authorization Endpoint (POST)",
+                "description": "Initiates an OAuth2 authorization flow via POST. Same parameters as GET but sent as form data.",
+                "operationId": "oauth2AuthorizePost",
+                "requestBody": {
+                    "description": "Authorization request parameters",
+                    "required": true,
+                    "content": {
+                        "application/x-www-form-urlencoded": {
+                            "schema": {
+                                "$ref": "#/components/schemas/OAuth2AuthorizationRequest"
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "description": "Authorization request processed (response in body), depends on \"response_mode\" param"
+                    },
+                    "302": {
+                        "description": "Redirect to client redirect_uri with authorization code, tokens, or error"
+                    },
+                    "400": {
+                        "description": "Bad Request. A browser request (GET or form POST) gets the HTML error page; a request sent with a JSON Content-Type gets the JSON error.",
+                        "content": {
+                            "text/html": {
+                                "schema": {
+                                    "type": "string"
+                                }
+                            },
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/OAuth2ErrorResponse"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/oauth2/token": {
+            "post": {
+                "tags": [
+                    "OAuth2 / OpenID Connect"
+                ],
+                "summary": "OAuth2 Token Endpoint",
+                "description": "Issues access tokens. Supports the authorization_code, client_credentials, refresh_token and passwordless grant types; any other grant_type, including password, is answered with 400 and error=invalid_grant.",
+                "operationId": "oauth2Token",
+                "requestBody": {
+                    "description": "Token request parameters",
+                    "required": true,
+                    "content": {
+                        "application/x-www-form-urlencoded": {
+                            "schema": {
+                                "$ref": "#/components/schemas/OAuth2TokenRequest"
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "description": "Successful token response",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/OAuth2TokenResponse"
+                                }
+                            }
+                        }
+                    },
+                    "400": {
+                        "description": "Token error",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/OAuth2ErrorResponse"
+                                }
+                            }
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "OAuth2ProviderClientBasic": []
+                    },
+                    {}
+                ]
+            }
+        },
+        "/oauth2/token/revoke": {
+            "post": {
+                "tags": [
+                    "OAuth2 / OpenID Connect"
+                ],
+                "summary": "OAuth2 Token Revocation Endpoint",
+                "description": "Revokes an access token or refresh token per RFC 7009. It always answers 200: a token that does not exist, an invalid request and invalid client credentials are logged and answered with 200 as well, so the response does not tell whether anything was revoked.",
+                "operationId": "oauth2RevokeToken",
+                "requestBody": {
+                    "description": "Token revocation parameters",
+                    "required": true,
+                    "content": {
+                        "application/x-www-form-urlencoded": {
+                            "schema": {
+                                "$ref": "#/components/schemas/OAuth2TokenRevocationRequest"
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "description": "Request processed. Returned on success and on every error."
+                    }
+                },
+                "security": [
+                    {
+                        "OAuth2ProviderClientBasic": []
+                    },
+                    {}
+                ]
+            }
+        },
+        "/oauth2/token/introspection": {
+            "post": {
+                "tags": [
+                    "OAuth2 / OpenID Connect"
+                ],
+                "summary": "OAuth2 Token Introspection Endpoint",
+                "description": "Returns metadata about a valid access token: the client, scopes, audience, remaining lifetime and, for a token issued to a user, the user. Unlike RFC 7662, a token that is not valid is answered with 400, not with 200 and active=false: error=invalid_token for an expired or revoked token, and error=invalid_grant for an unknown token or, when the caller is not a resource server client, for a token issued to another client. The server remembers an expired or revoked token for a limited time (one hour by default) and then answers error=invalid_grant, as for an unknown one, so a caller must take both errors as a token that is not valid.",
+                "operationId": "oauth2IntrospectToken",
+                "requestBody": {
+                    "description": "Token introspection parameters",
+                    "required": true,
+                    "content": {
+                        "application/x-www-form-urlencoded": {
+                            "schema": {
+                                "$ref": "#/components/schemas/OAuth2TokenIntrospectionRequest"
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "description": "Token introspection response",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/OAuth2IntrospectionResponse"
+                                }
+                            }
+                        }
+                    },
+                    "400": {
+                        "description": "The token is expired or revoked (error=invalid_token), the token is unknown to the server or was issued to another client (error=invalid_grant), or the request or the client authentication is invalid",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/OAuth2ErrorResponse"
+                                }
+                            }
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "OAuth2ProviderClientBasic": []
+                    },
+                    {}
+                ]
+            }
+        },
+        "/oauth2/certs": {
+            "get": {
+                "tags": [
+                    "OAuth2 / OpenID Connect"
+                ],
+                "summary": "JSON Web Key Set (JWKS) Endpoint",
+                "description": "Returns the OpenID Provider JSON Web Key Set document containing public keys used for signing tokens (RFC 7517).",
+                "operationId": "oauth2GetCerts",
+                "responses": {
+                    "200": {
+                        "description": "JWKS document",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/JWKSResponse"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/.well-known/openid-configuration": {
+            "get": {
+                "tags": [
+                    "OAuth2 / OpenID Connect"
+                ],
+                "summary": "OpenID Connect Discovery Endpoint",
+                "description": "Returns the OpenID Provider Configuration document per OpenID Connect Discovery 1.0.",
+                "operationId": "oauth2Discovery",
+                "responses": {
+                    "200": {
+                        "description": "OpenID Connect Discovery document",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/OpenIDDiscoveryResponse"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/oauth2/.well-known/openid-configuration": {
+            "get": {
+                "tags": [
+                    "OAuth2 / OpenID Connect"
+                ],
+                "summary": "OpenID Connect Discovery Endpoint (oauth2-prefixed alias)",
+                "description": "Alias for /.well-known/openid-configuration. Returns the OpenID Provider Configuration document per OpenID Connect Discovery 1.0.",
+                "operationId": "oauth2DiscoveryAlias",
+                "responses": {
+                    "200": {
+                        "description": "OpenID Connect Discovery document",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/OpenIDDiscoveryResponse"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/oauth2/check-session": {
+            "get": {
+                "tags": [
+                    "OAuth2 / OpenID Connect"
+                ],
+                "summary": "OpenID Connect Check Session iFrame",
+                "description": "Returns the HTML iFrame page used by clients for OIDC Session Management (OpenID Connect Session Management 1.0 §3). The URL is advertised as check_session_iframe in the discovery document.",
+                "operationId": "oauth2CheckSession",
+                "responses": {
+                    "200": {
+                        "description": "Session check iFrame HTML page",
+                        "content": {
+                            "text/html": {}
+                        }
+                    }
+                }
+            }
+        },
+        "/oauth2/end-session": {
+            "get": {
+                "tags": [
+                    "OAuth2 / OpenID Connect"
+                ],
+                "summary": "OpenID Connect End Session Endpoint (GET)",
+                "description": "Initiates RP-Initiated Logout per OpenID Connect Session Management 1.0. Terminates the user session and optionally redirects to the post-logout URI.",
+                "operationId": "oauth2EndSessionGet",
+                "parameters": [
+                    {
+                        "name": "client_id",
+                        "in": "query",
+                        "description": "OAuth2 client identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "id_token_hint",
+                        "in": "query",
+                        "description": "Previously issued ID token",
+                        "required": false,
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "post_logout_redirect_uri",
+                        "in": "query",
+                        "description": "URI to redirect after logout (must be registered)",
+                        "required": false,
+                        "schema": {
+                            "type": "string",
+                            "format": "uri"
+                        }
+                    },
+                    {
+                        "name": "state",
+                        "in": "query",
+                        "description": "Opaque state parameter returned in the redirect",
+                        "required": false,
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                ],
+                "responses": {
+                    "302": {
+                        "description": "Redirect to post_logout_redirect_uri"
+                    },
+                    "200": {
+                        "description": "Session ended page (HTML)"
+                    },
+                    "400": {
+                        "description": "Invalid logout request. A request that fails validation (for example without client_id) gets the HTML error page; an error found while processing a valid request (unknown client, post_logout_redirect_uri not allowed, invalid id_token_hint) gets the JSON error.",
+                        "content": {
+                            "text/html": {
+                                "schema": {
+                                    "type": "string"
+                                }
+                            },
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/OAuth2ErrorResponse"
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            "post": {
+                "tags": [
+                    "OAuth2 / OpenID Connect"
+                ],
+                "summary": "OpenID Connect End Session Endpoint (POST)",
+                "description": "Initiates RP-Initiated Logout via POST. Same parameters as GET but sent as form data.",
+                "operationId": "oauth2EndSessionPost",
+                "requestBody": {
+                    "description": "End session parameters",
+                    "required": true,
+                    "content": {
+                        "application/x-www-form-urlencoded": {
+                            "schema": {
+                                "$ref": "#/components/schemas/OAuth2EndSessionRequest"
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "302": {
+                        "description": "Redirect to post_logout_redirect_uri"
+                    },
+                    "200": {
+                        "description": "Session ended page (HTML)"
+                    },
+                    "400": {
+                        "description": "Invalid logout request. A request that fails validation (for example without client_id) gets the HTML error page; an error found while processing a valid request (unknown client, post_logout_redirect_uri not allowed, invalid id_token_hint) gets the JSON error.",
+                        "content": {
+                            "text/html": {
+                                "schema": {
+                                    "type": "string"
+                                }
+                            },
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/OAuth2ErrorResponse"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    },
+    "components": {
+        "schemas": {
+            "PaginateDataSchemaResponse": {
+                "description": "Base pagination metadata",
+                "properties": {
+                    "total": {
+                        "type": "integer",
+                        "example": 6
+                    },
+                    "per_page": {
+                        "type": "integer",
+                        "example": 5
+                    },
+                    "current_page": {
+                        "type": "integer",
+                        "example": 1
+                    },
+                    "last_page": {
+                        "type": "integer",
+                        "example": 2
+                    }
+                },
+                "type": "object"
+            },
+            "Base": {
+                "description": "Base serializer fields",
+                "properties": {
+                    "id": {
+                        "description": "Unique identifier",
+                        "type": "integer",
+                        "example": 1
+                    },
+                    "created_at": {
+                        "description": "Creation timestamp (epoch)",
+                        "type": "integer",
+                        "example": 1609459200
+                    },
+                    "updated_at": {
+                        "description": "Last update timestamp (epoch)",
+                        "type": "integer",
+                        "example": 1609459200
+                    }
+                },
+                "type": "object"
+            },
+            "BaseUser": {
+                "title": "Base User",
+                "description": "Base User serialized representation",
+                "type": "object",
+                "allOf": [
+                    {
+                        "$ref": "#/components/schemas/Base"
+                    },
+                    {
+                        "properties": {
+                            "first_name": {
+                                "description": "First name",
+                                "type": "string",
+                                "example": "John"
+                            },
+                            "last_name": {
+                                "description": "Last name",
+                                "type": "string",
+                                "example": "Doe"
+                            },
+                            "pic": {
+                                "description": "Profile picture URL",
+                                "type": "string",
+                                "format": "uri"
+                            }
+                        },
+                        "type": "object"
+                    }
+                ]
+            },
+            "DisqusUserProfileSerialized": {
+                "description": "Disqus SSO user profile",
+                "properties": {
+                    "auth": {
+                        "description": "Base64 encoded profile JSON + space + hash + space + timestamp.",
+                        "type": "string"
+                    },
+                    "public_key": {
+                        "description": "Public key",
+                        "type": "string"
+                    }
+                },
+                "type": "object"
+            },
+            "Group": {
+                "title": "Group",
+                "description": "Group serialized representation",
+                "type": "object",
+                "allOf": [
+                    {
+                        "$ref": "#/components/schemas/Base"
+                    },
+                    {
+                        "properties": {
+                            "name": {
+                                "description": "Group name",
+                                "type": "string"
+                            },
+                            "slug": {
+                                "description": "Group slug",
+                                "type": "string"
+                            },
+                            "active": {
+                                "description": "Whether the group is active",
+                                "type": "boolean"
+                            },
+                            "default": {
+                                "description": "Whether the group is a default group",
+                                "type": "boolean"
+                            }
+                        },
+                        "type": "object"
+                    }
+                ]
+            },
+            "RocketChatUserProfile": {
+                "description": "Rocket Chat SSO user profile. The response structure is the \"data\" portion of the Rocket Chat /api/v1/login endpoint response and is defined by the external Rocket Chat server.",
+                "type": "object",
+                "additionalProperties": true
+            },
+            "ServiceClient": {
+                "title": "Service Client",
+                "description": "A service client created through the API; never carries a secret",
+                "properties": {
+                    "id": {
+                        "description": "Copyright 2026 OpenStack Foundation\nLicensed under the Apache License, Version 2.0 (the \"License\");\nyou may not use this file except in compliance with the License.\nYou may obtain a copy of the License at\nhttp://www.apache.org/licenses/LICENSE-2.0\nUnless required by applicable law or agreed to in writing, software\ndistributed under the License is distributed on an \"AS IS\" BASIS,\nWITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.\nSee the License for the specific language governing permissions and\nlimitations under the License.",
+                        "type": "integer",
+                        "example": 1234
+                    },
+                    "created_at": {
+                        "description": "Epoch seconds",
+                        "type": "integer",
+                        "example": 1766500000
+                    },
+                    "updated_at": {
+                        "description": "Epoch seconds",
+                        "type": "integer",
+                        "example": 1766500000
+                    },
+                    "client_id": {
+                        "type": "string",
+                        "example": "Xb2kq9.openstack.client"
+                    },
+                    "app_name": {
+                        "type": "string",
+                        "example": "sign-42"
+                    },
+                    "application_type": {
+                        "type": "string",
+                        "example": "SERVICE"
+                    },
+                    "active": {
+                        "type": "boolean",
+                        "example": true
+                    },
+                    "token_endpoint_auth_method": {
+                        "type": "string",
+                        "example": "private_key_jwt"
+                    },
+                    "scopes": {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        },
+                        "example": [
+                            "signage/read"
+                        ]
+                    }
+                },
+                "type": "object"
+            },
+            "StreamChatUserProfile": {
+                "description": "Stream Chat SSO user profile",
+                "properties": {
+                    "id": {
+                        "description": "User ID",
+                        "type": "string"
+                    },
+                    "name": {
+                        "description": "Display name",
+                        "type": "string"
+                    },
+                    "image": {
+                        "description": "Avatar URL",
+                        "type": "string",
+                        "format": "uri"
+                    },
+                    "token": {
+                        "description": "Stream Chat JWT token",
+                        "type": "string"
+                    },
+                    "api_key": {
+                        "description": "Stream Chat API key",
+                        "type": "string"
+                    },
+                    "local_role": {
+                        "description": "User role in the forum",
+                        "type": "string"
+                    }
+                },
+                "type": "object"
+            },
+            "UserInfoAddressClaim": {
+                "title": "Address Claim",
+                "description": "OpenID Connect Address Claim (RFC 5.1.1)",
+                "properties": {
+                    "country": {
+                        "description": "Country name",
+                        "type": "string"
+                    },
+                    "street_address": {
+                        "description": "Full street address component",
+                        "type": "string"
+                    },
+                    "address1": {
+                        "description": "Address line 1",
+                        "type": "string"
+                    },
+                    "address2": {
+                        "description": "Address line 2",
+                        "type": "string"
+                    },
+                    "postal_code": {
+                        "description": "Zip code or postal code",
+                        "type": "string"
+                    },
+                    "region": {
+                        "description": "State, province, or region",
+                        "type": "string"
+                    },
+                    "locality": {
+                        "description": "City or locality",
+                        "type": "string"
+                    },
+                    "formatted": {
+                        "description": "Full mailing address, formatted for display",
+                        "type": "string"
+                    }
+                },
+                "type": "object"
+            },
+            "UserInfoResponse": {
+                "title": "UserInfo Response",
+                "description": "OpenID Connect UserInfo endpoint response. Claims returned depend on the requested scopes (profile, email, address).",
+                "required": [
+                    "sub",
+                    "aud"
+                ],
+                "properties": {
+                    "sub": {
+                        "description": "Subject identifier for the End-User",
+                        "type": "string"
+                    },
+                    "aud": {
+                        "description": "Audience (client ID)",
+                        "type": "string"
+                    },
+                    "name": {
+                        "description": "Full name",
+                        "type": "string"
+                    },
+                    "given_name": {
+                        "description": "First name",
+                        "type": "string"
+                    },
+                    "preferred_username": {
+                        "description": "Preferred username",
+                        "type": "string"
+                    },
+                    "family_name": {
+                        "description": "Last name",
+                        "type": "string"
+                    },
+                    "nickname": {
+                        "description": "Casual name or identifier",
+                        "type": "string"
+                    },
+                    "picture": {
+                        "description": "Profile picture URL",
+                        "type": "string",
+                        "format": "uri"
+                    },
+                    "birthdate": {
+                        "description": "Date of birth",
+                        "type": "string"
+                    },
+                    "gender": {
+                        "description": "Gender",
+                        "type": "string"
+                    },
+                    "gender_specify": {
+                        "description": "Gender specification",
+                        "type": "string"
+                    },
+                    "locale": {
+                        "description": "Preferred language",
+                        "type": "string"
+                    },
+                    "bio": {
+                        "description": "User biography",
+                        "type": "string"
+                    },
+                    "statement_of_interest": {
+                        "description": "Statement of interest",
+                        "type": "string"
+                    },
+                    "irc": {
+                        "description": "IRC handle",
+                        "type": "string"
+                    },
+                    "github_user": {
+                        "description": "GitHub username",
+                        "type": "string"
+                    },
+                    "wechat_user": {
+                        "description": "WeChat username",
+                        "type": "string"
+                    },
+                    "twitter_name": {
+                        "description": "Twitter handle",
+                        "type": "string"
+                    },
+                    "linked_in_profile": {
+                        "description": "LinkedIn profile URL",
+                        "type": "string"
+                    },
+                    "company": {
+                        "description": "Company name",
+                        "type": "string"
+                    },
+                    "job_title": {
+                        "description": "Job title",
+                        "type": "string"
+                    },
+                    "public_profile_show_photo": {
+                        "description": "Show photo in public profile",
+                        "type": "boolean"
+                    },
+                    "public_profile_show_bio": {
+                        "description": "Show bio in public profile",
+                        "type": "boolean"
+                    },
+                    "public_profile_show_social_media_info": {
+                        "description": "Show social media info in public profile",
+                        "type": "boolean"
+                    },
+                    "public_profile_show_fullname": {
+                        "description": "Show full name in public profile",
+                        "type": "boolean"
+                    },
+                    "public_profile_allow_chat_with_me": {
+                        "description": "Allow chat in public profile",
+                        "type": "boolean"
+                    },
+                    "public_profile_show_telephone_number": {
+                        "description": "Show telephone in public profile",
+                        "type": "boolean"
+                    },
+                    "groups": {
+                        "description": "User groups",
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/Group"
+                        }
+                    },
+                    "email": {
+                        "description": "Primary email address",
+                        "type": "string",
+                        "format": "email"
+                    },
+                    "second_email": {
+                        "description": "Secondary email address",
+                        "type": "string",
+                        "format": "email"
+                    },
+                    "third_email": {
+                        "description": "Tertiary email address",
+                        "type": "string",
+                        "format": "email"
+                    },
+                    "email_verified": {
+                        "description": "Whether the primary email is verified",
+                        "type": "boolean"
+                    },
+                    "public_profile_show_email": {
+                        "description": "Whether to show the email or not",
+                        "type": "boolean"
+                    },
+                    "address": {
+                        "$ref": "#/components/schemas/UserInfoAddressClaim"
+                    }
+                },
+                "type": "object"
+            },
+            "UserRegistrationRequest": {
+                "type": "object",
+                "allOf": [
+                    {
+                        "$ref": "#/components/schemas/Base"
+                    },
+                    {
+                        "properties": {
+                            "email": {
+                                "description": "Email address",
+                                "type": "string"
+                            },
+                            "first_name": {
+                                "description": "First name",
+                                "type": "string"
+                            },
+                            "last_name": {
+                                "description": "Last name",
+                                "type": "string"
+                            },
+                            "country": {
+                                "description": "Country ISO alpha-2 code",
+                                "type": "string"
+                            },
+                            "hash": {
+                                "description": "Registration request hash",
+                                "type": "string"
+                            },
+                            "set_password_link": {
+                                "description": "Link to set password",
+                                "type": "string",
+                                "format": "uri"
+                            }
+                        },
+                        "type": "object"
+                    }
+                ]
+            },
+            "User": {
+                "title": "User",
+                "description": "User serialized representation (private)",
+                "type": "object",
+                "allOf": [
+                    {
+                        "$ref": "#/components/schemas/BaseUser"
+                    },
+                    {
+                        "properties": {
+                            "email": {
+                                "description": "Primary email address",
+                                "type": "string",
+                                "format": "email"
+                            },
+                            "identifier": {
+                                "description": "User unique identifier string",
+                                "type": "string"
+                            },
+                            "email_verified": {
+                                "description": "Whether the primary email is verified",
+                                "type": "boolean"
+                            },
+                            "bio": {
+                                "description": "User biography",
+                                "type": "string",
+                                "nullable": true
+                            },
+                            "address1": {
+                                "description": "Address line 1",
+                                "type": "string"
+                            },
+                            "address2": {
+                                "description": "Address line 2",
+                                "type": "string",
+                                "nullable": true
+                            },
+                            "city": {
+                                "description": "City",
+                                "type": "string"
+                            },
+                            "state": {
+                                "description": "State or province",
+                                "type": "string"
+                            },
+                            "post_code": {
+                                "description": "Postal code",
+                                "type": "string"
+                            },
+                            "country_iso_code": {
+                                "description": "ISO country code",
+                                "type": "string"
+                            },
+                            "second_email": {
+                                "description": "Secondary email address",
+                                "type": "string",
+                                "format": "email",
+                                "nullable": true
+                            },
+                            "third_email": {
+                                "description": "Tertiary email address",
+                                "type": "string",
+                                "format": "email",
+                                "nullable": true
+                            },
+                            "gender": {
+                                "description": "Gender",
+                                "type": "string",
+                                "nullable": true
+                            },
+                            "gender_specify": {
+                                "description": "Gender specification",
+                                "type": "string",
+                                "nullable": true
+                            },
+                            "statement_of_interest": {
+                                "description": "Statement of interest",
+                                "type": "string",
+                                "nullable": true
+                            },
+                            "irc": {
+                                "description": "IRC handle",
+                                "type": "string",
+                                "nullable": true
+                            },
+                            "linked_in_profile": {
+                                "description": "LinkedIn profile URL",
+                                "type": "string",
+                                "nullable": true
+                            },
+                            "github_user": {
+                                "description": "GitHub username",
+                                "type": "string",
+                                "nullable": true
+                            },
+                            "wechat_user": {
+                                "description": "WeChat username",
+                                "type": "string",
+                                "nullable": true
+                            },
+                            "twitter_name": {
+                                "description": "Twitter handle",
+                                "type": "string",
+                                "nullable": true
+                            },
+                            "language": {
+                                "description": "Preferred language",
+                                "type": "string",
+                                "nullable": true
+                            },
+                            "birthday": {
+                                "description": "Date of birth (epoch)",
+                                "type": "integer",
+                                "nullable": true
+                            },
+                            "phone_number": {
+                                "description": "Phone number",
+                                "type": "string",
+                                "nullable": true
+                            },
+                            "company": {
+                                "description": "Company name",
+                                "type": "string",
+                                "nullable": true
+                            },
+                            "job_title": {
+                                "description": "Job title",
+                                "type": "string",
+                                "nullable": true
+                            },
+                            "spam_type": {
+                                "description": "Spam classification",
+                                "type": "string",
+                                "enum": [
+                                    "None",
+                                    "Spam",
+                                    "Ham"
+                                ]
+                            },
+                            "last_login_date": {
+                                "description": "Last login date (epoch)",
+                                "type": "integer",
+                                "nullable": true
+                            },
+                            "active": {
+                                "description": "Whether the user account is active",
+                                "type": "boolean"
+                            },
+                            "public_profile_show_photo": {
+                                "description": "Show photo in public profile",
+                                "type": "boolean"
+                            },
+                            "public_profile_show_fullname": {
+                                "description": "Show full name in public profile",
+                                "type": "boolean"
+                            },
+                            "public_profile_show_email": {
+                                "description": "Show email in public profile",
+                                "type": "boolean"
+                            },
+                            "public_profile_show_social_media_info": {
+                                "description": "Show social media info in public profile",
+                                "type": "boolean"
+                            },
+                            "public_profile_show_bio": {
+                                "description": "Show bio in public profile",
+                                "type": "boolean"
+                            },
+                            "public_profile_allow_chat_with_me": {
+                                "description": "Allow chat in public profile",
+                                "type": "boolean"
+                            },
+                            "public_profile_show_telephone_number": {
+                                "description": "Show telephone in public profile",
+                                "type": "boolean"
+                            },
+                            "groups": {
+                                "description": "User groups (expandable with expand=groups)",
+                                "type": "array",
+                                "items": {
+                                    "oneOf": [
+                                        {
+                                            "description": "Group slug (when not expanded)",
+                                            "type": "string"
+                                        },
+                                        {
+                                            "$ref": "#/components/schemas/Group"
+                                        }
+                                    ]
+                                }
+                            }
+                        },
+                        "type": "object"
+                    }
+                ]
+            },
+            "PaginatedGroupResponse": {
+                "description": "Paginated list of groups",
+                "type": "object",
+                "allOf": [
+                    {
+                        "$ref": "#/components/schemas/PaginateDataSchemaResponse"
+                    },
+                    {
+                        "properties": {
+                            "data": {
+                                "description": "Array of group objects",
+                                "type": "array",
+                                "items": {
+                                    "$ref": "#/components/schemas/Group"
+                                }
+                            }
+                        },
+                        "type": "object"
+                    }
+                ]
+            },
+            "OAuth2TokenResponse": {
+                "title": "OAuth2 Token Response",
+                "description": "Successful token response per RFC 6749 §5.1. access_token, token_type and expires_in are always present, except when a hybrid flow exchanges an authorization code obtained with response_type=code id_token: no access token is issued and the response carries id_token only.",
+                "properties": {
+                    "access_token": {
+                        "description": "The access token issued by the authorization server",
+                        "type": "string"
+                    },
+                    "token_type": {
+                        "description": "The type of the token (typically Bearer)",
+                        "type": "string",
+                        "example": "Bearer"
+                    },
+                    "expires_in": {
+                        "description": "Lifetime of the access token in seconds",
+                        "type": "integer",
+                        "example": 3600
+                    },
+                    "refresh_token": {
+                        "description": "Refresh token. Issued when the client has refresh tokens enabled (web application, native or PKCE client) and the request asked for offline access (access_type=offline, or the offline_access scope), on the first consent or when consent was forced (approval_prompt=force or prompt=consent).",
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "scope": {
+                        "description": "Space-delimited list of granted scopes",
+                        "type": "string"
+                    },
+                    "id_token": {
+                        "description": "ID token JWT. Issued by the passwordless grant, and by the authorization_code grant when the code was obtained with the openid scope.",
+                        "type": "string",
+                        "nullable": true
+                    }
+                },
+                "type": "object"
+            },
+            "OAuth2ErrorResponse": {
+                "title": "OAuth2 Error Response",
+                "description": "Error response per RFC 6749 §5.2",
+                "required": [
+                    "error"
+                ],
+                "properties": {
+                    "error": {
+                        "description": "Error code",
+                        "type": "string",
+                        "example": "invalid_request"
+                    },
+                    "error_description": {
+                        "description": "Human-readable error description",
+                        "type": "string"
+                    }
+                },
+                "type": "object"
+            },
+            "OAuth2IntrospectionResponse": {
+                "title": "OAuth2 Token Introspection Response",
+                "description": "Metadata of a valid access token. Unlike RFC 7662 there is no \"active\" field: a token that is not valid is answered with 400 instead of 200, with error=invalid_token (expired or revoked) or error=invalid_grant (unknown). The user_* fields are present only when the token was issued to a user.",
+                "required": [
+                    "access_token",
+                    "client_id",
+                    "application_type",
+                    "token_type",
+                    "scope",
+                    "audience",
+                    "expires_in"
+                ],
+                "properties": {
+                    "access_token": {
+                        "description": "The access token value",
+                        "type": "string"
+                    },
+                    "client_id": {
+                        "description": "Client identifier",
+                        "type": "string"
+                    },
+                    "application_type": {
+                        "description": "Application type of the client the token was issued to",
+                        "type": "string",
+                        "enum": [
+                            "WEB_APPLICATION",
+                            "JS_CLIENT",
+                            "SERVICE",
+                            "NATIVE"
+                        ]
+                    },
+                    "token_type": {
+                        "description": "Token type",
+                        "type": "string",
+                        "example": "Bearer"
+                    },
+                    "scope": {
+                        "description": "Space-delimited scopes",
+                        "type": "string"
+                    },
+                    "audience": {
+                        "description": "Token audience",
+                        "type": "string"
+                    },
+                    "expires_in": {
+                        "description": "Remaining lifetime in seconds",
+                        "type": "integer"
+                    },
+                    "user_id": {
+                        "description": "Resource owner user ID",
+                        "type": "integer",
+                        "nullable": true
+                    },
+                    "user_identifier": {
+                        "description": "Resource owner identifier",
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "user_email": {
+                        "description": "Resource owner email",
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "user_first_name": {
+                        "description": "Resource owner first name",
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "user_last_name": {
+                        "description": "Resource owner last name",
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "user_pic": {
+                        "description": "Resource owner profile picture URL",
+                        "type": "string",
+                        "format": "uri",
+                        "nullable": true
+                    },
+                    "user_groups": {
+                        "description": "Resource owner group memberships",
+                        "type": "array",
+                        "items": {
+                            "properties": {
+                                "id": {
+                                    "type": "integer"
+                                },
+                                "created_at": {
+                                    "description": "Epoch seconds",
+                                    "type": "integer"
+                                },
+                                "updated_at": {
+                                    "description": "Epoch seconds",
+                                    "type": "integer"
+                                },
+                                "name": {
+                                    "type": "string"
+                                },
+                                "slug": {
+                                    "type": "string"
+                                },
+                                "active": {
+                                    "type": "boolean"
+                                },
+                                "default": {
+                                    "type": "boolean"
+                                }
+                            },
+                            "type": "object"
+                        },
+                        "nullable": true
+                    },
+                    "user_email_verified": {
+                        "description": "Whether the user email is verified",
+                        "type": "boolean",
+                        "nullable": true
+                    },
+                    "user_language": {
+                        "description": "User preferred language",
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "user_country": {
+                        "description": "User country",
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "user_second_email": {
+                        "description": "User second email",
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "user_third_email": {
+                        "description": "User third email",
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "user_public_profile_show_fullname": {
+                        "description": "Public profile setting: show the full name",
+                        "type": "boolean"
+                    },
+                    "user_public_profile_show_email": {
+                        "description": "Public profile setting: show the email",
+                        "type": "boolean"
+                    },
+                    "user_public_profile_show_photo": {
+                        "description": "Public profile setting: show the photo",
+                        "type": "boolean"
+                    },
+                    "user_public_profile_show_bio": {
+                        "description": "Public profile setting: show the bio. When true, the response also carries user_bio, user_statement_of_interest, user_birthday, user_gender, user_gender_specify, user_company and user_job_title.",
+                        "type": "boolean"
+                    },
+                    "user_public_profile_show_social_media_info": {
+                        "description": "Public profile setting: show social media. When true, the response also carries user_irc, user_linked_in_profile, user_github_user, user_wechat_user and user_twitter_name.",
+                        "type": "boolean"
+                    },
+                    "user_public_profile_show_telephone_number": {
+                        "description": "Public profile setting: show the phone number. When true, the response also carries user_phone_number.",
+                        "type": "boolean"
+                    },
+                    "user_public_profile_allow_chat_with_me": {
+                        "description": "Public profile setting: allow chat",
+                        "type": "boolean"
+                    },
+                    "user_bio": {
+                        "description": "User bio. Only when user_public_profile_show_bio is true.",
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "user_statement_of_interest": {
+                        "description": "User statement of interest. Only when user_public_profile_show_bio is true.",
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "user_birthday": {
+                        "description": "User date of birth, formatted Y-m-d H:i:s. Only when user_public_profile_show_bio is true.",
+                        "type": "string",
+                        "example": "1980-01-31 00:00:00",
+                        "nullable": true
+                    },
+                    "user_gender": {
+                        "description": "User gender. Only when user_public_profile_show_bio is true.",
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "user_gender_specify": {
+                        "description": "User gender, free text. Only when user_public_profile_show_bio is true.",
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "user_company": {
+                        "description": "User company. Only when user_public_profile_show_bio is true.",
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "user_job_title": {
+                        "description": "User job title. Only when user_public_profile_show_bio is true.",
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "user_phone_number": {
+                        "description": "User phone number. Only when user_public_profile_show_telephone_number is true.",
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "user_irc": {
+                        "description": "User IRC handle. Only when user_public_profile_show_social_media_info is true.",
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "user_linked_in_profile": {
+                        "description": "User LinkedIn profile. Only when user_public_profile_show_social_media_info is true.",
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "user_github_user": {
+                        "description": "User GitHub user. Only when user_public_profile_show_social_media_info is true.",
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "user_wechat_user": {
+                        "description": "User WeChat user. Only when user_public_profile_show_social_media_info is true.",
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "user_twitter_name": {
+                        "description": "User Twitter name. Only when user_public_profile_show_social_media_info is true.",
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "allowed_return_uris": {
+                        "description": "Space-delimited redirect URIs of the client. Omitted when the client has none.",
+                        "type": "string"
+                    },
+                    "allowed_origins": {
+                        "description": "Space-delimited allowed origins of the client. Omitted when the client has none.",
+                        "type": "string"
+                    }
+                },
+                "type": "object"
+            },
+            "JWKSResponse": {
+                "title": "JSON Web Key Set",
+                "description": "JWK Set document per RFC 7517",
+                "required": [
+                    "keys"
+                ],
+                "properties": {
+                    "keys": {
+                        "description": "Array of JSON Web Keys",
+                        "type": "array",
+                        "items": {
+                            "properties": {
+                                "kty": {
+                                    "description": "Key type",
+                                    "type": "string",
+                                    "example": "RSA"
+                                },
+                                "kid": {
+                                    "description": "Key ID",
+                                    "type": "string"
+                                },
+                                "use": {
+                                    "description": "Key usage",
+                                    "type": "string",
+                                    "example": "sig"
+                                },
+                                "alg": {
+                                    "description": "Algorithm",
+                                    "type": "string",
+                                    "example": "RS256"
+                                },
+                                "n": {
+                                    "description": "RSA modulus (Base64urlUInt-encoded)",
+                                    "type": "string"
+                                },
+                                "e": {
+                                    "description": "RSA exponent (Base64urlUInt-encoded)",
+                                    "type": "string",
+                                    "example": "AQAB"
+                                }
+                            },
+                            "type": "object"
+                        }
+                    }
+                },
+                "type": "object"
+            },
+            "OpenIDDiscoveryResponse": {
+                "title": "OpenID Connect Discovery Document",
+                "description": "OpenID Provider Configuration per OpenID Connect Discovery 1.0",
+                "required": [
+                    "issuer",
+                    "authorization_endpoint",
+                    "token_endpoint",
+                    "jwks_uri",
+                    "response_types_supported",
+                    "subject_types_supported",
+                    "id_token_signing_alg_values_supported"
+                ],
+                "properties": {
+                    "issuer": {
+                        "description": "Issuer identifier URL",
+                        "type": "string",
+                        "format": "uri"
+                    },
+                    "authorization_endpoint": {
+                        "description": "Authorization endpoint URL",
+                        "type": "string",
+                        "format": "uri"
+                    },
+                    "token_endpoint": {
+                        "description": "Token endpoint URL",
+                        "type": "string",
+                        "format": "uri"
+                    },
+                    "userinfo_endpoint": {
+                        "description": "UserInfo endpoint URL",
+                        "type": "string",
+                        "format": "uri"
+                    },
+                    "revocation_endpoint": {
+                        "description": "Token revocation endpoint URL",
+                        "type": "string",
+                        "format": "uri"
+                    },
+                    "introspection_endpoint": {
+                        "description": "Token introspection endpoint URL",
+                        "type": "string",
+                        "format": "uri"
+                    },
+                    "jwks_uri": {
+                        "description": "JSON Web Key Set URL",
+                        "type": "string",
+                        "format": "uri"
+                    },
+                    "scopes_supported": {
+                        "description": "Supported OAuth2 scopes",
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    "response_types_supported": {
+                        "description": "Supported response types",
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    "response_modes_supported": {
+                        "description": "Supported response modes",
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    "subject_types_supported": {
+                        "description": "Supported subject types",
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    "id_token_signing_alg_values_supported": {
+                        "description": "Supported ID token signing algorithms",
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    "end_session_endpoint": {
+                        "description": "End session (RP-initiated logout) endpoint URL",
+                        "type": "string",
+                        "format": "uri"
+                    },
+                    "check_session_iframe": {
+                        "description": "Check session iframe URL (OpenID Connect Session Management)",
+                        "type": "string",
+                        "format": "uri"
+                    },
+                    "claims_supported": {
+                        "description": "Claims the server can return",
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    "id_token_encryption_alg_values_supported": {
+                        "description": "Supported ID token encryption algorithms (alg)",
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    "id_token_encryption_enc_values_supported": {
+                        "description": "Supported ID token encryption content algorithms (enc)",
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    "userinfo_signing_alg_values_supported": {
+                        "description": "Supported UserInfo signing algorithms",
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    "userinfo_encryption_alg_values_supported": {
+                        "description": "Supported UserInfo encryption algorithms. The server lists the alg and the enc values together here, and sends no userinfo_encryption_enc_values_supported.",
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    "token_endpoint_auth_methods_supported": {
+                        "description": "Client authentication methods accepted by the token, revocation and introspection endpoints",
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    "display_values_supported": {
+                        "description": "Supported values of the display parameter",
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    "third_party_identity_providers": {
+                        "description": "Third-party identity providers enabled on this server, usable as the provider parameter of /oauth2/auth. The key is absent when none is enabled.",
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    "allows_native_auth": {
+                        "description": "Server flag set by AUTH_ALLOWS_NATIVE_AUTH_CONFIG (default true)",
+                        "type": "boolean"
+                    },
+                    "allows_otp_auth": {
+                        "description": "Server flag set by AUTH_ALLOWS_OTP_AUTH (default true): whether passwordless sign-in with a one-time code is offered",
+                        "type": "boolean"
+                    }
+                },
+                "type": "object"
+            },
+            "PaginatedUserResponse": {
+                "type": "object",
+                "allOf": [
+                    {
+                        "$ref": "#/components/schemas/PaginateDataSchemaResponse"
+                    },
+                    {
+                        "properties": {
+                            "data": {
+                                "type": "array",
+                                "items": {
+                                    "$ref": "#/components/schemas/User"
+                                }
+                            }
+                        },
+                        "type": "object"
+                    }
+                ]
+            },
+            "PaginatedUserRegistrationRequestResponse": {
+                "type": "object",
+                "allOf": [
+                    {
+                        "$ref": "#/components/schemas/PaginateDataSchemaResponse"
+                    },
+                    {
+                        "properties": {
+                            "data": {
+                                "type": "array",
+                                "items": {
+                                    "$ref": "#/components/schemas/UserRegistrationRequest"
+                                }
+                            }
+                        },
+                        "type": "object"
+                    }
+                ]
+            },
+            "CreateServiceClientRequest": {
+                "title": "Create Service Client Request",
+                "description": "Request body for creating a service client",
+                "required": [
+                    "app_name",
+                    "public_key_pem",
+                    "scopes"
+                ],
+                "properties": {
+                    "app_name": {
+                        "description": "Unique application name",
+                        "type": "string",
+                        "maxLength": 255,
+                        "example": "sign-42"
+                    },
+                    "public_key_pem": {
+                        "description": "RSA public key (PEM), longer than 1024 bits; the matching private key signs the client assertions",
+                        "type": "string",
+                        "example": "-----BEGIN PUBLIC KEY-----\n...\n-----END PUBLIC KEY-----"
+                    },
+                    "alg": {
+                        "description": "Algorithm the client signs its assertions with",
+                        "type": "string",
+                        "default": "RS256",
+                        "enum": [
+                            "RS256",
+                            "RS384",
+                            "RS512",
+                            "PS256",
+                            "PS384",
+                            "PS512"
+                        ]
+                    },
+                    "kid": {
+                        "description": "Key id of the public key; defaults to app_name",
+                        "type": "string",
+                        "maxLength": 255
+                    },
+                    "scopes": {
+                        "description": "Scopes for the new client; each must be in the list configured for the calling client",
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        },
+                        "minItems": 1,
+                        "example": [
+                            "signage/read"
+                        ]
+                    }
+                },
+                "type": "object"
+            },
+            "CreateUserRegistrationRequestRequest": {
+                "title": "Create User Registration Request",
+                "description": "Request body for creating a user registration request",
+                "required": [
+                    "email"
+                ],
+                "type": "object",
+                "allOf": [
+                    {
+                        "$ref": "#/components/schemas/UserRegistrationRequestFields"
+                    },
+                    {
+                        "properties": {
+                            "email": {
+                                "description": "Email address",
+                                "type": "string",
+                                "format": "email",
+                                "maxLength": 255
+                            },
+                            "country": {
+                                "description": "Country ISO alpha-2 code",
+                                "type": "string",
+                                "maxLength": 2,
+                                "minLength": 2
+                            }
+                        },
+                        "type": "object"
+                    }
+                ]
+            },
+            "CreateUserRequest": {
+                "title": "Create User Request",
+                "description": "Request body for creating a new user. Only email is required, all other fields are optional.",
+                "required": [
+                    "email"
+                ],
+                "type": "object",
+                "allOf": [
+                    {
+                        "$ref": "#/components/schemas/UserFields"
+                    }
+                ]
+            },
+            "OAuth2AuthorizationRequest": {
+                "title": "OAuth2 Authorization Request",
+                "description": "Authorization request parameters per RFC 6749 §4.1.1 and OpenID Connect Core §3.1.2.1, plus the passwordless (response_type=otp) parameters",
+                "required": [
+                    "response_type",
+                    "client_id",
+                    "scope"
+                ],
+                "properties": {
+                    "response_type": {
+                        "description": "The OAuth 2.0 specification allows for registration of space-separated response_type parameter values. If a Response Type contains one of more space characters (%20), it is compared as a space-delimited list of values in which the order of values does not matter. Possible values are: code, token, id_token and otp.",
+                        "type": "string"
+                    },
+                    "client_id": {
+                        "description": "OAuth2 client identifier",
+                        "type": "string"
+                    },
+                    "redirect_uri": {
+                        "description": "Redirect URI. Required, except with response_type=otp.",
+                        "type": "string",
+                        "format": "uri"
+                    },
+                    "scope": {
+                        "description": "Space-delimited scopes. Required: an empty scope, or one the client is not allowed, is rejected.",
+                        "type": "string"
+                    },
+                    "state": {
+                        "description": "Opaque state parameter",
+                        "type": "string"
+                    },
+                    "approval_prompt": {
+                        "description": "Indicates whether the user should be re-prompted for consent. The default is auto, so a given user should only see the consent page for a given set of scopes the first time through the sequence. If the value is force, then the user sees a consent page even if they previously gave consent to your application for a given set of scopes.",
+                        "type": "string",
+                        "enum": [
+                            "auto",
+                            "force"
+                        ]
+                    },
+                    "access_type": {
+                        "description": "Indicates whether your application needs to access an API when the user is not present at the browser. This parameter defaults to online. If your application needs to refresh access tokens when the user is not present at the browser, then use offline. This will result in your application obtaining a refresh token the first time your application exchanges an authorization code for a user. The OpenID Connect alternative is the offline_access scope with prompt=consent; access_type=offline together with the offline_access scope is rejected.",
+                        "type": "string",
+                        "enum": [
+                            "online",
+                            "offline"
+                        ]
+                    },
+                    "response_mode": {
+                        "description": "OPTIONAL. Informs the Authorization Server of the mechanism to be used for returning Authorization Response parameters from the Authorization Endpoint. This use of this parameter is NOT RECOMMENDED with a value that specifies the same Response Mode as the default Response Mode for the Response Type used.\\nThe default Response Mode for the OAuth 2.0 code Response Type is the query encoding. For purposes of this specification, the default Response Mode for the OAuth 2.0 token Response Type is the fragment encoding.",
+                        "type": "string",
+                        "enum": [
+                            "query",
+                            "fragment",
+                            "form_post",
+                            "direct"
+                        ]
+                    },
+                    "code_challenge": {
+                        "description": "PKCE code challenge",
+                        "type": "string"
+                    },
+                    "code_challenge_method": {
+                        "description": "PKCE challenge method. Required when code_challenge is sent.",
+                        "type": "string",
+                        "enum": [
+                            "plain",
+                            "S256"
+                        ]
+                    },
+                    "display": {
+                        "description": "UI display preference (OIDC)",
+                        "type": "string",
+                        "enum": [
+                            "page",
+                            "popup",
+                            "touch",
+                            "wap",
+                            "native"
+                        ]
+                    },
+                    "tenant": {
+                        "description": "Tenant identifier",
+                        "type": "string"
+                    },
+                    "nonce": {
+                        "description": "Value bound to the ID token to mitigate replay attacks. Required with response_type=otp, and with scope openid unless response_type is code.",
+                        "type": "string"
+                    },
+                    "prompt": {
+                        "description": "OpenID Connect (scope openid). Space-delimited list of: none (no user interaction; fails if login or consent is needed; cannot be combined with other values), login (the user must sign in again), consent (show the consent screen; required with the offline_access scope), select_account (show the account chooser).",
+                        "type": "string",
+                        "example": "login consent"
+                    },
+                    "max_age": {
+                        "description": "OpenID Connect (scope openid). Maximum seconds since the user last signed in; an older session, or one restored from a remember-me cookie, must sign in again. Defaults to the client default_max_age.",
+                        "type": "integer",
+                        "minimum": 0
+                    },
+                    "login_hint": {
+                        "description": "OpenID Connect (scope openid). Email, or user id, of the user the request is for. Pre-fills the login, skips the account chooser, and pins the request to that user: it cannot be switched to another account.",
+                        "type": "string"
+                    },
+                    "id_token_hint": {
+                        "description": "OpenID Connect (scope openid). ID token (JWS or JWE) previously issued to this client, identifying the user the request is for. Pins the request to that user: it cannot be switched to another account.",
+                        "type": "string"
+                    },
+                    "otp_login_hint": {
+                        "description": "OpenID Connect (scope openid). One-time code that signs the user given in login_hint in without the login page. Sent together with login_hint.",
+                        "type": "string"
+                    },
+                    "provider": {
+                        "description": "OpenID Connect (scope openid). Third-party identity provider to send the user to instead of the login page. It must be enabled for the tenant (see third_party_identity_providers in the discovery document). Ignored with prompt=select_account, unless login_hint or id_token_hint names the user.",
+                        "type": "string",
+                        "enum": [
+                            "facebook",
+                            "linkedin",
+                            "apple",
+                            "okta",
+                            "lfid"
+                        ]
+                    },
+                    "ui_locales": {
+                        "description": "OpenID Connect (scope openid). Accepted for compatibility; the server does not use it.",
+                        "type": "string"
+                    },
+                    "acr_values": {
+                        "description": "OpenID Connect (scope openid). Accepted for compatibility; the server does not use it.",
+                        "type": "string"
+                    },
+                    "connection": {
+                        "description": "Passwordless (response_type=otp), required. Where the one-time code goes: email, or inline (returned in the response body; only for a resource server client allowed to act for this client, authenticated with its own credentials). The request validator also accepts sms, but no SMS delivery exists and the request fails.",
+                        "type": "string",
+                        "enum": [
+                            "email",
+                            "inline"
+                        ]
+                    },
+                    "send": {
+                        "description": "Passwordless (response_type=otp), required. Only code (send the one-time code) is delivered: the request validator also accepts link, but the request fails.",
+                        "type": "string",
+                        "enum": [
+                            "code"
+                        ]
+                    },
+                    "email": {
+                        "description": "Passwordless (response_type=otp). Required with connection=email.",
+                        "type": "string",
+                        "format": "email"
+                    }
+                },
+                "type": "object"
+            },
+            "OAuth2EndSessionRequest": {
+                "title": "OAuth2 End Session Request",
+                "description": "RP-Initiated Logout request parameters per OpenID Connect Session Management 1.0",
+                "required": [
+                    "client_id"
+                ],
+                "properties": {
+                    "client_id": {
+                        "description": "OAuth2 client identifier",
+                        "type": "string"
+                    },
+                    "id_token_hint": {
+                        "description": "Previously issued ID token",
+                        "type": "string"
+                    },
+                    "post_logout_redirect_uri": {
+                        "description": "URI to redirect after logout",
+                        "type": "string",
+                        "format": "uri"
+                    },
+                    "state": {
+                        "description": "Opaque state parameter",
+                        "type": "string"
+                    }
+                },
+                "type": "object"
+            },
+            "OAuth2TokenIntrospectionRequest": {
+                "title": "OAuth2 Token Introspection Request",
+                "description": "Token introspection request parameters per RFC 7662 §2.1",
+                "required": [
+                    "token"
+                ],
+                "properties": {
+                    "token": {
+                        "description": "The token to introspect",
+                        "type": "string"
+                    },
+                    "client_id": {
+                        "description": "Client identifier. Sent in the body with client_secret_post, and alone by a public client with PKCE enabled (which can introspect only its own tokens). Omit when using HTTP Basic auth.",
+                        "type": "string"
+                    },
+                    "client_secret": {
+                        "description": "Client secret, for client_secret_post. Omit when using HTTP Basic auth or a client assertion.",
+                        "type": "string"
+                    },
+                    "client_assertion_type": {
+                        "description": "Client assertion type, for private_key_jwt and client_secret_jwt. Sent together with client_assertion.",
+                        "type": "string",
+                        "enum": [
+                            "urn:ietf:params:oauth:client-assertion-type:jwt-bearer"
+                        ]
+                    },
+                    "client_assertion": {
+                        "description": "Signed JWT that authenticates the client (private_key_jwt or client_secret_jwt). Sent together with client_assertion_type.",
+                        "type": "string"
+                    }
+                },
+                "type": "object"
+            },
+            "OAuth2TokenRequest": {
+                "title": "OAuth2 Token Request",
+                "description": "Token request parameters per RFC 6749 §4.1.3. Fields required vary by grant_type.",
+                "required": [
+                    "grant_type"
+                ],
+                "properties": {
+                    "grant_type": {
+                        "description": "OAuth2 grant type. The implicit and hybrid flows have no token request of their own: they get tokens from /oauth2/auth, and a hybrid flow exchanges its code here with authorization_code.",
+                        "type": "string",
+                        "enum": [
+                            "authorization_code",
+                            "client_credentials",
+                            "refresh_token",
+                            "passwordless"
+                        ]
+                    },
+                    "code": {
+                        "description": "Authorization code (authorization_code grant)",
+                        "type": "string"
+                    },
+                    "code_verifier": {
+                        "description": "PKCE code verifier (authorization_code grant with PKCE)",
+                        "type": "string"
+                    },
+                    "redirect_uri": {
+                        "description": "Redirect URI (must match the one used in authorization request)",
+                        "type": "string",
+                        "format": "uri"
+                    },
+                    "client_id": {
+                        "description": "Client identifier. Sent in the body with client_secret_post, and alone by a public client with PKCE enabled. Omit when using HTTP Basic auth.",
+                        "type": "string"
+                    },
+                    "client_secret": {
+                        "description": "Client secret, for client_secret_post. Omit when using HTTP Basic auth or a client assertion.",
+                        "type": "string"
+                    },
+                    "client_assertion_type": {
+                        "description": "Client assertion type, for private_key_jwt and client_secret_jwt. Sent together with client_assertion.",
+                        "type": "string",
+                        "enum": [
+                            "urn:ietf:params:oauth:client-assertion-type:jwt-bearer"
+                        ]
+                    },
+                    "client_assertion": {
+                        "description": "Signed JWT that authenticates the client (private_key_jwt or client_secret_jwt). Sent together with client_assertion_type.",
+                        "type": "string"
+                    },
+                    "refresh_token": {
+                        "description": "Refresh token (refresh_token grant)",
+                        "type": "string"
+                    },
+                    "scope": {
+                        "description": "Space-delimited scopes",
+                        "type": "string"
+                    },
+                    "connection": {
+                        "description": "Connection the one-time code was sent through (passwordless grant). The request validator also accepts sms, but no SMS code can be issued, so only email can be redeemed.",
+                        "type": "string",
+                        "enum": [
+                            "email"
+                        ]
+                    },
+                    "otp": {
+                        "description": "One-time password code (passwordless grant)",
+                        "type": "string"
+                    },
+                    "email": {
+                        "description": "Email address (passwordless grant, connection=email)",
+                        "type": "string"
+                    }
+                },
+                "type": "object"
+            },
+            "OAuth2TokenRevocationRequest": {
+                "title": "OAuth2 Token Revocation Request",
+                "description": "Token revocation request parameters per RFC 7009 §2.1",
+                "required": [
+                    "token"
+                ],
+                "properties": {
+                    "token": {
+                        "description": "The token to revoke",
+                        "type": "string"
+                    },
+                    "token_type_hint": {
+                        "description": "Hint about the token type",
+                        "type": "string",
+                        "enum": [
+                            "access_token",
+                            "refresh_token"
+                        ]
+                    },
+                    "client_id": {
+                        "description": "Client identifier. Sent in the body with client_secret_post, and alone by a public client with PKCE enabled. Omit when using HTTP Basic auth.",
+                        "type": "string"
+                    },
+                    "client_secret": {
+                        "description": "Client secret, for client_secret_post. Omit when using HTTP Basic auth or a client assertion.",
+                        "type": "string"
+                    },
+                    "client_assertion_type": {
+                        "description": "Client assertion type, for private_key_jwt and client_secret_jwt. Sent together with client_assertion.",
+                        "type": "string",
+                        "enum": [
+                            "urn:ietf:params:oauth:client-assertion-type:jwt-bearer"
+                        ]
+                    },
+                    "client_assertion": {
+                        "description": "Signed JWT that authenticates the client (private_key_jwt or client_secret_jwt). Sent together with client_assertion_type.",
+                        "type": "string"
+                    }
+                },
+                "type": "object"
+            },
+            "UpdateUserGroupsRequest": {
+                "title": "Update User Groups Request",
+                "description": "Request body for updating user group assignments",
+                "required": [
+                    "groups"
+                ],
+                "properties": {
+                    "groups": {
+                        "description": "Array of group IDs to assign to the user",
+                        "type": "array",
+                        "items": {
+                            "type": "integer"
+                        },
+                        "example": [
+                            1,
+                            2,
+                            3
+                        ]
+                    }
+                },
+                "type": "object"
+            },
+            "UpdateUserPicRequest": {
+                "title": "Update User Profile Picture Request",
+                "description": "Request body for uploading a user profile picture",
+                "required": [
+                    "file"
+                ],
+                "properties": {
+                    "file": {
+                        "description": "Profile picture image file",
+                        "type": "string",
+                        "format": "binary"
+                    }
+                },
+                "type": "object"
+            },
+            "UpdateUserRegistrationRequestRequest": {
+                "title": "Update User Registration Request",
+                "description": "Request body for updating a user registration request. All fields are optional.",
+                "type": "object",
+                "allOf": [
+                    {
+                        "$ref": "#/components/schemas/UserRegistrationRequestFields"
+                    },
+                    {
+                        "properties": {
+                            "country": {
+                                "description": "Country ISO alpha-2 code",
+                                "type": "string",
+                                "maxLength": 2,
+                                "minLength": 2,
+                                "nullable": true
+                            }
+                        },
+                        "type": "object"
+                    }
+                ]
+            },
+            "UpdateUserRequest": {
+                "title": "Update User Request",
+                "description": "Request body for updating a user. All fields are optional. Note: groups, email_verified, and active fields are automatically removed from non-admin requests.",
+                "type": "object",
+                "allOf": [
+                    {
+                        "$ref": "#/components/schemas/UserFields"
+                    }
+                ]
+            },
+            "UserFields": {
+                "title": "User Fields",
+                "description": "Common user fields used across user operations",
+                "properties": {
+                    "first_name": {
+                        "description": "User first name",
+                        "type": "string",
+                        "example": "John",
+                        "nullable": true
+                    },
+                    "last_name": {
+                        "description": "User last name",
+                        "type": "string",
+                        "example": "Doe",
+                        "nullable": true
+                    },
+                    "gender": {
+                        "description": "User gender",
+                        "type": "string",
+                        "example": "Male",
+                        "nullable": true
+                    },
+                    "gender_specify": {
+                        "description": "Custom gender specification",
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "birthday": {
+                        "description": "Birthday as Unix timestamp (seconds since epoch)",
+                        "type": "integer",
+                        "example": 631152000,
+                        "nullable": true
+                    },
+                    "language": {
+                        "description": "Preferred language",
+                        "type": "string",
+                        "example": "en",
+                        "nullable": true
+                    },
+                    "email": {
+                        "description": "Primary email address",
+                        "type": "string",
+                        "format": "email",
+                        "example": "john.doe@example.com"
+                    },
+                    "second_email": {
+                        "description": "Secondary email address",
+                        "type": "string",
+                        "format": "email",
+                        "example": "john.work@example.com",
+                        "nullable": true
+                    },
+                    "third_email": {
+                        "description": "Tertiary email address",
+                        "type": "string",
+                        "format": "email",
+                        "example": "john.alt@example.com",
+                        "nullable": true
+                    },
+                    "phone_number": {
+                        "description": "Phone number",
+                        "type": "string",
+                        "example": "+1-555-0123",
+                        "nullable": true
+                    },
+                    "address1": {
+                        "description": "Address line 1",
+                        "type": "string",
+                        "example": "123 Main Street",
+                        "nullable": true
+                    },
+                    "address2": {
+                        "description": "Address line 2",
+                        "type": "string",
+                        "example": "Apt 4B",
+                        "nullable": true
+                    },
+                    "city": {
+                        "description": "City",
+                        "type": "string",
+                        "example": "San Francisco",
+                        "nullable": true
+                    },
+                    "state": {
+                        "description": "State or province",
+                        "type": "string",
+                        "example": "CA",
+                        "nullable": true
+                    },
+                    "post_code": {
+                        "description": "Postal code",
+                        "type": "string",
+                        "example": "94102",
+                        "nullable": true
+                    },
+                    "country_iso_code": {
+                        "description": "ISO 3166-1 alpha-2 country code",
+                        "type": "string",
+                        "example": "US",
+                        "nullable": true
+                    },
+                    "company": {
+                        "description": "Company name",
+                        "type": "string",
+                        "example": "Acme Corp",
+                        "nullable": true
+                    },
+                    "job_title": {
+                        "description": "Job title (max 200 characters)",
+                        "type": "string",
+                        "maxLength": 200,
+                        "example": "Software Engineer",
+                        "nullable": true
+                    },
+                    "bio": {
+                        "description": "User biography (HTML content will be sanitized)",
+                        "type": "string",
+                        "example": "Passionate developer with 10 years of experience",
+                        "nullable": true
+                    },
+                    "statement_of_interest": {
+                        "description": "Statement of interest (HTML content will be sanitized)",
+                        "type": "string",
+                        "example": "Interested in cloud computing and open source",
+                        "nullable": true
+                    },
+                    "irc": {
+                        "description": "IRC nickname",
+                        "type": "string",
+                        "example": "johndoe",
+                        "nullable": true
+                    },
+                    "twitter_name": {
+                        "description": "Twitter username",
+                        "type": "string",
+                        "example": "@johndoe",
+                        "nullable": true
+                    },
+                    "linked_in_profile": {
+                        "description": "LinkedIn profile URL",
+                        "type": "string",
+                        "example": "https://linkedin.com/in/johndoe",
+                        "nullable": true
+                    },
+                    "github_user": {
+                        "description": "GitHub username",
+                        "type": "string",
+                        "example": "johndoe",
+                        "nullable": true
+                    },
+                    "wechat_user": {
+                        "description": "WeChat username",
+                        "type": "string",
+                        "example": "johndoe",
+                        "nullable": true
+                    },
+                    "public_profile_show_photo": {
+                        "description": "Show photo in public profile",
+                        "type": "boolean",
+                        "example": true
+                    },
+                    "public_profile_show_fullname": {
+                        "description": "Show full name in public profile",
+                        "type": "boolean",
+                        "example": true
+                    },
+                    "public_profile_show_email": {
+                        "description": "Show email in public profile",
+                        "type": "boolean",
+                        "example": false
+                    },
+                    "public_profile_show_social_media_info": {
+                        "description": "Show social media information in public profile",
+                        "type": "boolean",
+                        "example": true
+                    },
+                    "public_profile_show_bio": {
+                        "description": "Show biography in public profile",
+                        "type": "boolean",
+                        "example": true
+                    },
+                    "public_profile_allow_chat_with_me": {
+                        "description": "Allow others to chat with me",
+                        "type": "boolean",
+                        "example": true
+                    },
+                    "public_profile_show_telephone_number": {
+                        "description": "Show telephone number in public profile",
+                        "type": "boolean",
+                        "example": false
+                    },
+                    "password": {
+                        "description": "Password (must meet password policy requirements)",
+                        "type": "string",
+                        "example": "SecureP@ssw0rd"
+                    },
+                    "password_confirmation": {
+                        "description": "Password confirmation (required when password is provided)",
+                        "type": "string",
+                        "example": "SecureP@ssw0rd"
+                    },
+                    "current_password": {
+                        "description": "Current password (required when changing password for non-admin users)",
+                        "type": "string",
+                        "example": "OldP@ssw0rd"
+                    },
+                    "groups": {
+                        "description": "Array of group IDs to assign (admin only, requires users/write scope)",
+                        "type": "array",
+                        "items": {
+                            "type": "integer"
+                        },
+                        "example": [
+                            1,
+                            2,
+                            3
+                        ]
+                    },
+                    "email_verified": {
+                        "description": "Email verification status (admin only, requires users/write scope; ignored on update for non-admin users)",
+                        "type": "boolean",
+                        "example": true,
+                        "nullable": true
+                    },
+                    "active": {
+                        "description": "Account active status (admin only, requires users/write scope; ignored on update for non-admin users)",
+                        "type": "boolean",
+                        "example": true,
+                        "nullable": true
+                    },
+                    "identifier": {
+                        "description": "User identifier",
+                        "type": "string",
+                        "example": "user-12345",
+                        "nullable": true
+                    }
+                },
+                "type": "object"
+            },
+            "UserRegistrationRequestFields": {
+                "title": "User Registration Request Fields",
+                "description": "Common fields for user registration request operations",
+                "properties": {
+                    "first_name": {
+                        "description": "First name",
+                        "type": "string",
+                        "maxLength": 100,
+                        "nullable": true
+                    },
+                    "last_name": {
+                        "description": "Last name",
+                        "type": "string",
+                        "maxLength": 100,
+                        "nullable": true
+                    },
+                    "company": {
+                        "description": "Company name",
+                        "type": "string",
+                        "maxLength": 100,
+                        "nullable": true
+                    }
+                },
+                "type": "object"
+            }
+        },
+        "securitySchemes": {
+            "OAuth2ClientsSecurity": {
+                "type": "oauth2",
+                "description": "OAuth2 authentication for the service-client endpoints (service accounts only)",
+                "flows": {
+                    "clientCredentials": {
+                        "tokenUrl": "http://localhost/oauth/token",
+                        "scopes": {
+                            "clients/write": "Create and revoke the service clients the calling client owns"
+                        }
+                    }
+                }
+            },
+            "OAuth2DisqusSSOSecurity": {
+                "type": "oauth2",
+                "description": "OAuth2 authentication for Disqus SSO endpoints",
+                "flows": {
+                    "authorizationCode": {
+                        "authorizationUrl": "http://localhost/oauth/authorize",
+                        "tokenUrl": "http://localhost/oauth/token",
+                        "scopes": {
+                            "sso": "Single Sign-On access"
+                        }
+                    }
+                }
+            },
+            "OAuth2GroupsSecurity": {
+                "type": "oauth2",
+                "description": "OAuth2 authentication for Group endpoints",
+                "flows": {
+                    "authorizationCode": {
+                        "authorizationUrl": "http://localhost/oauth/authorize",
+                        "tokenUrl": "http://localhost/oauth/token",
+                        "scopes": {
+                            "groups/read-all": "Read all groups",
+                            "groups/write": "Write group"
+                        }
+                    }
+                }
+            },
+            "OAuth2ProviderClientBasic": {
+                "type": "http",
+                "description": "client_secret_basic: HTTP Basic authentication with OAuth2 client_id:client_secret (RFC 6749 §2.3.1). The token, revocation and introspection endpoints also accept client credentials in the form body instead: client_id and client_secret (client_secret_post), client_assertion_type and client_assertion (private_key_jwt, client_secret_jwt), or client_id alone for a public client with PKCE enabled.",
+                "scheme": "basic"
+            },
+            "OAuth2RocketChatSSOSecurity": {
+                "type": "oauth2",
+                "description": "OAuth2 authentication for Rocket Chat SSO endpoints",
+                "flows": {
+                    "authorizationCode": {
+                        "authorizationUrl": "http://localhost/oauth/authorize",
+                        "tokenUrl": "http://localhost/oauth/token",
+                        "scopes": {
+                            "sso": "Single Sign-On access"
+                        }
+                    }
+                }
+            },
+            "OAuth2StreamChatSSOSecurity": {
+                "type": "oauth2",
+                "description": "OAuth2 authentication for Stream Chat SSO endpoints",
+                "flows": {
+                    "authorizationCode": {
+                        "authorizationUrl": "http://localhost/oauth/authorize",
+                        "tokenUrl": "http://localhost/oauth/token",
+                        "scopes": {
+                            "sso": "Single Sign-On access"
+                        }
+                    }
+                }
+            },
+            "OAuth2UserRegistrationRequestApi": {
+                "type": "oauth2",
+                "flows": {
+                    "authorizationCode": {
+                        "authorizationUrl": "http://localhost/oauth/authorize",
+                        "tokenUrl": "http://localhost/oauth/token",
+                        "scopes": {
+                            "user-registration": "User registration"
+                        }
+                    }
+                }
+            },
+            "OAuth2UserSecurity": {
+                "type": "oauth2",
+                "flows": {
+                    "authorizationCode": {
+                        "authorizationUrl": "http://localhost/oauth/authorize",
+                        "tokenUrl": "http://localhost/oauth/token",
+                        "scopes": {
+                            "profile": "Read User Profile",
+                            "email": "Read User Email",
+                            "address": "Read User Address",
+                            "users-read-all": "Read All Users Data",
+                            "me/write": "Write Current User Data",
+                            "users/write": "Write Users Data",
+                            "users/groups/write": "Write User Group Assignments"
+                        }
+                    }
+                }
+            }
+        }
+    },
+    "tags": [
+        {
+            "name": "Clients",
+            "description": "Clients"
+        },
+        {
+            "name": "Disqus SSO",
+            "description": "Disqus SSO"
+        },
+        {
+            "name": "Groups",
+            "description": "Groups"
+        },
+        {
+            "name": "Rocket Chat SSO",
+            "description": "Rocket Chat SSO"
+        },
+        {
+            "name": "Stream Chat SSO",
+            "description": "Stream Chat SSO"
+        },
+        {
+            "name": "Users",
+            "description": "Users"
+        },
+        {
+            "name": "V2",
+            "description": "V2"
+        },
+        {
+            "name": "User Registration Requests",
+            "description": "User Registration Requests"
+        },
+        {
+            "name": "OAuth2 / OpenID Connect",
+            "description": "OAuth2 / OpenID Connect"
+        }
+    ]
+}
