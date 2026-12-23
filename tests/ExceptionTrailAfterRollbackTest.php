@@ -12,8 +12,15 @@
  * limitations under the License.
  **/
 
+use Auth\Exceptions\AuthenticationInvalidPasswordAttemptException;
+use Auth\Repositories\IUserRepository;
 use Auth\User;
 use Exception;
+use OpenId\Services\IUserService;
+use Services\SecurityPolicies\LockUserCounterMeasure;
+use Services\SecurityPolicies\LockUserSecurityPolicy;
+use Utils\Services\ISecurityPolicyCounterMeasure;
+use Utils\Services\IServerConfigurationService;
 use Models\OAuth2\Client;
 use OAuth2\OAuth2Protocol;
 use Illuminate\Support\Facades\App;
@@ -70,6 +77,47 @@ final class ExceptionTrailAfterRollbackTest extends BrowserKitTestCase
 
         $this->assertResponseStatus(400);
         $this->assertStringContainsString('invalid_grant', $response->getContent());
+    }
+
+    /**
+     * A database failure while the counter is stored must reach the transaction that wraps it: a counter-measure
+     * that logs it and returns lets that transaction commit as if the attempt had been stored.
+     */
+    public function testALockUserCounterMeasureDoesNotSwallowAFailureStoringTheAttempt(): void
+    {
+        $user = \Mockery::mock(User::class);
+        $user->shouldReceive('getId')->andReturn(7);
+        $user->shouldReceive('getLoginFailedAttempt')->andReturn(0);
+        $user->shouldReceive('isActive')->andReturn(true);
+
+        $repository = \Mockery::mock(IUserRepository::class);
+        $repository->shouldReceive('getById', 'getByIdExclusiveLock')->andReturn($user);
+
+        $user_service = \Mockery::mock(IUserService::class);
+        $user_service->shouldReceive('updateFailedLoginAttempts')->andThrow(new \RuntimeException('lock wait timeout'));
+
+        $server_configuration = \Mockery::mock(IServerConfigurationService::class);
+        $server_configuration->shouldReceive('getConfigValue')->with('MaxFailed.Login.Attempts')->andReturn(10);
+
+        $tx_service = \Mockery::mock(ITransactionService::class);
+        $tx_service->shouldReceive('transaction')->andReturnUsing(fn(\Closure $callback) => $callback($tx_service));
+        $tx_service->shouldReceive('afterCommit')->andReturnUsing(fn(\Closure $callback) => $callback());
+
+        $counter_measure = new LockUserCounterMeasure($repository, $user_service, $server_configuration, $tx_service);
+
+        $this->expectException(\RuntimeException::class);
+        $counter_measure->trigger(['user_id' => 7]);
+    }
+
+    public function testTheLockUserPolicyDoesNotSwallowAFailureOfItsCounterMeasure(): void
+    {
+        $counter_measure = \Mockery::mock(ISecurityPolicyCounterMeasure::class);
+        $counter_measure->shouldReceive('trigger')->andThrow(new \RuntimeException('deadlock'));
+        $policy = new LockUserSecurityPolicy();
+        $policy->setCounterMeasure($counter_measure);
+
+        $this->expectException(\RuntimeException::class);
+        $policy->apply(new AuthenticationInvalidPasswordAttemptException(7, 'invalid login attempt'));
     }
 
     public function testAFailureStoringTheTrailDoesNotEscape(): void
