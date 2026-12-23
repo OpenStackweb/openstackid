@@ -244,7 +244,7 @@ final class AuthService extends AbstractService implements IAuthService
             });
         } catch (AuthenticationException | InvalidOTPException $ex) {
             if (!$counted) {
-                // TX-B rolled back and reset the entity manager: the code is read again
+                // TX-B rolled back and the entity manager was cleared: the code is read again
                 $this->tx_service->transaction(function () use ($otp_id) {
                     $rejected = $this->otp_repository->getById($otp_id);
                     if (is_null($rejected)) return;

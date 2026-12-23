@@ -267,9 +267,9 @@ final class RecoveryCodeService implements IRecoveryCodeService
             }
         }
 
-        // a single transaction() call: nesting another one (e.g. through the audit
-        // service) inside it would let an inner failure close the entity manager
-        // under this still-running outer transaction
+        // a single transaction() call: a nested one (e.g. through the audit service)
+        // joins this transaction, and its failure, even when caught, marks the whole
+        // unit of work rollback-only
         $revoked_devices = $this->tx_service->transaction(function () use ($user) {
             // serializes with a concurrent regenerate: it also deletes and inserts
             // codes. The lock re-hydrates $user, so it must precede disable2FA().
