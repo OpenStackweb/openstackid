@@ -273,32 +273,48 @@ final class ServiceClientRegistrationServiceTest extends OpenStackIDBaseTestCase
         $this->assertSame(0, intval(DB::table('oauth2_asymmetric_keys')->where('oauth2_client_id', $id)->count()));
     }
 
-    public function testRevokeOfAConsoleClientIsNotFoundAndDeletesNothing(): void
+    public function testRevokeOfAConsoleClientIsRefusedAndDeletesNothing(): void
     {
-        $this->assertRevokeNotFound(self::CallerClientId, self::ConsoleClientId);
+        $this->assertRevokeRefused(self::CallerClientId, self::ConsoleClientId, ValidationException::class);
         $this->assertNotNull($this->findClient(self::ConsoleClientId));
     }
 
-    public function testRevokeOfAnotherCallersClientIsNotFoundAndDeletesNothing(): void
+    public function testRevokeOfAnotherCallersClientIsRefusedAndDeletesNothing(): void
     {
+        // also the case of a calling service whose client was replaced by a new one
         $client_id = $this->service->register(self::CallerClientId, $this->payload())->getClient()->getClientId();
 
-        $this->assertRevokeNotFound(self::ConsoleClientId, $client_id);
+        $this->assertRevokeRefused(self::ConsoleClientId, $client_id, ValidationException::class);
+        $this->assertNotNull($this->findClient($client_id));
+    }
+
+    public function testRevokeAfterTheCreatorLinkWasLostIsRefusedAndKeepsTheClient(): void
+    {
+        $client_id = $this->service->register(self::CallerClientId, $this->payload())->getClient()->getClientId();
+        // what ON DELETE SET NULL leaves when the creating client is deleted
+        DB::table('oauth2_client')->where('client_id', $client_id)->update(['created_by_client_id' => null]);
+        EntityManager::clear();
+
+        $this->assertRevokeRefused(self::CallerClientId, $client_id, ValidationException::class);
         $this->assertNotNull($this->findClient($client_id));
     }
 
     public function testRevokeOfAnUnknownClientIsNotFound(): void
     {
-        $this->assertRevokeNotFound(self::CallerClientId, 'does-not-exist.openstack.client');
+        $this->assertRevokeRefused(self::CallerClientId, 'does-not-exist.openstack.client', EntityNotFoundException::class);
     }
 
-    private function assertRevokeNotFound(string $caller_client_id, string $client_id): void
+    /**
+     * @param class-string<\Exception> $expected
+     */
+    private function assertRevokeRefused(string $caller_client_id, string $client_id, string $expected): void
     {
         $before = $this->clientCount();
         try {
             $this->service->revoke($caller_client_id, $client_id);
-            $this->fail('the revocation was expected to answer not found');
-        } catch (EntityNotFoundException $ex) {
+            $this->fail('the revocation was expected to be refused');
+        } catch (EntityNotFoundException | ValidationException $ex) {
+            $this->assertInstanceOf($expected, $ex);
             $this->assertNotEmpty($ex->getMessage());
         }
         $this->assertSame($before, $this->clientCount());

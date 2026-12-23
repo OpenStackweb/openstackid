@@ -40,7 +40,8 @@ interface IServiceClientRegistrationService
      *
      * @param string $caller_client_id client_id of the calling service (from its access token)
      * @param string $client_id client_id of the client to revoke
-     * @throws EntityNotFoundException when the client does not exist or was not created by the caller
+     * @throws EntityNotFoundException when the client does not exist
+     * @throws ValidationException when the client was not created by the caller; nothing is deleted
      */
     public function revoke(string $caller_client_id, string $client_id): void;
 }
