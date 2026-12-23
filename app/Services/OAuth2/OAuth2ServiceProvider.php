@@ -38,6 +38,7 @@ final class OAuth2ServiceProvider extends ServiceProvider implements DeferrableP
         App::singleton(OAuth2ServiceCatalog::ClientCredentialGenerator, \Services\OAuth2\ClientCredentialGenerator::class);
         App::singleton(OAuth2ServiceCatalog::ClientService, \Services\OAuth2\ClientService::class);
         App::singleton(OAuth2ServiceCatalog::ClientPublicKeyService, \Services\OAuth2\ClientPublicKeyService::class);
+        App::singleton(OAuth2ServiceCatalog::ServiceClientRegistrationService, \Services\OAuth2\ServiceClientRegistrationService::class);
         App::singleton(OAuth2ServiceCatalog::ServerPrivateKeyService, \Services\OAuth2\ServerPrivateKeyService::class);
         App::singleton(OAuth2ServiceCatalog::ScopeService, \Services\OAuth2\ApiScopeService::class);
         App::singleton(OAuth2ServiceCatalog::ResourceServerService, \Services\OAuth2\ResourceServerService::class);
@@ -100,6 +101,7 @@ final class OAuth2ServiceProvider extends ServiceProvider implements DeferrableP
             OAuth2ServiceCatalog::ClientCredentialGenerator,
             OAuth2ServiceCatalog::ClientService,
             OAuth2ServiceCatalog::ClientPublicKeyService,
+            OAuth2ServiceCatalog::ServiceClientRegistrationService,
             OAuth2ServiceCatalog::ServerPrivateKeyService,
             OAuth2ServiceCatalog::ScopeService,
             OAuth2ServiceCatalog::ResourceServerService,

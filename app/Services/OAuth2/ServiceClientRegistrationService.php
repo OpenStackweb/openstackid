@@ -1,0 +1,282 @@
+<?php namespace Services\OAuth2;
+/**
+ * Copyright 2026 OpenStack Foundation
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ * http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ **/
+
+use App\Models\OAuth2\Factories\ClientFactory;
+use App\Services\AbstractService;
+use DateInterval;
+use DateTime;
+use DateTimeZone;
+use Illuminate\Support\Facades\Config;
+use Illuminate\Support\Facades\Log;
+use jwa\JSONWebSignatureAndEncryptionAlgorithms;
+use jwk\JSONWebKeyPublicKeyUseValues;
+use jwk\JSONWebKeyTypes;
+use models\exceptions\EntityNotFoundException;
+use models\exceptions\ValidationException;
+use Models\OAuth2\ApiScope;
+use Models\OAuth2\Client;
+use Models\OAuth2\ClientPublicKey;
+use OAuth2\Models\IClient;
+use OAuth2\OAuth2Protocol;
+use OAuth2\Repositories\IApiScopeRepository;
+use OAuth2\Repositories\IClientPublicKeyRepository;
+use OAuth2\Repositories\IClientRepository;
+use OAuth2\Services\IClientCredentialGenerator;
+use OAuth2\Services\IClientService;
+use OAuth2\Services\IServiceClientRegistrationService;
+use OAuth2\Services\RegisteredServiceClient;
+use phpseclib3\Crypt\PublicKeyLoader;
+use phpseclib3\Crypt\RSA\PublicKey as RSAPublicKey;
+use phpseclib3\Exception\NoKeyLoadedException;
+use Utils\Db\ITransactionService;
+use Utils\Exceptions\UnacquiredLockException;
+use Utils\Services\ILockManagerService;
+
+/**
+ * Class ServiceClientRegistrationService
+ * @package Services\OAuth2
+ */
+final class ServiceClientRegistrationService extends AbstractService implements IServiceClientRegistrationService
+{
+    /**
+     * serializes the registrations of the same public key, so that two concurrent retries of the
+     * same request cannot both miss the existing client and create two
+     */
+    const RegistrationLockPrefix   = 'service_client.registration.';
+    const RegistrationLockLifetime = 30;
+
+    const MinPublicKeyLength = 1024;
+
+    public function __construct
+    (
+        private readonly IClientRepository          $client_repository,
+        private readonly IClientPublicKeyRepository $public_key_repository,
+        private readonly IApiScopeRepository        $scope_repository,
+        private readonly IClientCredentialGenerator $client_credential_generator,
+        private readonly IClientService             $client_service,
+        private readonly ILockManagerService        $lock_manager_service,
+        ITransactionService                         $tx_service
+    )
+    {
+        parent::__construct($tx_service);
+    }
+
+    /**
+     * @inheritDoc
+     */
+    public function register(string $caller_client_id, array $payload): RegisteredServiceClient
+    {
+        // every check that needs no write runs before the lock and the transaction
+        $caller   = $this->getCaller($caller_client_id);
+        $scopes   = $this->getRequestedScopes($caller, $payload['scopes'] ?? null);
+        $pem      = self::canonicalizePublicKey($payload['public_key_pem'] ?? null);
+        $raw_pem  = trim((string)$payload['public_key_pem']);
+        $app_name = trim((string)($payload['app_name'] ?? ''));
+        $alg      = trim((string)($payload['alg'] ?? JSONWebSignatureAndEncryptionAlgorithms::RS256));
+        $kid      = trim((string)($payload['kid'] ?? ''));
+
+        if (empty($app_name))
+            throw new ValidationException('app_name is required.');
+        if (!in_array($alg, OAuth2Protocol::$supported_signing_algorithms_rsa, true))
+            throw new ValidationException(sprintf('alg %s is not supported.', $alg));
+        if (empty($kid))
+            $kid = $app_name;
+
+        try {
+            return $this->lock_manager_service->lock(
+                self::RegistrationLockPrefix . hash('sha256', $pem),
+                function () use ($caller, $scopes, $pem, $raw_pem, $app_name, $alg, $kid) {
+                    return $this->tx_service->transaction(function () use ($caller, $scopes, $pem, $raw_pem, $app_name, $alg, $kid) {
+
+                        $existing_client = $this->getClientByPublicKey($pem, $raw_pem);
+                        if (!is_null($existing_client)) {
+                            if ($existing_client->wasCreatedBy($caller)) {
+                                Log::debug(sprintf("ServiceClientRegistrationService::register caller %s already registered this key on client %s", $caller->getClientId(), $existing_client->getClientId()));
+                                return new RegisteredServiceClient($existing_client, false);
+                            }
+                            throw new ValidationException('public key already exists on another client.');
+                        }
+
+                        if (!is_null($this->client_repository->getByApplicationName($app_name)))
+                            throw new ValidationException('there is already another application with that name, please choose another one.');
+
+                        $owner = $caller->getOwner();
+                        $client = ClientFactory::build([
+                            'app_name'                        => $app_name,
+                            'app_description'                 => sprintf('Service client created by %s.', $caller->getApplicationName()),
+                            'application_type'                => IClient::ApplicationType_Service,
+                            'token_endpoint_auth_method'      => OAuth2Protocol::TokenEndpoint_AuthMethod_PrivateKeyJwt,
+                            'token_endpoint_auth_signing_alg' => $alg,
+                            'owner'                           => $owner,
+                        ]);
+                        // ClientFactory adds the default scopes (openid among them, a system scope): the
+                        // created client carries exactly the scopes the caller asked for and may give
+                        foreach ($this->scope_repository->getDefaults() as $default_scope)
+                            $client->removeScope($default_scope);
+                        foreach ($scopes as $scope)
+                            $client->addScope($scope);
+
+                        $client = $this->client_credential_generator->generate($client);
+                        $client->setCreatedByClient($caller);
+                        $client->setEditedBy($owner);
+
+                        $now = new DateTime('now', new DateTimeZone('UTC'));
+                        $valid_to = (clone $now)->add(new DateInterval(sprintf('P%dY', self::getPublicKeyLifetimeYears())));
+                        $client->addPublicKey(ClientPublicKey::buildFromPEM(
+                            $kid,
+                            JSONWebKeyTypes::RSA,
+                            JSONWebKeyPublicKeyUseValues::Signature,
+                            $pem,
+                            $alg,
+                            true,
+                            $now,
+                            $valid_to
+                        ));
+
+                        $this->client_repository->add($client);
+
+                        Log::info(sprintf("ServiceClientRegistrationService::register caller %s created client %s (%s)", $caller->getClientId(), $client->getClientId(), $app_name));
+
+                        return new RegisteredServiceClient($client, true);
+                    });
+                },
+                self::RegistrationLockLifetime
+            );
+        } catch (UnacquiredLockException $ex) {
+            throw new ValidationException('another registration of this public key is in progress, please retry.');
+        }
+    }
+
+    /**
+     * @inheritDoc
+     */
+    public function revoke(string $caller_client_id, string $client_id): void
+    {
+        $caller = $this->client_repository->getClientById($caller_client_id);
+        $client = $this->client_repository->getClientById(trim($client_id));
+        // the same answer for a client that does not exist and for one the caller did not create
+        if (is_null($caller) || is_null($client) || !$client->wasCreatedBy($caller))
+            throw new EntityNotFoundException(sprintf('client %s not found.', $client_id));
+
+        // dispatches oauth2.client.delete, which revokes the client's tokens
+        $this->client_service->delete(intval($client->getId()));
+
+        Log::info(sprintf("ServiceClientRegistrationService::revoke caller %s revoked client %s", $caller->getClientId(), $client->getClientId()));
+    }
+
+    /**
+     * @param string $caller_client_id
+     * @return Client
+     * @throws ValidationException
+     */
+    private function getCaller(string $caller_client_id): Client
+    {
+        $caller = $this->client_repository->getClientById($caller_client_id);
+        if (is_null($caller) || !$caller->isActive() || $caller->isLocked())
+            throw new ValidationException('the calling client is not allowed to create clients.');
+        if (!$caller->hasOwner())
+            throw new ValidationException('the calling client has no owner.');
+        return $caller;
+    }
+
+    /**
+     * The requested scopes must all be in the list configured for the caller, exist, be active and
+     * not be system scopes.
+     * @param Client $caller
+     * @param mixed $requested
+     * @return ApiScope[]
+     * @throws ValidationException
+     */
+    private function getRequestedScopes(Client $caller, $requested): array
+    {
+        $allowed_by_caller = Config::get('oauth2.service_clients.allowed_scopes', []);
+        $allowed = $allowed_by_caller[$caller->getClientId()] ?? null;
+        if (!is_array($allowed) || count($allowed) === 0)
+            throw new ValidationException('the calling client is not allowed to create clients.');
+
+        if (!is_array($requested) || count($requested) === 0)
+            throw new ValidationException('scopes is required.');
+
+        $names = [];
+        foreach ($requested as $name) {
+            if (!is_string($name) || trim($name) === '')
+                throw new ValidationException('scopes must be a list of scope names.');
+            $names[] = trim($name);
+        }
+        $names = array_values(array_unique($names));
+
+        foreach ($names as $name) {
+            if (!in_array($name, $allowed, true))
+                throw new ValidationException(sprintf('scope %s is not allowed for the calling client.', $name));
+        }
+
+        $scopes = [];
+        foreach ($this->scope_repository->getByNames($names) as $scope) {
+            if (!$scope instanceof ApiScope) continue;
+            $scopes[$scope->getName()] = $scope;
+        }
+
+        foreach ($names as $name) {
+            if (!isset($scopes[$name]))
+                throw new ValidationException(sprintf('scope %s does not exist.', $name));
+            if ($scopes[$name]->isSystem())
+                throw new ValidationException(sprintf('scope %s can not be given to a service client.', $name));
+        }
+
+        return array_values($scopes);
+    }
+
+    /**
+     * Normalizes the key to its PKCS8 PEM, so the same key is found whatever its PEM formatting.
+     * @param mixed $pem
+     * @return string
+     * @throws ValidationException
+     */
+    private static function canonicalizePublicKey($pem): string
+    {
+        if (!is_string($pem) || trim($pem) === '')
+            throw new ValidationException('public_key_pem is required.');
+        try {
+            $key = PublicKeyLoader::load(trim($pem));
+        } catch (NoKeyLoadedException | \ValueError $ex) {
+            throw new ValidationException('public_key_pem is not a valid RSA public key.');
+        }
+        if (!$key instanceof RSAPublicKey)
+            throw new ValidationException('public_key_pem is not a valid RSA public key.');
+        if ($key->getLength() <= self::MinPublicKeyLength)
+            throw new ValidationException(sprintf('public_key_pem must be longer than %d bits.', self::MinPublicKeyLength));
+
+        return trim(str_replace("\r\n", "\n", $key->toString('PKCS8')));
+    }
+
+    /**
+     * @param string $pem canonical PEM
+     * @param string $raw_pem PEM as sent, for keys stored before canonicalization (web console)
+     * @return Client|null
+     */
+    private function getClientByPublicKey(string $pem, string $raw_pem): ?Client
+    {
+        foreach (array_unique([$pem, $raw_pem]) as $candidate) {
+            $key = $this->public_key_repository->getByPEM($candidate);
+            if ($key instanceof ClientPublicKey)
+                return $key->getOwner();
+        }
+        return null;
+    }
+
+    private static function getPublicKeyLifetimeYears(): int
+    {
+        return max(1, intval(Config::get('oauth2.service_clients.public_key_lifetime_years', 10)));
+    }
+}
