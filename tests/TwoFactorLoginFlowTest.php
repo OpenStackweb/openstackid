@@ -432,7 +432,42 @@ final class TwoFactorLoginFlowTest extends OpenStackIDBaseTestCase
     {
         $client = EntityManager::getRepository(Client::class)->findAll()[0];
 
-        // a deadlock, once, on the flush that stores the new code: the transaction runs again
+        $state = $this->deadlockOnceOnTheNextCodeInsert();
+
+        $code = App::make(ITokenService::class)->createOTPFromPayload([
+            'connection' => OAuth2Protocol::OAuth2PasswordlessConnectionEmail,
+            'send'       => OAuth2Protocol::OAuth2PasswordlessSendCode,
+            'email'      => self::ADMIN_EMAIL,
+            'scope'      => 'openid',
+        ], $client)->getValue();
+
+        $this->assertTrue($state->raised, 'the deadlock was not injected');
+        $this->assertSame(1, DB::table('oauth2_otp')->where('value', $code)->count(), 'the code was sent but never stored');
+    }
+
+    public function testA2FAChallengeIssuedToAClientIsStoredWhenItsTransactionIsRetried(): void
+    {
+        $client = EntityManager::getRepository(Client::class)->findAll()[0];
+        $admin = $this->user(self::ADMIN_EMAIL);
+        $before = DB::table('oauth2_otp')->count();
+        $state = $this->deadlockOnceOnTheNextCodeInsert();
+
+        // the sign-in path: the code is created in a transaction nested in the one of issueMFAChallenge()
+        App::make(IAuthService::class)->issueMFAChallenge(
+            $admin,
+            MFAChallengeStrategyFactory::create(User::MFAMethod_OTP),
+            $client
+        );
+
+        $this->assertTrue($state->raised, 'the deadlock was not injected');
+        $this->assertSame($before + 1, DB::table('oauth2_otp')->count(), 'the challenge was issued but its code was never stored');
+    }
+
+    /**
+     * A deadlock, once, on the flush that stores the next code: the outermost transaction runs again.
+     */
+    private function deadlockOnceOnTheNextCodeInsert(): \stdClass
+    {
         $state = new \stdClass();
         $state->raised = false;
         \LaravelDoctrine\ORM\Facades\Registry::getManager('model')->getEventManager()->addEventListener(
@@ -462,15 +497,7 @@ final class TwoFactorLoginFlowTest extends OpenStackIDBaseTestCase
             }
         );
 
-        $code = App::make(ITokenService::class)->createOTPFromPayload([
-            'connection' => OAuth2Protocol::OAuth2PasswordlessConnectionEmail,
-            'send'       => OAuth2Protocol::OAuth2PasswordlessSendCode,
-            'email'      => self::ADMIN_EMAIL,
-            'scope'      => 'openid',
-        ], $client)->getValue();
-
-        $this->assertTrue($state->raised, 'the deadlock was not injected');
-        $this->assertSame(1, DB::table('oauth2_otp')->where('value', $code)->count(), 'the code was sent but never stored');
+        return $state;
     }
 
     public function testA2FACodeIssuedToAClientIsFoundWithNoClient(): void
