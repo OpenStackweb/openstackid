@@ -26,7 +26,8 @@ interface IServiceClientRegistrationService
     /**
      * Creates a SERVICE client owned by the owner of the calling client, with the given public key
      * and exactly the requested scopes. A repeated request with a public key that a client created by
-     * the same caller already has returns that client instead of creating another one.
+     * the same caller already has returns that client instead of creating another one, even when the
+     * caller's list of scopes changed since.
      *
      * @param string $caller_client_id client_id of the calling service (from its access token)
      * @param array $payload app_name, public_key_pem, scopes, and optionally kid and alg

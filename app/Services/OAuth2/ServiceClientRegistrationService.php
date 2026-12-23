@@ -77,9 +77,7 @@ final class ServiceClientRegistrationService extends AbstractService implements 
      */
     public function register(string $caller_client_id, array $payload): RegisteredServiceClient
     {
-        // every check that needs no write runs before the lock and the transaction
-        $caller   = $this->getCaller($caller_client_id);
-        $scopes   = $this->getRequestedScopes($caller, $payload['scopes'] ?? null);
+        // the checks of the request itself run before the lock and the transaction
         $pem      = self::canonicalizePublicKey($payload['public_key_pem'] ?? null);
         $raw_pem  = trim((string)$payload['public_key_pem']);
         $app_name = trim((string)($payload['app_name'] ?? ''));
@@ -92,13 +90,18 @@ final class ServiceClientRegistrationService extends AbstractService implements 
             throw new ValidationException(sprintf('alg %s is not supported.', $alg));
         if (empty($kid))
             $kid = $app_name;
+        $requested_scopes = $payload['scopes'] ?? null;
 
         try {
             return $this->lock_manager_service->lock(
                 self::RegistrationLockPrefix . hash('sha256', $pem),
-                function () use ($caller, $scopes, $pem, $raw_pem, $app_name, $alg, $kid) {
-                    return $this->tx_service->transaction(function () use ($caller, $scopes, $pem, $raw_pem, $app_name, $alg, $kid) {
+                function () use ($caller_client_id, $requested_scopes, $pem, $raw_pem, $app_name, $alg, $kid) {
+                    return $this->tx_service->transaction(function () use ($caller_client_id, $requested_scopes, $pem, $raw_pem, $app_name, $alg, $kid) {
+                        // loaded inside the transaction: a retry runs on a new entity manager
+                        $caller = $this->getCaller($caller_client_id);
 
+                        // a repeat answers the existing client before the scope policy is checked, so a
+                        // retry still gets its client after the caller's list changed
                         $existing_client = $this->getClientByPublicKey($pem, $raw_pem);
                         if (!is_null($existing_client)) {
                             if ($existing_client->wasCreatedBy($caller)) {
@@ -107,6 +110,8 @@ final class ServiceClientRegistrationService extends AbstractService implements 
                             }
                             throw new ValidationException('public key already exists on another client.');
                         }
+
+                        $scopes = $this->getRequestedScopes($caller, $requested_scopes);
 
                         if (!is_null($this->client_repository->getByApplicationName($app_name)))
                             throw new ValidationException('there is already another application with that name, please choose another one.');
