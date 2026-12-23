@@ -12,6 +12,7 @@
  * limitations under the License.
  **/
 
+use App\Models\Utils\BaseEntity;
 use Closure;
 use DateTime;
 use DateTimeZone;
@@ -19,6 +20,7 @@ use Illuminate\Support\Facades\App;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\DB;
 use LaravelDoctrine\ORM\Facades\EntityManager;
+use LaravelDoctrine\ORM\Facades\Registry;
 use models\exceptions\EntityNotFoundException;
 use models\exceptions\ValidationException;
 use Models\OAuth2\Client;
@@ -26,6 +28,7 @@ use Models\OAuth2\ClientPublicKey;
 use OAuth2\Models\IClient;
 use OAuth2\OAuth2Protocol;
 use OAuth2\Services\IServiceClientRegistrationService;
+use Utils\Db\ITransactionService;
 use Utils\Exceptions\UnacquiredLockException;
 use Utils\Services\ILockManagerService;
 
@@ -167,6 +170,27 @@ final class ServiceClientRegistrationServiceTest extends OpenStackIDBaseTestCase
         $this->assertRejected($this->payload());
     }
 
+    public function testRegisterRejectsAnInactiveCaller(): void
+    {
+        $this->caller()->setActive(false);
+        EntityManager::flush();
+        $this->assertRejected($this->payload());
+    }
+
+    public function testRegisterRejectsALockedCaller(): void
+    {
+        $this->caller()->setLocked(true);
+        EntityManager::flush();
+        $this->assertRejected($this->payload());
+    }
+
+    public function testRegisterRejectsACallerWithoutAnOwner(): void
+    {
+        DB::table('oauth2_client')->where('client_id', self::CallerClientId)->update(['user_id' => null]);
+        EntityManager::clear();
+        $this->assertRejected($this->payload());
+    }
+
     public function testRegisterRejectsAScopeOutsideTheCallersList(): void
     {
         $this->assertRejected($this->payload('sign_a', ['scopes' => ['groups/read-all', 'users/write']]));
@@ -227,6 +251,51 @@ final class ServiceClientRegistrationServiceTest extends OpenStackIDBaseTestCase
         $this->assertFalse($second->wasCreated());
         $this->assertSame($first->getClient()->getClientId(), $second->getClient()->getClientId());
         $this->assertSame($count, $this->clientCount());
+    }
+
+    public function testRegisterAgainAfterThePolicyChangedReturnsTheExistingClient(): void
+    {
+        $first = $this->service->register(self::CallerClientId, $this->payload());
+        $count = $this->clientCount();
+
+        // users-read-all is no longer in the caller's list
+        Config::set('oauth2.service_clients.allowed_scopes', [self::CallerClientId => ['groups/read-all']]);
+        $second = $this->service->register(self::CallerClientId, $this->payload());
+
+        // the caller's list is gone
+        Config::set('oauth2.service_clients.allowed_scopes', []);
+        $third = $this->service->register(self::CallerClientId, $this->payload());
+
+        foreach ([$second, $third] as $repeat) {
+            $this->assertFalse($repeat->wasCreated());
+            $this->assertSame($first->getClient()->getClientId(), $repeat->getClient()->getClientId());
+        }
+        $this->assertSame($count, $this->clientCount());
+        $this->assertSame(['groups/read-all', 'users-read-all'], $this->scopeNames($this->findClient($first->getClient()->getClientId())));
+    }
+
+    public function testRegisterSucceedsWhenTheTransactionRunsOnANewEntityManager(): void
+    {
+        // DoctrineTransactionService runs a retry (a lost connection, a deadlock) on a new entity manager
+        $tx_service = App::make(ITransactionService::class);
+        $this->app->instance(ITransactionService::class, new class($tx_service) implements ITransactionService {
+            public function __construct(private readonly ITransactionService $inner) { }
+            public function transaction(Closure $callback)
+            {
+                Registry::resetManager(BaseEntity::EntityManager);
+                return $this->inner->transaction($callback);
+            }
+            public function afterCommit(Closure $callback): void { $this->inner->afterCommit($callback); }
+        });
+        $this->app->forgetInstance(IServiceClientRegistrationService::class);
+        $service = App::make(IServiceClientRegistrationService::class);
+        $before = $this->clientCount();
+
+        $result = $service->register(self::CallerClientId, $this->payload());
+
+        $this->assertTrue($result->wasCreated());
+        $this->assertSame($before + 1, $this->clientCount());
+        $this->assertTrue($this->findClient($result->getClient()->getClientId())->wasCreatedBy($this->caller()));
     }
 
     public function testRegisterWhileAnotherRegistrationHoldsTheLockAsksToRetryAndWritesNothing(): void
