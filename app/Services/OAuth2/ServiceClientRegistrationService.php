@@ -269,13 +269,16 @@ final class ServiceClientRegistrationService extends AbstractService implements 
     }
 
     /**
+     * The web console stores the PEM as pasted, so a key is also looked up as sent and in its PKCS1 form
+     * (BEGIN RSA PUBLIC KEY), the other format the console accepts.
      * @param string $pem canonical PEM
-     * @param string $raw_pem PEM as sent, for keys stored before canonicalization (web console)
+     * @param string $raw_pem PEM as sent
      * @return Client|null
      */
     private function getClientByPublicKey(string $pem, string $raw_pem): ?Client
     {
-        foreach (array_unique([$pem, $raw_pem]) as $candidate) {
+        $pkcs1_pem = trim(str_replace("\r\n", "\n", PublicKeyLoader::load($pem)->toString('PKCS1')));
+        foreach (array_unique([$pem, $pkcs1_pem, $raw_pem]) as $candidate) {
             $key = $this->public_key_repository->getByPEM($candidate);
             if ($key instanceof ClientPublicKey)
                 return $key->getOwner();
