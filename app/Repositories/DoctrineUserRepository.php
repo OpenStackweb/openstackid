@@ -67,6 +67,27 @@ final class DoctrineUserRepository
     }
 
     /**
+     * @param int $id
+     * @return User|null
+     */
+    public function getByIdExclusiveLock($id)
+    {
+        // A query and not find(): for a user that is already managed, find() with a lock refreshes the entity
+        // and returns it even when its row is gone, and its SELECT ... FOR UPDATE also joins (and locks) the
+        // user's registration request. Same shape as DoctrineUserRecoveryCodeRepository::lockUserRow.
+        return $this->getEntityManager()
+            ->createQueryBuilder()
+            ->select('u')
+            ->from(User::class, 'u')
+            ->where('u.id = :id')
+            ->setParameter('id', $id)
+            ->getQuery()
+            ->setLockMode(\Doctrine\DBAL\LockMode::PESSIMISTIC_WRITE)
+            ->setHint(\Doctrine\ORM\Query::HINT_REFRESH, true)
+            ->getOneOrNullResult();
+    }
+
+    /**
      * @param mixed $identifier
      * @param string $token
      * @return User|null
