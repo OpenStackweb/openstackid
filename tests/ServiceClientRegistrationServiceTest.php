@@ -19,6 +19,9 @@ use DateTimeZone;
 use Illuminate\Support\Facades\App;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\DB;
+use jwa\JSONWebSignatureAndEncryptionAlgorithms;
+use jwk\JSONWebKeyPublicKeyUseValues;
+use jwk\JSONWebKeyTypes;
 use LaravelDoctrine\ORM\Facades\EntityManager;
 use LaravelDoctrine\ORM\Facades\Registry;
 use models\exceptions\EntityNotFoundException;
@@ -28,6 +31,7 @@ use Models\OAuth2\ClientPublicKey;
 use OAuth2\Models\IClient;
 use OAuth2\OAuth2Protocol;
 use OAuth2\Services\IServiceClientRegistrationService;
+use phpseclib3\Crypt\PublicKeyLoader;
 use Utils\Db\ITransactionService;
 use Utils\Exceptions\UnacquiredLockException;
 use Utils\Services\ILockManagerService;
@@ -231,6 +235,36 @@ final class ServiceClientRegistrationServiceTest extends OpenStackIDBaseTestCase
         $this->assertNotNull($console_key);
         Config::set('oauth2.service_clients.allowed_scopes', [self::CallerClientId => self::AllowedScopes]);
         $this->assertRejected($this->payload('sign_a', ['public_key_pem' => $console_key->getPublicKeyPEM()]));
+    }
+
+    public function testRegisterRejectsAConsoleKeyStoredAsPKCS1WhenItComesAsPKCS8(): void
+    {
+        // the console stores the PEM as pasted; this is the PKCS1 form `openssl rsa -RSAPublicKey_out` prints
+        $pkcs1 = str_replace("\r\n", "\n", PublicKeyLoader::load(self::$public_keys['sign_b'])->toString('PKCS1'));
+        $this->assertStringStartsWith('-----BEGIN RSA PUBLIC KEY-----', $pkcs1);
+        $console_client = EntityManager::getRepository(Client::class)->findOneBy(['client_id' => self::ConsoleClientId]);
+        $utc = new DateTimeZone('UTC');
+        $console_client->addPublicKey(ClientPublicKey::buildFromPEM(
+            'console_pkcs1',
+            JSONWebKeyTypes::RSA,
+            JSONWebKeyPublicKeyUseValues::Signature,
+            $pkcs1,
+            JSONWebSignatureAndEncryptionAlgorithms::RS256,
+            true,
+            new DateTime('-1 day', $utc),
+            new DateTime('+30 days', $utc)
+        ));
+        EntityManager::flush();
+
+        // the same key, as PKCS8 (BEGIN PUBLIC KEY)
+        $before = $this->clientCount();
+        try {
+            $this->service->register(self::CallerClientId, $this->payload('sign_b'));
+            $this->fail('the registration was expected to be rejected');
+        } catch (ValidationException $ex) {
+            $this->assertSame('public key already exists on another client.', $ex->getMessage());
+        }
+        $this->assertSame($before, $this->clientCount());
     }
 
     public function testRegisterRejectsATakenApplicationName(): void

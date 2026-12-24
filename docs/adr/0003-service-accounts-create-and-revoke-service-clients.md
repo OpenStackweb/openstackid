@@ -57,6 +57,7 @@ What the IdP already had and this change reuses: `ClientFactory`, `ClientCredent
 - **`app_name` is checked, not locked.** The lock is per key, so two concurrent creates with different keys and the same `app_name` can both pass the check; the column has no unique index, as for the console's clients. stream-api names its clients `sign-<sign_id>`, so its names don't collide.
 - **A sign client whose creator is gone can only be deleted in the console.** If stream-api's client is deleted, or replaced by one with another `client_id`, the delete of the clients the old one created answers 412. stream-api must not mark those signs revoked, and an admin deletes their clients in the console.
 - **A lost key means a new client.** There is no endpoint to replace a client's key; a sign that loses its key registers again and gets a new client, as S8 already describes.
+- **A console key pasted with other line breaks is not found.** The console stores a key's PEM as pasted. This path finds a console key stored as PKCS#8 or PKCS#1 with the line breaks openssl prints, but not one stored with other line breaks or blanks; sending that key here makes a second client with it. The console's own check has the same gap. Comparing keys by fingerprint would close it, at the cost of a new column filled in for the stored keys.
 - **No rate limit on these endpoints.** Only service accounts with `clients/write` and an entry in the list can reach them.
 
 ## References
