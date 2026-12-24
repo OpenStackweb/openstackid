@@ -29,6 +29,7 @@ class ApiEndpointSeeder extends Seeder
         $this->seedRegistrationEndpoints();
         $this->seedSSOEndpoints();
         $this->seedGroupEndpoints();
+        $this->seedClientEndpoints();
     }
 
     private function seedUsersEndpoints()
@@ -216,6 +217,29 @@ class ApiEndpointSeeder extends Seeder
                 'http_method' => 'GET',
                 'scopes' => [
                     \App\libs\OAuth2\IGroupScopes::ReadAll
+                ],
+            ],
+        ]);
+    }
+
+    private function seedClientEndpoints(){
+        SeedUtils::seedApiEndpoints('clients', [
+            [
+                'name' => 'create-service-client',
+                'active' => true,
+                'route' => '/api/v1/clients',
+                'http_method' => 'POST',
+                'scopes' => [
+                    \App\libs\OAuth2\IClientScopes::Write
+                ],
+            ],
+            [
+                'name' => 'revoke-service-client',
+                'active' => true,
+                'route' => '/api/v1/clients/{client_id}',
+                'http_method' => 'DELETE',
+                'scopes' => [
+                    \App\libs\OAuth2\IClientScopes::Write
                 ],
             ],
         ]);

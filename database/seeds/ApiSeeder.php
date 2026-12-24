@@ -72,5 +72,15 @@ class ApiSeeder extends Seeder {
         EntityManager::persist($api);
 
         EntityManager::flush();
+
+        $api = new Api();
+        $api->setName('clients');
+        $api->setActive(true);
+        $api->setDescription('OAuth2 Clients API');
+        $api->setResourceServer($rs);
+
+        EntityManager::persist($api);
+
+        EntityManager::flush();
     }
 }
