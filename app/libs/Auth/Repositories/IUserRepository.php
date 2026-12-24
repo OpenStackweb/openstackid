@@ -47,6 +47,15 @@ interface IUserRepository extends IBaseRepository
     public function getByIdWithGroups(int $id): ?User;
 
     /**
+     * Reads the users row with SELECT ... FOR UPDATE, also when the entity is already managed: its fields are
+     * re-hydrated from the row, so the caller works on the stored values. Null when the row is gone.
+     * Needs an active transaction.
+     * @param int $id
+     * @return User|null
+     */
+    public function getByIdExclusiveLock($id);
+
+    /**
      * Nothing makes (external_provider, external_id) unique: social login
      * finds accounts by email, so one external identity can end up on more
      * than one account.

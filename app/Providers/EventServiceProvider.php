@@ -160,16 +160,21 @@ final class EventServiceProvider extends ServiceProvider
         });
 
         Event::listen(UserLocked::class, function($event){
-            $repository   = App::make(IUserRepository::class);
-            $user         = $repository->getById($event->getUserId());
-            if(is_null($user)) return;
-            if(!$user instanceof User) return;
+            // the event is fired from User::lock() inside the locking transaction: the mail waits for its commit,
+            // so a retried or rolled back transaction does not send it
+            $tx_service = App::make(ITransactionService::class);
+            $tx_service->afterCommit(function() use ($event) {
+                $repository   = App::make(IUserRepository::class);
+                $user         = $repository->getById($event->getUserId());
+                if(is_null($user)) return;
+                if(!$user instanceof User) return;
 
-            $support_email = Config::get("mail.support_email", null);
-            if(!empty($support_email)) {
-                $attempts = $user->getLoginFailedAttempt();
-                Mail::queue(new UserLockedEmail($user, $support_email, $attempts));
-            }
+                $support_email = Config::get("mail.support_email", null);
+                if(!empty($support_email)) {
+                    $attempts = $user->getLoginFailedAttempt();
+                    Mail::queue(new UserLockedEmail($user, $support_email, $attempts));
+                }
+            });
         });
 
         Event::listen(UserPasswordResetSuccessful::class, function($event){

@@ -13,7 +13,6 @@
  **/
 
 use Auth\Exceptions\AuthenticationInvalidPasswordAttemptException;
-use Auth\Repositories\IUserRepository;
 use Auth\User;
 use Exception;
 use OpenId\Services\IUserService;
@@ -85,14 +84,6 @@ final class ExceptionTrailAfterRollbackTest extends BrowserKitTestCase
      */
     public function testALockUserCounterMeasureDoesNotSwallowAFailureStoringTheAttempt(): void
     {
-        $user = \Mockery::mock(User::class);
-        $user->shouldReceive('getId')->andReturn(7);
-        $user->shouldReceive('getLoginFailedAttempt')->andReturn(0);
-        $user->shouldReceive('isActive')->andReturn(true);
-
-        $repository = \Mockery::mock(IUserRepository::class);
-        $repository->shouldReceive('getById', 'getByIdExclusiveLock')->andReturn($user);
-
         $user_service = \Mockery::mock(IUserService::class);
         $user_service->shouldReceive('updateFailedLoginAttempts')->andThrow(new \RuntimeException('lock wait timeout'));
 
@@ -103,7 +94,7 @@ final class ExceptionTrailAfterRollbackTest extends BrowserKitTestCase
         $tx_service->shouldReceive('transaction')->andReturnUsing(fn(\Closure $callback) => $callback($tx_service));
         $tx_service->shouldReceive('afterCommit')->andReturnUsing(fn(\Closure $callback) => $callback());
 
-        $counter_measure = new LockUserCounterMeasure($repository, $user_service, $server_configuration, $tx_service);
+        $counter_measure = new LockUserCounterMeasure($user_service, $server_configuration, $tx_service);
 
         $this->expectException(\RuntimeException::class);
         $counter_measure->trigger(['user_id' => 7]);

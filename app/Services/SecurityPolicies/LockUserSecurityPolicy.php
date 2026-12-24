@@ -12,7 +12,6 @@
  * limitations under the License.
  **/
 use Exception;
-use Illuminate\Support\Facades\Log;
 use Auth\Exceptions\AuthenticationInvalidPasswordAttemptException;
 use Utils\Services\ISecurityPolicy;
 use Utils\Services\ISecurityPolicyCounterMeasure;
@@ -52,14 +51,11 @@ final class LockUserSecurityPolicy implements ISecurityPolicy
      */
     public function apply(Exception $ex)
     {
-        try {
-            if($ex instanceof AuthenticationInvalidPasswordAttemptException) {
-                $user_id = $ex->getUserId();
-                if (!is_null($user_id) && !empty($user_id))
-                    $this->counter_measure->trigger(['user_id' => $user_id]);
-            }
-        } catch (Exception $ex) {
-            Log::error($ex);
+        // a failure of the counter-measure is not caught: it must reach the transaction that wraps this call
+        if($ex instanceof AuthenticationInvalidPasswordAttemptException) {
+            $user_id = $ex->getUserId();
+            if (!is_null($user_id) && !empty($user_id))
+                $this->counter_measure->trigger(['user_id' => $user_id]);
         }
         return $this;
     }
