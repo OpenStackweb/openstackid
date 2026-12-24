@@ -76,6 +76,13 @@ class CacheServiceStub implements ICacheService {
 		self::$cache[$name] = $values;
 	}
 
+	public function storeHashUnlessKeyExists(string $name, array $values, int $ttl, string $blocking_key): bool
+	{
+		if (isset(self::$cache[$name]) || isset(self::$cache[$blocking_key])) return false;
+		self::$cache[$name] = $values;
+		return true;
+	}
+
 	/**
 	 * @param     $counter_name
 	 * @param int $ttl

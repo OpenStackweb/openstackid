@@ -47,6 +47,15 @@ interface IUserRepository extends IBaseRepository
     public function getByIdWithGroups(int $id): ?User;
 
     /**
+     * Reads the user with a PESSIMISTIC_WRITE lock on its `users` row and re-hydrates the managed entity from
+     * it, so the state read (active) is the committed one and a concurrent deactivation waits for the
+     * caller's transaction (or is seen by it). Must run inside a transaction.
+     * @param int $id
+     * @return User|null
+     */
+    public function getByIdForUpdate(int $id): ?User;
+
+    /**
      * Nothing makes (external_provider, external_id) unique: social login
      * finds accounts by email, so one external identity can end up on more
      * than one account.

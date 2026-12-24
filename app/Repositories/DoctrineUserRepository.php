@@ -128,6 +128,22 @@ final class DoctrineUserRepository
         ]);
     }
 
+    public function getByIdForUpdate(int $id): ?User
+    {
+        // SELECT ... FOR UPDATE with HINT_REFRESH: EntityManager::lock() alone takes the lock but leaves the
+        // managed entity as it was loaded, so a deactivation committed meanwhile would not be seen
+        return $this->getEntityManager()
+            ->createQueryBuilder()
+            ->select('u')
+            ->from(User::class, 'u')
+            ->where('u.id = :id')
+            ->setParameter('id', $id)
+            ->getQuery()
+            ->setLockMode(\Doctrine\DBAL\LockMode::PESSIMISTIC_WRITE)
+            ->setHint(\Doctrine\ORM\Query::HINT_REFRESH, true)
+            ->getOneOrNullResult();
+    }
+
     public function getByIdWithGroups(int $id): ?User
     {
         $qb = $this->getEntityManager()->createQueryBuilder();

@@ -226,7 +226,9 @@ final class UserService extends AbstractService implements IUserService
     public function lockUser(int $user_id, bool $revoke_tokens = true): User
     {
         $user = $this->tx_service->transaction(function () use ($user_id) {
-            $user = $this->repository->getById($user_id);
+            // under the lock of the user: an issuance of tokens running now commits before the lock does,
+            // so the revocation that follows sees its tokens (see IUserRepository::getByIdForUpdate)
+            $user = $this->repository->getByIdForUpdate($user_id);
             if (!$user instanceof User) throw new EntityNotFoundException();
             return $user->lock();
         });
@@ -387,7 +389,8 @@ final class UserService extends AbstractService implements IUserService
 
         $user = $this->tx_service->transaction(function () use ($id, $payload, &$password_changed, &$own_session, &$email_changed, &$two_factor_change, &$acting_admin, &$deactivated) {
 
-            $user = $this->repository->getById($id);
+            // under the lock of the user, as lockUser: a deactivation must not interleave with an issuance of tokens
+            $user = $this->repository->getByIdForUpdate($id);
 
             if (!$user instanceof User)
                 throw new EntityNotFoundException("User not found.");
@@ -548,7 +551,9 @@ final class UserService extends AbstractService implements IUserService
         }
 
         // after the update transaction: the recovery code service runs its own (it locks the
-        // users row and re-hydrates $user, and DoctrineTransactionService does not nest).
+        // users row and re-hydrates $user). Called inside the update, it would join the update
+        // transaction (DoctrineTransactionService joins a nested call), and a failure of the 2FA
+        // change would roll back the profile changes too.
         // Every business rule that could refuse the change was checked inside the update
         // transaction above, so only an infrastructure failure gets here; the profile
         // changes are committed by then, so they are still published and audited.
