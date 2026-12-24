@@ -17,6 +17,7 @@ use App\Services\AbstractService;
 use DateInterval;
 use DateTime;
 use DateTimeZone;
+use Doctrine\DBAL\Exception\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Log;
 use jwa\JSONWebSignatureAndEncryptionAlgorithms;
@@ -51,7 +52,8 @@ final class ServiceClientRegistrationService extends AbstractService implements 
 {
     /**
      * serializes the registrations of the same public key, so that two concurrent retries of the
-     * same request cannot both miss the existing client and create two
+     * same request do not both miss the existing client; the lock expires, so what guarantees one
+     * client per key is the unique fingerprint of the key
      */
     const RegistrationLockPrefix   = 'service_client.registration.';
     const RegistrationLockLifetime = 30;
@@ -91,76 +93,104 @@ final class ServiceClientRegistrationService extends AbstractService implements 
         if (empty($kid))
             $kid = $app_name;
         $requested_scopes = $payload['scopes'] ?? null;
+        $fingerprint      = hash('sha256', $pem);
 
         try {
             return $this->lock_manager_service->lock(
-                self::RegistrationLockPrefix . hash('sha256', $pem),
-                function () use ($caller_client_id, $requested_scopes, $pem, $raw_pem, $app_name, $alg, $kid) {
-                    return $this->tx_service->transaction(function () use ($caller_client_id, $requested_scopes, $pem, $raw_pem, $app_name, $alg, $kid) {
-                        // loaded inside the transaction: a retry runs on a new entity manager
-                        $caller = $this->getCaller($caller_client_id);
-
-                        // a repeat answers the existing client before the scope policy is checked, so a
-                        // retry still gets its client after the caller's list changed
-                        $existing_client = $this->getClientByPublicKey($pem, $raw_pem);
-                        if (!is_null($existing_client)) {
-                            if ($existing_client->wasCreatedBy($caller)) {
-                                Log::debug(sprintf("ServiceClientRegistrationService::register caller %s already registered this key on client %s", $caller->getClientId(), $existing_client->getClientId()));
-                                return new RegisteredServiceClient($existing_client, false);
-                            }
-                            throw new ValidationException('public key already exists on another client.');
-                        }
-
-                        $scopes = $this->getRequestedScopes($caller, $requested_scopes);
-
-                        if (!is_null($this->client_repository->getByApplicationName($app_name)))
-                            throw new ValidationException('there is already another application with that name, please choose another one.');
-
-                        $owner = $caller->getOwner();
-                        $client = ClientFactory::build([
-                            'app_name'                        => $app_name,
-                            'app_description'                 => sprintf('Service client created by %s.', $caller->getApplicationName()),
-                            'application_type'                => IClient::ApplicationType_Service,
-                            'token_endpoint_auth_method'      => OAuth2Protocol::TokenEndpoint_AuthMethod_PrivateKeyJwt,
-                            'token_endpoint_auth_signing_alg' => $alg,
-                            'owner'                           => $owner,
-                        ]);
-                        // ClientFactory adds the default scopes (openid among them, a system scope): the
-                        // created client carries exactly the scopes the caller asked for and may give
-                        foreach ($this->scope_repository->getDefaults() as $default_scope)
-                            $client->removeScope($default_scope);
-                        foreach ($scopes as $scope)
-                            $client->addScope($scope);
-
-                        $client = $this->client_credential_generator->generate($client);
-                        $client->setCreatedByClient($caller);
-                        $client->setEditedBy($owner);
-
-                        $now = new DateTime('now', new DateTimeZone('UTC'));
-                        $valid_to = (clone $now)->add(new DateInterval(sprintf('P%dY', self::getPublicKeyLifetimeYears())));
-                        $client->addPublicKey(ClientPublicKey::buildFromPEM(
-                            $kid,
-                            JSONWebKeyTypes::RSA,
-                            JSONWebKeyPublicKeyUseValues::Signature,
-                            $pem,
-                            $alg,
-                            true,
-                            $now,
-                            $valid_to
-                        ));
-
-                        $this->client_repository->add($client);
-
-                        Log::info(sprintf("ServiceClientRegistrationService::register caller %s created client %s (%s)", $caller->getClientId(), $client->getClientId(), $app_name));
-
-                        return new RegisteredServiceClient($client, true);
-                    });
+                self::RegistrationLockPrefix . $fingerprint,
+                function () use ($caller_client_id, $requested_scopes, $pem, $raw_pem, $fingerprint, $app_name, $alg, $kid) {
+                    try {
+                        return $this->createClient($caller_client_id, $requested_scopes, $pem, $raw_pem, $fingerprint, $app_name, $alg, $kid);
+                    } catch (UniqueConstraintViolationException $ex) {
+                        // the key's lock expired while this registration ran, and another registration of
+                        // the key committed first: the unique fingerprint refused this one's client
+                        Log::warning(sprintf("ServiceClientRegistrationService::register another registration of key %s committed first", $fingerprint));
+                        $answer = $this->tx_service->transaction(function () use ($caller_client_id, $fingerprint) {
+                            $key = $this->public_key_repository->getByFingerprint($fingerprint);
+                            if (!$key instanceof ClientPublicKey) return null;
+                            return $this->answerExistingClient($this->getCaller($caller_client_id), $key->getOwner());
+                        });
+                        if (is_null($answer)) throw $ex;
+                        return $answer;
+                    }
                 },
                 self::RegistrationLockLifetime
             );
         } catch (UnacquiredLockException $ex) {
             throw new ValidationException('another registration of this public key is in progress, please retry.');
         }
+    }
+
+    /**
+     * @throws UniqueConstraintViolationException when another registration of the key committed first
+     */
+    private function createClient(
+        string $caller_client_id,
+        $requested_scopes,
+        string $pem,
+        string $raw_pem,
+        string $fingerprint,
+        string $app_name,
+        string $alg,
+        string $kid
+    ): RegisteredServiceClient
+    {
+        return $this->tx_service->transaction(function () use ($caller_client_id, $requested_scopes, $pem, $raw_pem, $fingerprint, $app_name, $alg, $kid) {
+            // loaded inside the transaction: a retry runs on a new entity manager
+            $caller = $this->getCaller($caller_client_id);
+
+            // a repeat answers the existing client before the scope policy is checked, so a
+            // retry still gets its client after the caller's list changed
+            $existing_client = $this->getClientByPublicKey($pem, $raw_pem);
+            if (!is_null($existing_client))
+                return $this->answerExistingClient($caller, $existing_client);
+
+            $scopes = $this->getRequestedScopes($caller, $requested_scopes);
+
+            if (!is_null($this->client_repository->getByApplicationName($app_name)))
+                throw new ValidationException('there is already another application with that name, please choose another one.');
+
+            $owner = $caller->getOwner();
+            $client = ClientFactory::build([
+                'app_name'                        => $app_name,
+                'app_description'                 => sprintf('Service client created by %s.', $caller->getApplicationName()),
+                'application_type'                => IClient::ApplicationType_Service,
+                'token_endpoint_auth_method'      => OAuth2Protocol::TokenEndpoint_AuthMethod_PrivateKeyJwt,
+                'token_endpoint_auth_signing_alg' => $alg,
+                'owner'                           => $owner,
+            ]);
+            // ClientFactory adds the default scopes (openid among them, a system scope): the
+            // created client carries exactly the scopes the caller asked for and may give
+            foreach ($this->scope_repository->getDefaults() as $default_scope)
+                $client->removeScope($default_scope);
+            foreach ($scopes as $scope)
+                $client->addScope($scope);
+
+            $client = $this->client_credential_generator->generate($client);
+            $client->setCreatedByClient($caller);
+            $client->setEditedBy($owner);
+
+            $now = new DateTime('now', new DateTimeZone('UTC'));
+            $valid_to = (clone $now)->add(new DateInterval(sprintf('P%dY', self::getPublicKeyLifetimeYears())));
+            $public_key = ClientPublicKey::buildFromPEM(
+                $kid,
+                JSONWebKeyTypes::RSA,
+                JSONWebKeyPublicKeyUseValues::Signature,
+                $pem,
+                $alg,
+                true,
+                $now,
+                $valid_to
+            );
+            $public_key->setFingerprint($fingerprint);
+            $client->addPublicKey($public_key);
+
+            $this->client_repository->add($client);
+
+            Log::info(sprintf("ServiceClientRegistrationService::register caller %s created client %s (%s)", $caller->getClientId(), $client->getClientId(), $app_name));
+
+            return new RegisteredServiceClient($client, true);
+        });
     }
 
     /**
@@ -181,6 +211,18 @@ final class ServiceClientRegistrationService extends AbstractService implements 
         $this->client_service->delete(intval($client->getId()));
 
         Log::info(sprintf("ServiceClientRegistrationService::revoke caller %s revoked client %s", $caller->getClientId(), $client->getClientId()));
+    }
+
+    /**
+     * The answer to a registration of a key that is already on a client.
+     * @throws ValidationException when the caller did not create that client
+     */
+    private function answerExistingClient(Client $caller, Client $existing_client): RegisteredServiceClient
+    {
+        if (!$existing_client->wasCreatedBy($caller))
+            throw new ValidationException('public key already exists on another client.');
+        Log::debug(sprintf("ServiceClientRegistrationService::register caller %s already registered this key on client %s", $caller->getClientId(), $existing_client->getClientId()));
+        return new RegisteredServiceClient($existing_client, false);
     }
 
     /**

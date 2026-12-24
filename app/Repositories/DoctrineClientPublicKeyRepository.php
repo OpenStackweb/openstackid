@@ -39,4 +39,20 @@ class DoctrineClientPublicKeyRepository
     {
         return ClientPublicKey::class;
     }
+
+    /**
+     * @inheritDoc
+     */
+    public function getByFingerprint(string $fingerprint): ?ClientPublicKey
+    {
+        return $this->getEntityManager()
+            ->createQueryBuilder()
+            ->select("e")
+            ->from($this->getBaseEntity(), "e")
+            ->where("e.fingerprint = (:fingerprint)")
+            ->setParameter("fingerprint", $fingerprint)
+            ->setMaxResults(1)
+            ->getQuery()
+            ->getOneOrNullResult();
+    }
 }

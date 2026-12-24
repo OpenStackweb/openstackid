@@ -13,6 +13,7 @@
  **/
 
 use App\Models\Utils\BaseEntity;
+use App\Repositories\DoctrineClientPublicKeyRepository;
 use Closure;
 use DateTime;
 use DateTimeZone;
@@ -26,10 +27,12 @@ use LaravelDoctrine\ORM\Facades\EntityManager;
 use LaravelDoctrine\ORM\Facades\Registry;
 use models\exceptions\EntityNotFoundException;
 use models\exceptions\ValidationException;
+use Models\OAuth2\AsymmetricKey;
 use Models\OAuth2\Client;
 use Models\OAuth2\ClientPublicKey;
 use OAuth2\Models\IClient;
 use OAuth2\OAuth2Protocol;
+use OAuth2\Repositories\IClientPublicKeyRepository;
 use OAuth2\Services\IServiceClientRegistrationService;
 use phpseclib3\Crypt\PublicKeyLoader;
 use Utils\Db\ITransactionService;
@@ -351,6 +354,55 @@ final class ServiceClientRegistrationServiceTest extends OpenStackIDBaseTestCase
             $this->assertStringContainsString('retry', $ex->getMessage());
         }
         $this->assertSame($before, $this->clientCount());
+    }
+
+    /**
+     * A service whose key lookup misses every committed key: what a registration sees when it looked the
+     * key up before another registration of that key committed, after the key's lock expired.
+     */
+    private function serviceThatMissesCommittedKeys(): IServiceClientRegistrationService
+    {
+        $this->app->instance(IClientPublicKeyRepository::class, new class(
+            EntityManager::getFacadeRoot(),
+            EntityManager::getClassMetadata(ClientPublicKey::class)
+        ) extends DoctrineClientPublicKeyRepository {
+            public function getByPEM(string $pem): ?AsymmetricKey { return null; }
+        });
+        $this->app->forgetInstance(IServiceClientRegistrationService::class);
+        return App::make(IServiceClientRegistrationService::class);
+    }
+
+    public function testRegisterThatMissedAConcurrentRegistrationOfItsKeyReturnsThatClient(): void
+    {
+        $first = $this->service->register(self::CallerClientId, $this->payload());
+        $count = $this->clientCount();
+
+        // its app_name check also ran before the other registration committed
+        $second = $this->serviceThatMissesCommittedKeys()
+            ->register(self::CallerClientId, $this->payload('sign_a', ['app_name' => 'sign-42-retry']));
+
+        $this->assertFalse($second->wasCreated());
+        $this->assertSame($first->getClient()->getClientId(), $second->getClient()->getClientId());
+        $this->assertSame($count, $this->clientCount());
+    }
+
+    public function testRegisterThatMissedAnotherCallersRegistrationOfItsKeyIsRejected(): void
+    {
+        $this->service->register(self::CallerClientId, $this->payload());
+        Config::set('oauth2.service_clients.allowed_scopes', [
+            self::CallerClientId  => self::AllowedScopes,
+            self::ConsoleClientId => self::AllowedScopes,
+        ]);
+        $count = $this->clientCount();
+
+        try {
+            $this->serviceThatMissesCommittedKeys()
+                ->register(self::ConsoleClientId, $this->payload('sign_a', ['app_name' => 'sign-43']));
+            $this->fail('the registration was expected to be rejected');
+        } catch (ValidationException $ex) {
+            $this->assertSame('public key already exists on another client.', $ex->getMessage());
+        }
+        $this->assertSame($count, $this->clientCount());
     }
 
     public function testRegisterWithTheKeyOfAnotherCallersClientIsRejected(): void
