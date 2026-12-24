@@ -249,6 +249,19 @@ final class UserApiController extends APICRUDController
     }
 
     /**
+     * Revokes every access and refresh token held by the given user (server admin only).
+     * @param $id
+     * @return mixed
+     */
+    public function revokeAllTokens($id)
+    {
+        return $this->processRequest(function () use ($id) {
+            $this->service->revokeAllGrantsOnAdminRequest(intval($id));
+            return $this->deleted();
+        });
+    }
+
+    /**
      * @return array
      */
     protected function getUpdatePayloadValidationRules(): array

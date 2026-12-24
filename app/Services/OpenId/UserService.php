@@ -15,7 +15,9 @@
 use App\Events\UserEmailUpdated;
 use App\Events\UserPasswordResetSuccessful;
 use App\Jobs\AddUserAction;
+use App\Jobs\RevokeUserGrantsOnAdminRequest;
 use App\Jobs\RevokeUserGrantsOnSessionRevocation;
+use App\Jobs\RevokeUserGrantsOnUserLocked;
 use App\Jobs\PublishUserDeleted;
 use App\Jobs\PublishUserUpdated;
 use App\libs\Auth\Factories\UserFactory;
@@ -36,6 +38,7 @@ use Auth\User;
 use Doctrine\Common\Collections\ArrayCollection;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Log;
@@ -215,16 +218,44 @@ final class UserService extends AbstractService implements IUserService
 
     /**
      * @param int $user_id
+     * @param bool $revoke_tokens revoke the OAuth2 grants the user holds (administrative lock);
+     *                            the lock caused by failed login attempts does not revoke them
      * @return User
      * @throws EntityNotFoundException
      */
-    public function lockUser(int $user_id): User
+    public function lockUser(int $user_id, bool $revoke_tokens = true): User
     {
-        return $this->tx_service->transaction(function () use ($user_id) {
+        $user = $this->tx_service->transaction(function () use ($user_id) {
             $user = $this->repository->getById($user_id);
             if (!$user instanceof User) throw new EntityNotFoundException();
             return $user->lock();
         });
+
+        if ($revoke_tokens)
+            $this->revokeGrantsOnLock($user);
+
+        return $user;
+    }
+
+    /**
+     * Revokes the tokens of a user the administrator just locked (the lock is committed). It is queued, so
+     * the worker retries a failed revocation. The lock cannot be taken back and nothing would retry the
+     * push, so if the queue does not accept the job (broker down) it runs here and now: the account is
+     * never left inactive with its tokens in place. A failure of that too reaches the caller.
+     * @param User $user
+     * @return void
+     */
+    private function revokeGrantsOnLock(User $user): void
+    {
+        $admin = Auth::user();
+        $actor_id = $admin instanceof User ? $admin->getId() : null;
+        try {
+            RevokeUserGrantsOnUserLocked::dispatch($user, $actor_id);
+        } catch (\Throwable $ex) {
+            Log::error(sprintf("UserService::revokeGrantsOnLock could not queue the revocation for user %s: %s", $user->getId(), $ex->getMessage()));
+            // not dispatchSync(): for a job that is queued it goes through the queue again
+            Bus::dispatchNow(new RevokeUserGrantsOnUserLocked($user, $actor_id));
+        }
     }
 
     /**
@@ -352,8 +383,9 @@ final class UserService extends AbstractService implements IUserService
         $email_changed = false;
         $two_factor_change = null;
         $acting_admin = null;
+        $deactivated = false;
 
-        $user = $this->tx_service->transaction(function () use ($id, $payload, &$password_changed, &$own_session, &$email_changed, &$two_factor_change, &$acting_admin) {
+        $user = $this->tx_service->transaction(function () use ($id, $payload, &$password_changed, &$own_session, &$email_changed, &$two_factor_change, &$acting_admin, &$deactivated) {
 
             $user = $this->repository->getById($id);
 
@@ -362,6 +394,7 @@ final class UserService extends AbstractService implements IUserService
 
             $former_email = $user->getEmail();
             $former_password = $user->getPassword();
+            $former_active = $user->isActive();
             $current_user = !empty($this->server_ctx->getCurrentUserId()) ? $this->repository->getById($this->server_ctx->getCurrentUserId()) : Auth::user();
             // the session to rotate on a password change is the signed-in user's own: an
             // administrator who sets another user's password keeps (and must keep using) theirs
@@ -465,6 +498,11 @@ final class UserService extends AbstractService implements IUserService
                 $password_changed = true;
             }
 
+            if ($former_active && !$user->isActive()) {
+                Log::warning(sprintf("UserService::update user id %s - deactivated", $id));
+                $deactivated = true;
+            }
+
             // enable2FA() runs after this transaction commits, so check its precondition here
             // (after populate and the email change, which may set or clear email verification):
             // a refused enable must roll back the whole update, like the group check above.
@@ -501,6 +539,12 @@ final class UserService extends AbstractService implements IUserService
             if ($own_session)
                 Session::regenerate();
             Event::dispatch(new UserPasswordResetSuccessful($user->getId()));
+        }
+
+        // deactivating the user (the "Active" checkbox of the edit user page) is an administrative lock:
+        // revoke the tokens it holds, queued once the update is committed (the worker retries a failed revocation)
+        if ($deactivated) {
+            $this->revokeGrantsOnLock($user);
         }
 
         // after the update transaction: the recovery code service runs its own (it locks the
@@ -648,6 +692,22 @@ final class UserService extends AbstractService implements IUserService
         });
 
         RevokeUserGrantsOnSessionRevocation::dispatch($user)->afterResponse();
+    }
+
+    /**
+     * @param int $user_id
+     * @throws EntityNotFoundException
+     */
+    public function revokeAllGrantsOnAdminRequest(int $user_id): void
+    {
+        $user = $this->repository->getById($user_id);
+        if (!$user instanceof User)
+            throw new EntityNotFoundException("User not found.");
+
+        $admin = Auth::user();
+        // run in this process, not through a queue: the admin gets the answer once the grants are revoked
+        // (and audited), and a failure reaches the caller
+        Bus::dispatchNow(new RevokeUserGrantsOnAdminRequest($user, $admin instanceof User ? $admin : null));
     }
 
     public function notifyMonitoredSecurityGroupActivity

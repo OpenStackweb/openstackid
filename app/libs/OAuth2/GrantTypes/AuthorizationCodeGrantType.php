@@ -19,6 +19,7 @@ use OAuth2\Exceptions\ExpiredAuthorizationCodeException;
 use OAuth2\Exceptions\InvalidApplicationType;
 use OAuth2\Exceptions\InvalidAuthorizationCodeException;
 use OAuth2\Exceptions\InvalidClientException;
+use OAuth2\Exceptions\InvalidGrantTypeException;
 use OAuth2\Exceptions\InvalidClientType;
 use OAuth2\Exceptions\InvalidOAuth2Request;
 use OAuth2\Exceptions\InvalidRedeemAuthCodeException;
@@ -280,6 +281,26 @@ class AuthorizationCodeGrantType extends InteractiveGrantType
                 if(!$strategy->isValid()){
                     Log::warning(sprintf("AuthorizationCodeGrantType::completeFlow PKCE Validation Failed"));
                     throw new InvalidOAuth2Request("PKCE request can not be validated");
+                }
+            }
+
+            // a code issued before its owner was locked (deactivated) cannot be exchanged for anything: this
+            // also covers the hybrid flow with response_type "code id_token", whose exchange issues an id_token
+            // and no access token (TokenService::createAccessToken checks the owner again, under a row lock,
+            // when it stores one). The description is static: it must not echo the authorization code
+            $owner_id = $auth_code->getUserId();
+            if (!is_null($owner_id) && intval($owner_id) > 0) {
+                $owner = $this->auth_service->getUserById(intval($owner_id));
+                if (is_null($owner) || !$owner->isActive()) {
+                    Log::warning
+                    (
+                        sprintf
+                        (
+                            "AuthorizationCodeGrantType::completeFlow owner %s of the authorization code is not active",
+                            $owner_id
+                        )
+                    );
+                    throw new InvalidGrantTypeException("Owner of authorization code is not active.");
                 }
             }
 

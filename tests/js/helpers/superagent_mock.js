@@ -4,6 +4,7 @@
 
 const requests = [];
 let responder = () => ({});
+let statuser = null;
 
 const build = (method) => (url) => {
     const req = {method, url: String(url), headers: {}, body: undefined, files: {}};
@@ -13,7 +14,11 @@ const build = (method) => (url) => {
         send: (b) => { req.body = b; return chain; },
         field: () => chain,
         attach: (k, f) => { req.files[k] = f; return chain; },
-        timeout: () => Promise.resolve({body: responder(req)}),
+        // by default a DELETE that worked answers 204, the rest 200
+        timeout: () => Promise.resolve({
+            body: responder(req),
+            status: statuser ? statuser(req) : (method === 'DELETE' ? 204 : 200),
+        }),
     };
     return chain;
 };
@@ -23,5 +28,7 @@ module.exports = {
     requests,
     // fn(req) => the JSON body the server answers with
     respondWith: (fn) => { responder = fn; },
-    reset: () => { requests.length = 0; responder = () => ({}); },
+    // fn(req) => the HTTP status the server answers with
+    respondWithStatus: (fn) => { statuser = fn; },
+    reset: () => { requests.length = 0; responder = () => ({}); statuser = null; },
 };

@@ -55,15 +55,23 @@ abstract class RevokeUserGrants implements ShouldQueue
     protected string $client_ip;
 
     /**
+     * Who asked for the revocation, when it is not the owner of the grants (an administrator).
+     * @var int|null
+     */
+    protected ?int $actor_id;
+
+    /**
      * @param User $user
      * @param string|null $client_id  null = revoke across all clients
      * @param string $reason          audit message suffix
+     * @param int|null $actor_id      the administrator who asked for it; null when the owner did (or the system)
      */
-    public function __construct(User $user, ?string $client_id, string $reason)
+    public function __construct(User $user, ?string $client_id, string $reason, ?int $actor_id = null)
     {
         $this->user_id    = $user->getId();
         $this->client_id  = $client_id;
         $this->reason     = $reason;
+        $this->actor_id   = $actor_id;
         $this->client_ip  = IPHelper::getUserIp();
         Log::debug(sprintf(
             "RevokeUserGrants::constructor user %s client_id %s reason %s",
@@ -108,7 +116,8 @@ abstract class RevokeUserGrants implements ShouldQueue
                 'audit.description' => $action,
                 'audit.reason'      => $this->reason,
                 'audit.scope'       => $scope,
-                'auth.user.id'      => $this->user_id,
+                // auth.user.id is who acted (see AuditLogOtlpStrategy), audit.entity_id who was affected
+                'auth.user.id'      => $this->actor_id ?? $this->user_id,
                 'client.ip'         => $this->client_ip,
                 'elasticsearch.index' => config('opentelemetry.logs.elasticsearch_index', 'logs-audit'),
             ]);

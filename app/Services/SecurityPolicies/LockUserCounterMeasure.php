@@ -92,7 +92,15 @@ class LockUserCounterMeasure implements ISecurityPolicyCounterMeasure
 
                         AddUserAction::dispatch($user->getId(), IPHelper::getUserIp(), $action);
 
-                        $this->user_service->lockUser($user->getId());
+                        // the automatic lock (failed login attempts) does not revoke the tokens the user already
+                        // holds: the access tokens issued before the lock stay valid until they expire
+                        // (OAuth2.AccessToken.Lifetime). It does not keep the user signed in anywhere else:
+                        // the refresh token grant and the code exchange reject an inactive owner, so every
+                        // application loses its session within one access token lifetime, and the IdP web session
+                        // ends on its next request. Only an administrator unlocks the account. Anyone who knows
+                        // an email can trigger this lock with wrong passwords: revoking here would only make
+                        // it immediate.
+                        $this->user_service->lockUser($user->getId(), false);
                     }
                 }
             } catch (Exception $ex) {
