@@ -61,17 +61,27 @@ abstract class RevokeUserGrants implements ShouldQueue
     protected ?int $actor_id;
 
     /**
+     * When set, only the grants created at or before it are revoked: a delayed run or a retry of a job
+     * queued by a lock must not revoke what the user got after the account was unlocked. It defaults to null so a
+     * job serialized before this property existed (still on the queue during a deploy) revokes everything, as it did.
+     * @var \DateTimeInterface|null
+     */
+    protected ?\DateTimeInterface $issued_before = null;
+
+    /**
      * @param User $user
      * @param string|null $client_id  null = revoke across all clients
      * @param string $reason          audit message suffix
      * @param int|null $actor_id      the administrator who asked for it; null when the owner did (or the system)
+     * @param \DateTimeInterface|null $issued_before revoke only the grants created at or before it
      */
-    public function __construct(User $user, ?string $client_id, string $reason, ?int $actor_id = null)
+    public function __construct(User $user, ?string $client_id, string $reason, ?int $actor_id = null, ?\DateTimeInterface $issued_before = null)
     {
+        $this->actor_id      = $actor_id;
+        $this->issued_before = $issued_before;
         $this->user_id    = $user->getId();
         $this->client_id  = $client_id;
         $this->reason     = $reason;
-        $this->actor_id   = $actor_id;
         $this->client_ip  = IPHelper::getUserIp();
         Log::debug(sprintf(
             "RevokeUserGrants::constructor user %s client_id %s reason %s",
@@ -86,7 +96,10 @@ abstract class RevokeUserGrants implements ShouldQueue
         Log::debug("RevokeUserGrants::handle");
 
         try {
-            $service->revokeUsersToken($this->user_id, $this->client_id);
+            if (is_null($this->issued_before))
+                $service->revokeUsersToken($this->user_id, $this->client_id);
+            else
+                $service->revokeUsersToken($this->user_id, $this->client_id, $this->issued_before);
         } catch (\Exception $ex) {
             Log::warning(sprintf("RevokeUserGrants::handle attempt %d failed: %s",
                 $this->attempts(), $ex->getMessage()));

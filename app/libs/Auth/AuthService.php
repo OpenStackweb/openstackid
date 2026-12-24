@@ -144,7 +144,7 @@ final class AuthService extends AbstractService implements IAuthService
 
     /**
      * Whether a user is logged in, for the protocol endpoints that act on the session without the auth
-     * middleware (OAuth2 authorization, OpenID 2.0): the session of a user that was locked
+     * middleware (OAuth2 authorization, OpenID 2.0): a session opened before the user was locked
      * (deactivated) is ended, so the request goes to the login (which refuses locked users) or gets a
      * negative answer.
      * @return bool
@@ -155,20 +155,39 @@ final class AuthService extends AbstractService implements IAuthService
             return false;
 
         $current_user = $this->getCurrentUser();
-        if (is_null($current_user) || !$current_user->isActive()) {
+        if (is_null($current_user) || $this->isSessionOfLockedUser($current_user)) {
             Log::warning
             (
                 sprintf
                 (
-                    "AuthService::isUserLogged current user %s is not active, ending the session",
+                    "AuthService::isUserLogged current user %s is not active, or was locked after this session was opened, ending the session",
                     is_null($current_user) ? 'N/A' : $current_user->getId()
                 )
             );
-            $this->logout(false);
+            // this device only (see Authenticate::handle)
+            $this->logoutCurrentDevice(false);
             return false;
         }
 
         return true;
+    }
+
+    /**
+     * Whether the session of the user has to end: the account is inactive (locked), or it was locked after
+     * this session was opened (and unlocked since).
+     * @param User $user
+     * @return bool
+     */
+    public function isSessionOfLockedUser(User $user): bool
+    {
+        if (!$user->isActive())
+            return true;
+
+        return UserSessionsInvalidation::isInvalidated
+        (
+            $user,
+            Session::get(UserSessionsInvalidation::SessionEpochKey)
+        );
     }
 
     /**
@@ -790,7 +809,7 @@ final class AuthService extends AbstractService implements IAuthService
 
     private static function userLogoutKey(int $user_id): string
     {
-        return 'user.logged_out_at.' . $user_id;
+        return UserSessionsInvalidation::loggedOutAtKey($user_id);
     }
 
     /**

@@ -35,6 +35,7 @@ use Auth\Group;
 use Auth\IUserNameGeneratorService;
 use Auth\Repositories\IUserRepository;
 use Auth\User;
+use Auth\UserSessionsInvalidation;
 use Doctrine\Common\Collections\ArrayCollection;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Auth;
@@ -54,6 +55,7 @@ use OAuth2\Repositories\IClientRepository;
 use OpenId\Services\IUserService;
 use Utils\Db\ITransactionService;
 use Utils\IPHelper;
+use Utils\Services\ICacheService;
 use Utils\Services\ILogService;
 use Utils\Services\IServerConfigurationService;
 
@@ -104,6 +106,11 @@ final class UserService extends AbstractService implements IUserService
     private $rate_limit_service;
 
     /**
+     * @var ICacheService
+     */
+    private $cache_service;
+
+    /**
      * @var IUserIdentifierGeneratorService
      */
     private $identifier_service;
@@ -146,10 +153,12 @@ final class UserService extends AbstractService implements IUserService
         IClientRepository $client_repository,
         IRecoveryCodeService $recovery_code_service,
         ITwoFactorAuditService $two_factor_audit_service,
-        ITwoFactorRateLimitService $rate_limit_service
+        ITwoFactorRateLimitService $rate_limit_service,
+        ICacheService $cache_service
     )
     {
         parent::__construct($tx_service);
+        $this->cache_service = $cache_service;
         $this->rate_limit_service = $rate_limit_service;
         $this->recovery_code_service = $recovery_code_service;
         $this->two_factor_audit_service = $two_factor_audit_service;
@@ -225,18 +234,50 @@ final class UserService extends AbstractService implements IUserService
      */
     public function lockUser(int $user_id, bool $revoke_tokens = true): User
     {
-        $user = $this->tx_service->transaction(function () use ($user_id) {
+        $user = $this->tx_service->transaction(function () use ($user_id, $revoke_tokens) {
             // under the lock of the user: an issuance of tokens running now commits before the lock does,
             // so the revocation that follows sees its tokens (see IUserRepository::getByIdForUpdate)
             $user = $this->repository->getByIdForUpdate($user_id);
             if (!$user instanceof User) throw new EntityNotFoundException();
-            return $user->lock();
+            $user->lock();
+            // the instant of the lock is taken here, under the lock of the row: the revocation job, its fallback,
+            // the refresh and the code exchange all read it from the user (the automatic lock revokes nothing)
+            if ($revoke_tokens)
+                $user->markTokensRevoked();
+            return $user;
         });
+
+        $this->onUserLocked($user, $revoke_tokens);
+
+        return $user;
+    }
+
+    /**
+     * What follows a lock once it is committed: the logout cutoff of the id_tokens and, when asked, the
+     * revocation of the tokens. Neither may keep the other from running: the cutoff is written to the cache,
+     * and a cache that is down must not leave the account inactive with its tokens in place. A failure of the
+     * cutoff is not swallowed (an id_token_hint minted before the lock could still restore a session): it
+     * reaches the caller once the revocation was attempted.
+     * @param User $user
+     * @param bool $revoke_tokens
+     * @return void
+     */
+    private function onUserLocked(User $user, bool $revoke_tokens): void
+    {
+        $marker_failure = null;
+        try {
+            // (the web sessions opened before the lock are ended by the epoch written in the lock itself)
+            UserSessionsInvalidation::markLoggedOut($this->cache_service, $user->getId());
+        } catch (\Throwable $ex) {
+            Log::error(sprintf("UserService::onUserLocked could not move the logout cutoff of user %s: %s", $user->getId(), $ex->getMessage()));
+            $marker_failure = $ex;
+        }
 
         if ($revoke_tokens)
             $this->revokeGrantsOnLock($user);
 
-        return $user;
+        if (!is_null($marker_failure))
+            throw $marker_failure;
     }
 
     /**
@@ -504,6 +545,8 @@ final class UserService extends AbstractService implements IUserService
             if ($former_active && !$user->isActive()) {
                 Log::warning(sprintf("UserService::update user id %s - deactivated", $id));
                 $deactivated = true;
+                // same as lockUser(): the instant is taken in this transaction, under the lock of the row
+                $user->markTokensRevoked();
             }
 
             // enable2FA() runs after this transaction commits, so check its precondition here
@@ -547,7 +590,7 @@ final class UserService extends AbstractService implements IUserService
         // deactivating the user (the "Active" checkbox of the edit user page) is an administrative lock:
         // revoke the tokens it holds, queued once the update is committed (the worker retries a failed revocation)
         if ($deactivated) {
-            $this->revokeGrantsOnLock($user);
+            $this->onUserLocked($user, true);
         }
 
         // after the update transaction: the recovery code service runs its own (it locks the

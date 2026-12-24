@@ -302,6 +302,21 @@ class AuthorizationCodeGrantType extends InteractiveGrantType
                     );
                     throw new InvalidGrantTypeException("Owner of authorization code is not active.");
                 }
+
+                // a lock that revokes the tokens also ends the codes issued before it: the account can be unlocked
+                // before the revocation job runs, and the tokens this exchange issues are newer than its cutoff
+                $issued = $auth_code->getIssued();
+                if (!empty($issued) && $owner->hasLockRevokedGrantsCreatedAt(new \DateTimeImmutable($issued, new \DateTimeZone('UTC')))) {
+                    Log::warning
+                    (
+                        sprintf
+                        (
+                            "AuthorizationCodeGrantType::completeFlow the authorization code of owner %s was issued before a lock that revoked the tokens",
+                            $owner_id
+                        )
+                    );
+                    throw new InvalidGrantTypeException("Authorization code was revoked by a lock of its owner.");
+                }
             }
 
             // the session this exchange runs on is the one an id_token_hint of the token maps to:

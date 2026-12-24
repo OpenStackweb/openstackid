@@ -228,10 +228,12 @@ interface ITokenService {
     /**
      * @param int $user_id
      * @param string|null $client_id
+     * @param \DateTimeInterface|null $issued_before when given, only the tokens created at or before it are
+     *                                               revoked (the ones a lock covers, see RevokeUserGrantsOnUserLocked)
      * @return void
      * @throws \Exception
      */
-    public function revokeUsersToken(int $user_id, ?string $client_id = null):void;
+    public function revokeUsersToken(int $user_id, ?string $client_id = null, ?\DateTimeInterface $issued_before = null):void;
 
     /**
      * @param OAuth2OTP $otp
