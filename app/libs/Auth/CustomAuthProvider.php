@@ -104,9 +104,15 @@ class CustomAuthProvider implements UserProvider
      */
     public function retrieveByCredentials(array $credentials)
     {
-        return $this->tx_service->transaction(function () use ($credentials) {
+        // a credentials failure ends the callback normally: the transaction only reads, so there is nothing to roll
+        // back, and the failure is tracked after it. Tracking runs in a transaction of its own, which the
+        // transaction service can retry (inside this one it would only be a nested level).
+        $failure = null;
 
-            $user = null;
+        $user = $this->tx_service->transaction(function () use ($credentials, &$failure) {
+
+            $failure = null;
+            $user    = null;
 
             try
             {
@@ -156,21 +162,23 @@ class CustomAuthProvider implements UserProvider
                     $auth_extension->process($user);
                 }
             }
-            catch(UnverifiedEmailMemberException $ex){
-                $this->checkpoint_service->trackException($ex);
-                Log::warning($ex);
-                throw $ex;
-            }
             catch (Exception $ex)
             {
-                $this->checkpoint_service->trackException($ex);
-                Log::warning($ex);
-                $user = null;
+                $failure = $ex;
+                return null;
             }
 
             return $user;
         });
 
+        if (is_null($failure)) return $user;
+
+        $this->checkpoint_service->trackException($failure);
+        Log::warning($failure);
+
+        if ($failure instanceof UnverifiedEmailMemberException) throw $failure;
+
+        return null;
     }
 
     /**

@@ -13,10 +13,6 @@
  **/
 
 use App\Jobs\AddUserAction;
-use Auth\Repositories\IUserRepository;
-use Auth\User;
-use Exception;
-use Illuminate\Support\Facades\Log;
 use OpenId\Services\IUserService;
 use libs\utils\ITransactionService;
 use Utils\IPHelper;
@@ -37,31 +33,23 @@ class LockUserCounterMeasure implements ISecurityPolicyCounterMeasure
      */
     private $user_service;
     /**
-     * @var IUserRepository
-     */
-    private $repository;
-
-    /**
      * @var ITransactionService
      */
     private $tx_service;
 
     /**
      * LockUserCounterMeasure constructor.
-     * @param IUserRepository $repository
      * @param IUserService $user_service
      * @param IServerConfigurationService $server_configuration
      * @param ITransactionService $tx_service
      */
     public function __construct(
-        IUserRepository $repository,
         IUserService $user_service,
         IServerConfigurationService $server_configuration,
         ITransactionService $tx_service
     ) {
         $this->user_service = $user_service;
         $this->server_configuration = $server_configuration;
-        $this->repository = $repository;
         $this->tx_service = $tx_service;
     }
 
@@ -72,32 +60,30 @@ class LockUserCounterMeasure implements ISecurityPolicyCounterMeasure
     public function trigger(array $params = [])
     {
         return $this->tx_service->transaction(function() use($params){
-            try {
-                if (isset($params["user_id"])) {
-                    $user_id = $params["user_id"];
-                    $user    = $this->repository->getById($user_id);
-                    $max_login_failed_attempts = intval($this->server_configuration->getConfigValue("MaxFailed.Login.Attempts"));
-                    if ($user instanceof User) {
-                        //apply lock policy
-                        if (intval($user->getLoginFailedAttempt()) < $max_login_failed_attempts) {
-                            $this->user_service->updateFailedLoginAttempts($user->getId());
-                            return $this;
-                        }
+            if (!isset($params["user_id"])) return $this;
 
-                        $action = sprintf
-                        (
-                            "Locked due to too many failed login attempts (%s)",
-                            $max_login_failed_attempts
-                        );
+            $max_login_failed_attempts = intval($this->server_configuration->getConfigValue("MaxFailed.Login.Attempts"));
+            // locks the row and adds 1 to the stored counter: the decision below uses the value after the increment.
+            // A failure here is not caught, it must reach the transaction that wraps this call so it can retry it.
+            $user = $this->user_service->updateFailedLoginAttempts($params["user_id"]);
 
-                        AddUserAction::dispatch($user->getId(), IPHelper::getUserIp(), $action);
+            // already locked by a parallel attempt: one lock, one mail
+            if (!$user->isActive()) return $this;
 
-                        $this->user_service->lockUser($user->getId());
-                    }
-                }
-            } catch (Exception $ex) {
-                Log::error($ex);
-            }
+            if (intval($user->getLoginFailedAttempt()) < $max_login_failed_attempts) return $this;
+
+            $action = sprintf
+            (
+                "Locked due to too many failed login attempts (%s)",
+                $max_login_failed_attempts
+            );
+            $user_id = $user->getId();
+            // after the commit, so a retried transaction does not repeat it
+            $this->tx_service->afterCommit(function () use ($user_id, $action) {
+                AddUserAction::dispatch($user_id, IPHelper::getUserIp(), $action);
+            });
+
+            $this->user_service->lockUser($user_id);
             return $this;
         });
     }
