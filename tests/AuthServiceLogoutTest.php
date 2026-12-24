@@ -23,7 +23,7 @@ use OpenId\Services\IUserService;
 use App\Services\Auth\IUserService as IAuthUserService;
 use PHPUnit\Framework\TestCase as PHPUnitTestCase;
 use Services\IUserActionService;
-use Utils\Db\ITransactionService;
+use libs\utils\ITransactionService;
 use Utils\Services\ICacheService;
 use Utils\Services\IAuthService;
 

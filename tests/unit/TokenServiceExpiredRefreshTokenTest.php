@@ -38,7 +38,7 @@ use OAuth2\Services\IUserConsentService;
 use OAuth2\Builders\IdTokenBuilder;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\LoggerInterface;
-use Utils\Db\ITransactionService;
+use libs\utils\ITransactionService;
 use Utils\Services\IAuthService;
 use Utils\Services\ICacheService;
 use Utils\Services\IServerConfigurationService;

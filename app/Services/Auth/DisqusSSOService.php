@@ -21,7 +21,7 @@ use models\exceptions\EntityNotFoundException;
 use models\exceptions\ValidationException;
 use models\utils\IEntity;
 use OAuth2\IResourceServerContext;
-use Utils\Db\ITransactionService;
+use libs\utils\ITransactionService;
 /**
  * Class DisqusSSOService
  * @package App\Services\Auth

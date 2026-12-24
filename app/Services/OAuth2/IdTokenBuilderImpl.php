@@ -34,7 +34,7 @@ use OAuth2\Models\IClient;
 use OAuth2\Models\JWTResponseInfo;
 use OAuth2\Repositories\IServerPrivateKeyRepository;
 use OAuth2\Services\IClientJWKSetReader;
-use Utils\Db\ITransactionService;
+use libs\utils\ITransactionService;
 use utils\json_types\StringOrURI;
 /**
  * Class IdTokenBuilderImpl

@@ -31,7 +31,7 @@ use OpenId\Exceptions\InvalidOpenIdMessageException;
 use OpenId\Exceptions\InvalidOpenIdMessageMode;
 use OpenId\Exceptions\OpenIdInvalidRealmException;
 use OpenId\Exceptions\ReplayAttackException;
-use Utils\Db\ITransactionService;
+use libs\utils\ITransactionService;
 use Utils\Exceptions\UnacquiredLockException;
 use Utils\Services\ICacheService;
 use Utils\Services\ILockManagerService;

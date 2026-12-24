@@ -19,7 +19,7 @@ use Doctrine\ORM\EntityManagerInterface;
 use Doctrine\Persistence\ManagerRegistry;
 use LaravelDoctrine\ORM\Facades\Registry;
 use Tests\TestCase;
-use Utils\Db\ITransactionService;
+use libs\utils\ITransactionService;
 
 /**
  * Class FacebookDataDeletionServiceRaceTest

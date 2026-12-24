@@ -22,7 +22,7 @@ use OAuth2\Services\IApiScopeGroupService;
 use OAuth2\Repositories\IApiScopeGroupRepository;
 use OAuth2\Services\IApiScopeService;
 use Utils\Services\ILogService;
-use Utils\Db\ITransactionService;
+use libs\utils\ITransactionService;
 use Models\OAuth2\ApiScopeGroup;
 /**
  * Class ApiScopeGroupService

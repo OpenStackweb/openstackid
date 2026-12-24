@@ -23,7 +23,7 @@ use DateTimeZone;
 use Illuminate\Support\Facades\Log;
 use models\exceptions\EntityNotFoundException;
 use Utils\IPHelper;
-use Utils\Db\ITransactionService;
+use libs\utils\ITransactionService;
 
 /**
  * Class DeviceTrustService
@@ -144,8 +144,8 @@ final class DeviceTrustService implements IDeviceTrustService
     /**
      * Best-effort, after the revocation is committed: an audit failure must not
      * 500 a request whose device is already revoked, and audit_service->log()
-     * opens its own transaction, which cannot be nested inside ours (see
-     * RecoveryCodeService::enableTwoFactorAndGenerateCodes()).
+     * opens its own transaction: nested inside ours, its failure would roll ours
+     * back (see RecoveryCodeService::enableTwoFactorAndGenerateCodes()).
      */
     private function logDeviceRevoked(User $user, UserTrustedDevice $device): void
     {

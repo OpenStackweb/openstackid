@@ -23,7 +23,7 @@ use OAuth2\Repositories\IApiRepository;
 use OAuth2\Repositories\IApiScopeRepository;
 use OAuth2\Services\IApiEndpointService;
 use Models\OAuth2\ApiEndpoint;
-use Utils\Db\ITransactionService;
+use libs\utils\ITransactionService;
 /**
  * Class ApiEndpointService
  * @package Services\OAuth2

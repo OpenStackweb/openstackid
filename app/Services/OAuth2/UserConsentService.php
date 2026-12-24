@@ -18,7 +18,7 @@ use Models\OAuth2\Client;
 use OAuth2\Repositories\IClientRepository;
 use OAuth2\Services\IUserConsentService;
 use Models\OAuth2\UserConsent;
-use Utils\Db\ITransactionService;
+use libs\utils\ITransactionService;
 use models\exceptions\EntityNotFoundException;
 /**
  * Class UserConsentService

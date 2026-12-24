@@ -15,7 +15,7 @@ use App\Services\AbstractService;
 use Auth\IUserNameGeneratorService;
 use Auth\Repositories\IUserRepository;
 use Auth\User;
-use Utils\Db\ITransactionService;
+use libs\utils\ITransactionService;
 /**
  * Class UserIdentifierGeneratorService
  * @package App\Services\Auth

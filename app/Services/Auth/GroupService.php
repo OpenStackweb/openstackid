@@ -23,7 +23,7 @@ use Illuminate\Support\Facades\Log;
 use models\exceptions\EntityNotFoundException;
 use models\exceptions\ValidationException;
 use models\utils\IEntity;
-use Utils\Db\ITransactionService;
+use libs\utils\ITransactionService;
 /**
  * Class GroupService
  * @package App\Services\Auth

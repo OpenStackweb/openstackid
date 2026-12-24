@@ -27,7 +27,7 @@ use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Session;
 use Laminas\Math\Rand;
 use models\exceptions\ValidationException;
-use Utils\Db\ITransactionService;
+use libs\utils\ITransactionService;
 use Utils\IPHelper;
 
 /**
@@ -95,12 +95,9 @@ final class RecoveryCodeService implements IRecoveryCodeService
      */
     public function enableTwoFactorAndGenerateCodes(User $user, string $method): RecoveryCodesBatch
     {
-        // Everything must live in a single transaction() call: it opens/commits
-        // its own connection-level transaction and closes the entity manager on
-        // failure (see DoctrineTransactionService::transaction()), so nesting a
-        // second call inside it (e.g. by calling generateRecoveryCodes() here)
-        // would let an inner failure tear down the EM out from under this
-        // still-running outer transaction.
+        // Everything lives in a single transaction() call: 2FA is enabled and its
+        // codes are generated in one unit of work, with no second call nested
+        // inside it (e.g. generateRecoveryCodes()).
         $batch = $this->tx_service->transaction(function () use ($user, $method) {
             // The lock re-hydrates $user from the database, so it must come
             // before enable2FA() mutates the entity.
@@ -137,7 +134,7 @@ final class RecoveryCodeService implements IRecoveryCodeService
     {
         // The batch mismatch is reported through the return value, not by
         // throwing inside the callback: a throw makes the transaction service
-        // close the EntityManager, which nothing after it could use.
+        // roll back and clear the EntityManager, which leaves $user detached.
         $outcome = $this->tx_service->transaction(function () use ($user, $batchId) {
             $this->repository->lockUserRow($user);
 
@@ -270,9 +267,9 @@ final class RecoveryCodeService implements IRecoveryCodeService
             }
         }
 
-        // a single transaction() call: nesting another one (e.g. through the audit
-        // service) inside it would let an inner failure close the entity manager
-        // under this still-running outer transaction
+        // a single transaction() call: a nested one (e.g. through the audit service)
+        // joins this transaction, and its failure, even when caught, marks the whole
+        // unit of work rollback-only
         $revoked_devices = $this->tx_service->transaction(function () use ($user) {
             // serializes with a concurrent regenerate: it also deletes and inserts
             // codes. The lock re-hydrates $user, so it must precede disable2FA().
