@@ -19,7 +19,7 @@ use Doctrine\DBAL\Schema\Schema as Schema;
 
 /**
  * Class Version20261223150100
- * Seeds the service-client API ("clients"), its clients/write scope and its endpoints.
+ * Seeds the service-client API ("clients"), its oauth2-clients/write scope and its endpoints.
  * @package Database\Migrations
  */
 class Version20261223150100 extends AbstractMigration

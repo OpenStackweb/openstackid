@@ -16,9 +16,11 @@
 /**
  * Interface IClientScopes
  * Scopes of the service-client API (OAuth2 clients created and revoked by services).
+ * Resource servers match scopes by name, so the name must not be one another API already uses
+ * (mailing-api accepts clients/write for its own clients).
  * @package App\libs\OAuth2
  */
 interface IClientScopes
 {
-    const string Write = 'clients/write';
+    const string Write = 'oauth2-clients/write';
 }

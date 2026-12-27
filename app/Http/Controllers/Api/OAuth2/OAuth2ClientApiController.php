@@ -70,7 +70,7 @@ final class OAuth2ClientApiController extends OAuth2ProtectedController
             ),
             new OA\Response(response: HttpResponse::HTTP_BAD_REQUEST, description: 'The body is not JSON'),
             new OA\Response(response: HttpResponse::HTTP_UNAUTHORIZED, description: 'Unauthorized'),
-            new OA\Response(response: HttpResponse::HTTP_FORBIDDEN, description: 'Forbidden - only service accounts holding clients/write are allowed'),
+            new OA\Response(response: HttpResponse::HTTP_FORBIDDEN, description: 'Forbidden - only service accounts holding oauth2-clients/write are allowed'),
             new OA\Response(response: HttpResponse::HTTP_PRECONDITION_FAILED, description: 'Validation failed: missing field, scope not allowed for the calling client, invalid or weak key, key already in use, or app name taken'),
             new OA\Response(response: HttpResponse::HTTP_INTERNAL_SERVER_ERROR, description: 'Server error'),
         ]
@@ -129,7 +129,7 @@ final class OAuth2ClientApiController extends OAuth2ProtectedController
         responses: [
             new OA\Response(response: HttpResponse::HTTP_NO_CONTENT, description: 'Deleted'),
             new OA\Response(response: HttpResponse::HTTP_UNAUTHORIZED, description: 'Unauthorized'),
-            new OA\Response(response: HttpResponse::HTTP_FORBIDDEN, description: 'Forbidden - only service accounts holding clients/write are allowed'),
+            new OA\Response(response: HttpResponse::HTTP_FORBIDDEN, description: 'Forbidden - only service accounts holding oauth2-clients/write are allowed'),
             new OA\Response(response: HttpResponse::HTTP_NOT_FOUND, description: 'No client with that id exists'),
             new OA\Response(response: HttpResponse::HTTP_PRECONDITION_FAILED, description: 'The client exists but was not created by the calling client; it is kept'),
             new OA\Response(response: HttpResponse::HTTP_INTERNAL_SERVER_ERROR, description: 'Server error'),

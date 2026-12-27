@@ -18,7 +18,7 @@ use Illuminate\Support\Facades\DB;
 
 /**
  * Class OAuth2ServiceClientApiUserTokenTest
- * A token of a user application, even one holding clients/write, can not use the service-client API.
+ * A token of a user application, even one holding oauth2-clients/write, can not use the service-client API.
  * @package Tests
  */
 final class OAuth2ServiceClientApiUserTokenTest extends OAuth2ProtectedApiTestCase
