@@ -66,7 +66,7 @@
                         "description": "Unauthorized"
                     },
                     "403": {
-                        "description": "Forbidden - only service accounts holding clients/write are allowed"
+                        "description": "Forbidden - only service accounts holding oauth2-clients/write are allowed"
                     },
                     "412": {
                         "description": "Validation failed: missing field, scope not allowed for the calling client, invalid or weak key, key already in use, or app name taken"
@@ -78,7 +78,7 @@
                 "security": [
                     {
                         "OAuth2ClientsSecurity": [
-                            "clients/write"
+                            "oauth2-clients/write"
                         ]
                     }
                 ],
@@ -112,7 +112,7 @@
                         "description": "Unauthorized"
                     },
                     "403": {
-                        "description": "Forbidden - only service accounts holding clients/write are allowed"
+                        "description": "Forbidden - only service accounts holding oauth2-clients/write are allowed"
                     },
                     "404": {
                         "description": "No client with that id exists"
@@ -127,7 +127,7 @@
                 "security": [
                     {
                         "OAuth2ClientsSecurity": [
-                            "clients/write"
+                            "oauth2-clients/write"
                         ]
                     }
                 ],
@@ -3912,7 +3912,7 @@
                     "clientCredentials": {
                         "tokenUrl": "http://localhost/oauth/token",
                         "scopes": {
-                            "clients/write": "Create and revoke the service clients the calling client owns"
+                            "oauth2-clients/write": "Create and revoke the service clients the calling client owns"
                         }
                     }
                 }
