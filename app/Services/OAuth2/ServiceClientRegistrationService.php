@@ -241,8 +241,9 @@ final class ServiceClientRegistrationService extends AbstractService implements 
     }
 
     /**
-     * The requested scopes must all be in the list configured for the caller, exist, be active and
-     * not be system scopes.
+     * The requested scopes must all be in the list configured for the caller, exist, be active,
+     * not be system scopes and, when assigned by groups, be in an active scope group of the
+     * caller's owner (who owns the created client).
      * @param Client $caller
      * @param mixed $requested
      * @return ApiScope[]
@@ -282,6 +283,10 @@ final class ServiceClientRegistrationService extends AbstractService implements 
                 throw new ValidationException(sprintf('scope %s does not exist.', $name));
             if ($scopes[$name]->isSystem())
                 throw new ValidationException(sprintf('scope %s can not be given to a service client.', $name));
+            // the console's rule (ClientService::addClientScope): the client's owner gets a
+            // group-assigned scope only from one of its active scope groups
+            if ($scopes[$name]->isAssignedByGroups() && !$caller->getOwner()->isGroupScopeAllowed($scopes[$name]))
+                throw new ValidationException(sprintf('scope %s is not allowed for the owner of the calling client.', $name));
         }
 
         return array_values($scopes);

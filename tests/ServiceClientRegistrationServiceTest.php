@@ -27,6 +27,8 @@ use LaravelDoctrine\ORM\Facades\EntityManager;
 use LaravelDoctrine\ORM\Facades\Registry;
 use models\exceptions\EntityNotFoundException;
 use models\exceptions\ValidationException;
+use Models\OAuth2\ApiScope;
+use Models\OAuth2\ApiScopeGroup;
 use Models\OAuth2\AsymmetricKey;
 use Models\OAuth2\Client;
 use Models\OAuth2\ClientPublicKey;
@@ -53,6 +55,8 @@ final class ServiceClientRegistrationServiceTest extends OpenStackIDBaseTestCase
 
     private const AllowedScopes = ['groups/read-all', 'users-read-all', 'http://localhost/api/read'];
 
+    private const OwnerScopeGroup = 'service clients test owner group';
+
     private IServiceClientRegistrationService $service;
 
     /** @var string[] name => public key PEM (PKCS8) */
@@ -72,6 +76,16 @@ final class ServiceClientRegistrationServiceTest extends OpenStackIDBaseTestCase
         parent::prepareForTests();
         Config::set('oauth2.service_clients.allowed_scopes', [self::CallerClientId => self::AllowedScopes]);
         Config::set('oauth2.service_clients.public_key_lifetime_years', 10);
+        // users-read-all is assigned by groups in the seed: the caller's owner gets it from an
+        // active scope group, as the console requires to add it to a client
+        $group = new ApiScopeGroup();
+        $group->setName(self::OwnerScopeGroup);
+        $group->setActive(true);
+        $group->addScope(EntityManager::getRepository(ApiScope::class)->findOneBy(['name' => 'users-read-all']));
+        $group->addUser($this->caller()->getOwner());
+        EntityManager::persist($group);
+        EntityManager::flush();
+        EntityManager::clear();
         $this->service = App::make(IServiceClientRegistrationService::class);
     }
 
@@ -212,6 +226,20 @@ final class ServiceClientRegistrationServiceTest extends OpenStackIDBaseTestCase
     {
         Config::set('oauth2.service_clients.allowed_scopes', [self::CallerClientId => ['groups/read-all', 'does/not-exist']]);
         $this->assertRejected($this->payload('sign_a', ['scopes' => ['does/not-exist']]));
+    }
+
+    public function testRegisterRejectsAGroupScopeTheOwnerDoesNotGetFromAnActiveGroup(): void
+    {
+        DB::table('oauth2_api_scope_group')->where('name', self::OwnerScopeGroup)->update(['active' => false]);
+        EntityManager::clear();
+        $before = $this->clientCount();
+        try {
+            $this->service->register(self::CallerClientId, $this->payload());
+            $this->fail('the registration was expected to be rejected');
+        } catch (ValidationException $ex) {
+            $this->assertSame('scope users-read-all is not allowed for the owner of the calling client.', $ex->getMessage());
+        }
+        $this->assertSame($before, $this->clientCount());
     }
 
     public function testRegisterRejectsAnInvalidOrWeakKey(): void
