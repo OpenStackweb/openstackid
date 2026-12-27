@@ -23,6 +23,7 @@ use Doctrine\ORM\Event\OnFlushEventArgs;
 use Doctrine\ORM\Events;
 use App\Jobs\AddUserAction;
 use App\Mail\UserLockedEmail;
+use Illuminate\Database\Connection;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\DB;
@@ -50,12 +51,29 @@ final class AuthServiceValidateCredentialsIntegrationTest extends OpenStackIDBas
 
     private IAuthService $auth_service;
 
+    private ?Connection $holder = null;
+
     protected function prepareForTests(): void
     {
         parent::prepareForTests();
         $this->auth_service = $this->app[UtilsServiceCatalog::AuthenticationService];
         Mail::fake();
         Config::set('mail.support_email', 'support@test.com');
+    }
+
+    protected function tearDown(): void
+    {
+        if ($this->holder !== null) {
+            try {
+                if ($this->holder->transactionLevel() > 0) {
+                    $this->holder->rollBack();
+                }
+            } finally {
+                DB::purge('failed_attempts_lock_holder');
+                $this->holder = null;
+            }
+        }
+        parent::tearDown();
     }
 
     /**
@@ -279,6 +297,35 @@ final class AuthServiceValidateCredentialsIntegrationTest extends OpenStackIDBas
     }
 
     /**
+     * Parallel wrong passwords for one user, one process each, the way simultaneous sign-in requests reach the
+     * service: every attempt is counted. Without the row lock in UserService::updateFailedLoginAttempts they all
+     * read the same counter and store the same value.
+     */
+    public function testFailedAttempt_parallelAttemptsBelowTheMaximumAreAllCounted(): void
+    {
+        $max = $this->maxFailedAttempts();
+
+        $results = $this->failInParallel($max - 1);
+
+        $user = $this->storedUser();
+        $this->assertSame($max - 1, intval($user->login_failed_attempt), 'every parallel attempt must be counted');
+        $this->assertSame(1, intval($user->active), 'the account must stay active below the maximum');
+        $this->assertSame(0, array_sum(array_column($results, 'lock_mails')));
+    }
+
+    public function testFailedAttempt_parallelAttemptsThatReachTheMaximumLockTheAccountOnce(): void
+    {
+        $max = $this->maxFailedAttempts();
+
+        $results = $this->failInParallel($max);
+
+        $user = $this->storedUser();
+        $this->assertSame($max, intval($user->login_failed_attempt), 'every parallel attempt must be counted');
+        $this->assertSame(0, intval($user->active), 'the attempt that reaches the maximum must lock the account');
+        $this->assertSame(1, array_sum(array_column($results, 'lock_mails')), 'one lock, one mail');
+    }
+
+    /**
      * An account whose e-mail is not verified keeps its own error: the caller gets UnverifiedEmailMemberException
      * and not the wrong password error, the attempt is not counted, and it leaves its trail row.
      */
@@ -372,6 +419,56 @@ final class AuthServiceValidateCredentialsIntegrationTest extends OpenStackIDBas
     private function storedUser(): object
     {
         return DB::table('users')->where('email', self::SEEDED_USERNAME)->first();
+    }
+
+    /**
+     * Submits $attempts wrong passwords at once, each from its own process (tests/support/FailedLoginAttemptWorker.php).
+     * The users row is held on a second connection while the processes start, so they all wait on it, and they
+     * are released together.
+     *
+     * @return array<int,array{error:?string,lock_mails:int}> what each process got
+     */
+    private function failInParallel(int $attempts): array
+    {
+        Config::set('database.connections.failed_attempts_lock_holder', Config::get('database.connections.openstackid'));
+        $this->holder = DB::connection('failed_attempts_lock_holder');
+        $this->holder->beginTransaction();
+        $this->holder->selectOne('SELECT id FROM users WHERE id = ? FOR UPDATE', [$this->storedUser()->id]);
+
+        $workers = [];
+        for ($i = 0; $i < $attempts; $i++) {
+            $proc = proc_open(
+                [PHP_BINARY, base_path('tests/support/FailedLoginAttemptWorker.php'), self::SEEDED_USERNAME],
+                [1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
+                $pipes,
+                base_path(),
+                array_merge(getenv(), ['APP_ENV' => 'testing', 'XDEBUG_MODE' => 'off'])
+            );
+            $this->assertIsResource($proc, 'could not start the worker process');
+            $workers[] = ['proc' => $proc, 'pipes' => $pipes];
+        }
+        // let every process reach (and wait on) the users row
+        sleep(3);
+        $this->holder->commit();
+
+        $results = [];
+        foreach ($workers as $worker) {
+            $stdout = stream_get_contents($worker['pipes'][1]);
+            $stderr = stream_get_contents($worker['pipes'][2]);
+            fclose($worker['pipes'][1]);
+            fclose($worker['pipes'][2]);
+            proc_close($worker['proc']);
+
+            $lines = array_values(array_filter(array_map('trim', explode(PHP_EOL, $stdout))));
+            $result = $lines ? json_decode(end($lines), true) : null;
+            $this->assertIsArray($result, "worker produced no result. stdout: {$stdout} stderr: {$stderr}");
+            $this->assertTrue(
+                is_a(strval($result['error']), AuthenticationException::class, true),
+                'every caller must get the wrong password error, got ' . json_encode($result)
+            );
+            $results[] = $result;
+        }
+        return $results;
     }
 
     /**
