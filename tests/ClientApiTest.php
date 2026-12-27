@@ -282,7 +282,7 @@ class ClientApiTest extends BrowserKitTestCase {
         foreach ([1, $access_token_lifetime - 1] as $too_short) {
             $this->putRefreshTokenLifetime($client, $too_short);
             $this->assertResponseStatus(412);
-            // read straight from the DB: a rejected request closes the entity manager
+            // read straight from the DB: a rejected request clears the entity manager
             $this->assertSame(
                 $access_token_lifetime,
                 intval(\Illuminate\Support\Facades\DB::table('oauth2_client')->where('id', $client->id)->value('refresh_token_lifetime'))
