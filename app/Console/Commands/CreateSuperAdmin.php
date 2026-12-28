@@ -15,6 +15,8 @@
 use Auth\Group;
 use Auth\User;
 use Illuminate\Console\Command;
+use Illuminate\Support\Facades\App;
+use libs\utils\ITransactionService;
 use LaravelDoctrine\ORM\Facades\EntityManager;
 /**
  * Class CreateSuperAdmin
@@ -59,15 +61,19 @@ class CreateSuperAdmin extends Command
 
         $user = EntityManager::getRepository(User::class)->findOneBy(['email' => $email]);
         if(is_null($user)) {
-            $user = new User();
-            $user->setEmail($email);
-            $user->verifyEmail();
-            $user->setPassword($password);
-            $user->setFirstName($email);
-            $user->setLastName($email);
-            $user->setIdentifier($email);
-            EntityManager::persist($user);
-            EntityManager::flush();
+            // in a transaction of the service: the welcome mail and the jobs of a new user are queued
+            // after its commit, which never comes for a flush made outside of it
+            $user = App::make(ITransactionService::class)->transaction(function () use ($email, $password) {
+                $user = new User();
+                $user->setEmail($email);
+                $user->verifyEmail();
+                $user->setPassword($password);
+                $user->setFirstName($email);
+                $user->setLastName($email);
+                $user->setIdentifier($email);
+                EntityManager::persist($user);
+                return $user;
+            });
         }
 
         $group = EntityManager::getRepository(Group::class)->findOneBy(['name' => 'super admins']);

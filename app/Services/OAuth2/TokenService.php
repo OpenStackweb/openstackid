@@ -2050,6 +2050,13 @@ final class TokenService extends AbstractService implements ITokenService
     {
 
         $otp = $this->tx_service->transaction(function () use ($request, $client) {
+
+            if (!is_null($client)) {
+                // loaded again inside the transaction, see createOTPFromPayload()
+                $client = $this->client_repository->getById($client->getId());
+                if (is_null($client)) throw new EntityNotFoundException('Client not found.');
+            }
+
             $otp = OTPFactory::buildFromRequest($request, $this->identifier_generator, $client);
 
             if (is_null($client)) {
@@ -2067,7 +2074,7 @@ final class TokenService extends AbstractService implements ITokenService
                         $user->getId()
                     )
                 );
-                AddUserAction::dispatch($user->getId(), IPHelper::getUserIp(), "Requested OTP");
+                $this->recordOTPRequest($user);
                 if (!$user->isActive())
                     throw new ValidationException
                     (
@@ -2127,7 +2134,7 @@ final class TokenService extends AbstractService implements ITokenService
                         $user->getId()
                     )
                 );
-                AddUserAction::dispatch($user->getId(), IPHelper::getUserIp(), "Requested OTP");
+                $this->recordOTPRequest($user);
                 if (!$user->isActive())
                     throw new ValidationException
                     (
@@ -2158,6 +2165,23 @@ final class TokenService extends AbstractService implements ITokenService
 
     }
 
+
+    /**
+     * For a locked user the request is rejected, which discards the after commit actions: the action
+     * is queued right away, the rejection is not retried.
+     * @param User $user
+     */
+    private function recordOTPRequest(User $user): void
+    {
+        $user_id = $user->getId();
+        $ip = IPHelper::getUserIp();
+        $dispatch = fn() => AddUserAction::dispatch($user_id, $ip, "Requested OTP");
+
+        if ($user->isActive())
+            $this->tx_service->afterCommit($dispatch);
+        else
+            $dispatch();
+    }
 
     /**
      * @param OAuth2OTP $otp
@@ -2238,11 +2262,13 @@ final class TokenService extends AbstractService implements ITokenService
                     if (!is_null($client))
                         $this->cache_service->addMemberSet($client->getClientId() . TokenService::ClientAccessTokenPrefixList, $hashed_value);
 
-                    $this->cache_service->incCounter
+                    // not idempotent: counted once, whatever the number of attempts
+                    $counter = $client->getClientId() . TokenService::ClientAccessTokensQty;
+                    $this->tx_service->afterCommit(fn() => $this->cache_service->incCounter
                     (
-                        $client->getClientId() . TokenService::ClientAccessTokensQty,
+                        $counter,
                         TokenService::ClientAccessTokensQtyLifetime
-                    );
+                    ));
                 }
 
                 return $access_token;

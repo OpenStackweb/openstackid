@@ -15,6 +15,7 @@
 use App\Services\Auth\IUserService;
 use Auth\Repositories\IUserRepository;
 use Illuminate\Support\Facades\App;
+use libs\utils\ITransactionService;
 use OAuth2\Exceptions\InvalidOAuth2Request;
 use OAuth2\OAuth2Protocol;
 /**
@@ -31,6 +32,7 @@ final class OTPChannelStrategyFactory
                 (
                     App::make(IUserService::class),
                     App::make(IUserRepository::class),
+                    App::make(ITransactionService::class)
                 );
             case OAuth2Protocol::OAuth2PasswordlessConnectionInline:
                 return new OTPChannelNullStrategy();

@@ -1,0 +1,262 @@
+<?php namespace Tests;
+/**
+ * Copyright 2026 OpenStack Foundation
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ * http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ **/
+
+use App\Events\UserEmailUpdated;
+use App\Jobs\AddUserAction;
+use App\Jobs\PublishUserCreated;
+use App\Jobs\PublishUserUpdated;
+use App\Mail\UserEmailVerificationRequest;
+use App\Mail\UserEmailVerificationSuccess;
+use App\Mail\UserPasswordResetMail;
+use App\Mail\UserPasswordResetRequestMail;
+use App\Mail\WelcomeNewUserEmail;
+use App\Services\Auth\IUserService;
+use Auth\User;
+use Illuminate\Support\Facades\App;
+use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Bus;
+use Illuminate\Support\Facades\Config;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Facades\Session;
+use LaravelDoctrine\ORM\Facades\EntityManager;
+use libs\utils\ITransactionService;
+use Models\OAuth2\AccessToken as AccessTokenDB;
+use Models\OAuth2\Client;
+use Models\OAuth2\OAuth2OTP;
+use OAuth2\OAuth2Message;
+use OAuth2\Models\IClient;
+use OAuth2\OAuth2Protocol;
+use OAuth2\Requests\OAuth2AuthorizationRequest;
+use OAuth2\Requests\OAuth2PasswordlessAuthenticationRequest;
+use OAuth2\Services\ITokenService;
+use PHPUnit\Framework\Attributes\DataProvider;
+use Tests\Concerns\InjectsDeadlock;
+use Utils\Services\IAuthService;
+
+/**
+ * A transaction that is retried must store the same changes, and queue the same mails and jobs,
+ * as one that succeeds at the first attempt.
+ */
+final class TransactionRetryUserFlowsTest extends OpenStackIDBaseTestCase
+{
+    use InjectsDeadlock;
+
+    private const USER_EMAIL = 'sebastian@tipit.net';
+
+    protected function prepareForTests(): void
+    {
+        parent::prepareForTests();
+        Session::start();
+        Config::set('queue.enable_message_broker', true);
+        // the seeder flushes outside the transaction service: run what it left pending before faking
+        App::make(ITransactionService::class)->transaction(fn() => null);
+        Mail::fake();
+        Bus::fake([AddUserAction::class, PublishUserCreated::class, PublishUserUpdated::class]);
+    }
+
+    public function testTheEmailUpdatedListenerStoresTheTokenOfTheLinkItMails(): void
+    {
+        $id = $this->user()->getId();
+        $this->updateUserRow($id, ['email_verified' => 0]);
+        $state = $this->deadlockOnceOnUpdateOf(User::class);
+
+        Event::dispatch(new UserEmailUpdated($id));
+
+        $this->assertTrue($state->raised, 'the deadlock was not injected');
+        Mail::assertQueuedCount(1);
+        $link = Mail::queued(UserEmailVerificationRequest::class)->first()->verification_link;
+        App::make(IUserService::class)->verifyEmail(basename(parse_url($link, PHP_URL_PATH)));
+        $this->assertSame(1, (int) DB::table('users')->where('id', $id)->value('email_verified'), 'the mailed link is dead');
+    }
+
+    public function testAVerifiedEmailIsPublishedOnce(): void
+    {
+        $id = $this->user()->getId();
+        $this->updateUserRow($id, ['email_verified' => 0]);
+        Event::dispatch(new UserEmailUpdated($id));
+        $link = Mail::queued(UserEmailVerificationRequest::class)->first()->verification_link;
+        $state = $this->deadlockOnceOnUpdateOf(User::class);
+
+        App::make(IUserService::class)->verifyEmail(basename(parse_url($link, PHP_URL_PATH)));
+
+        $this->assertTrue($state->raised, 'the deadlock was not injected');
+        $this->assertSame(1, (int) DB::table('users')->where('id', $id)->value('email_verified'));
+        Bus::assertDispatchedTimes(PublishUserUpdated::class, 1);
+        Mail::assertQueued(UserEmailVerificationSuccess::class, 1);
+    }
+
+    public function testAPasswordResetRequestIsMailedOnce(): void
+    {
+        $state = $this->deadlockOnceOnFlush(fn($uow) => !empty($uow->getScheduledEntityInsertions()));
+
+        App::make(IUserService::class)->requestPasswordReset(['email' => self::USER_EMAIL]);
+
+        $this->assertTrue($state->raised, 'the deadlock was not injected');
+        Mail::assertQueued(UserPasswordResetRequestMail::class, 1);
+    }
+
+    public function testAResetPasswordIsNotifiedOnce(): void
+    {
+        $service = App::make(IUserService::class);
+        $link = $service->generatePasswordResetRequest(self::USER_EMAIL)->getResetLink();
+        $former = DB::table('users')->where('email', self::USER_EMAIL)->value('password');
+        $state = $this->deadlockOnceOnUpdateOf(User::class);
+
+        $service->resetPassword(basename(parse_url($link, PHP_URL_PATH)), 'N3wP4ssword!2026');
+
+        $this->assertTrue($state->raised, 'the deadlock was not injected');
+        $this->assertNotSame($former, DB::table('users')->where('email', self::USER_EMAIL)->value('password'));
+        Mail::assertQueued(UserPasswordResetMail::class, 1);
+    }
+
+    public function testACodeRequestedByAClientIsStoredAndSentOnce(): void
+    {
+        $client = $this->client();
+        $state = $this->deadlockOnceOnInsertOf(OAuth2OTP::class);
+
+        $code = App::make(ITokenService::class)->createOTPFromRequest(
+            new OAuth2PasswordlessAuthenticationRequest(new OAuth2AuthorizationRequest(new OAuth2Message([
+                OAuth2Protocol::OAuth2PasswordlessConnection => OAuth2Protocol::OAuth2PasswordlessConnectionEmail,
+                OAuth2Protocol::OAuth2PasswordlessSend       => OAuth2Protocol::OAuth2PasswordlessSendCode,
+                OAuth2Protocol::OAuth2PasswordlessEmail      => self::USER_EMAIL,
+                OAuth2Protocol::OAuth2Protocol_Scope         => 'openid',
+            ]))),
+            $client
+        )->getValue();
+
+        $this->assertTrue($state->raised, 'the deadlock was not injected');
+        $this->assertSame(1, DB::table('oauth2_otp')->where('value', $code)->count(), 'the code was sent but never stored');
+        Mail::assertQueuedCount(1);
+        Bus::assertDispatchedTimes(AddUserAction::class, 1);
+    }
+
+    public function testACodeIsRedeemedByARetriedLogin(): void
+    {
+        $code = $this->emitCode(self::USER_EMAIL);
+        $state = $this->deadlockOnceOnUpdateOf(OAuth2OTP::class);
+
+        App::make(IAuthService::class)->loginWithOTP($this->claim(self::USER_EMAIL, $code));
+
+        $this->assertTrue($state->raised, 'the deadlock was not injected');
+        $this->assertCodeRedeemed($code);
+        $this->assertTrue(Auth::check());
+        $this->assertSame(self::USER_EMAIL, Auth::user()->getEmail());
+    }
+
+    public function testANewUserIsRegisteredAndWelcomedOnce(): void
+    {
+        $email = 'retried.newcomer@nomail.test';
+        $code = $this->emitCode($email);
+        $state = $this->deadlockOnceOnInsertOf(User::class);
+
+        App::make(IAuthService::class)->loginWithOTP($this->claim($email, $code));
+
+        $this->assertTrue($state->raised, 'the deadlock was not injected');
+        $this->assertSame(1, DB::table('users')->where('email', $email)->count());
+        $this->assertCodeRedeemed($code);
+        Mail::assertQueued(WelcomeNewUserEmail::class, 1);
+        Bus::assertDispatchedTimes(PublishUserCreated::class, 1);
+        $this->assertTrue(Auth::check());
+    }
+
+    public function testACodeIsRedeemedByARetriedSecondFactorCheck(): void
+    {
+        $code = $this->emitCode(self::USER_EMAIL);
+        $user = $this->user();
+        $state = $this->deadlockOnceOnUpdateOf(OAuth2OTP::class);
+
+        App::make(IAuthService::class)->verifyOTPChallenge($this->claim(self::USER_EMAIL, $code), $user);
+
+        $this->assertTrue($state->raised, 'the deadlock was not injected');
+        $this->assertCodeRedeemed($code);
+    }
+
+    public function testATokenIsIssuedForACodeWhenItsTransactionIsRetried(): void
+    {
+        $client = $this->client();
+        $code = $this->emitCode(self::USER_EMAIL, $client);
+        $otp = $this->claim(self::USER_EMAIL, $code);
+        $client = $this->client();
+        $before = DB::table('oauth2_access_token')->count();
+        $state = $this->deadlockOnceOnInsertOf(AccessTokenDB::class);
+
+        App::make(ITokenService::class)->createAccessTokenFromOTP($otp, $client);
+
+        $this->assertTrue($state->raised, 'the deadlock was not injected');
+        $this->assertSame($before + 1, DB::table('oauth2_access_token')->count());
+    }
+
+    public static function userCommands(): array
+    {
+        return [['idp:create-raw-user'], ['idp:create-super-admin']];
+    }
+
+    #[DataProvider('userCommands')]
+    public function testAUserCreatedByACommandIsWelcomed(string $command): void
+    {
+        $email = 'from.a.command@nomail.test';
+
+        $this->assertSame(0, Artisan::call($command, ['email' => $email, 'password' => '1Qaz2wsx!9']));
+
+        Mail::assertQueued(WelcomeNewUserEmail::class, fn(WelcomeNewUserEmail $mail) => $mail->user_email === $email);
+        Bus::assertDispatchedTimes(PublishUserCreated::class, 1);
+    }
+
+    private function user(): User
+    {
+        return EntityManager::getRepository(User::class)->getByEmailOrName(self::USER_EMAIL);
+    }
+
+    private function client(): Client
+    {
+        foreach (EntityManager::getRepository(Client::class)->findAll() as $client) {
+            if ($client->getApplicationType() !== IClient::ApplicationType_Web_App) continue;
+            $client->enablePasswordless();
+            EntityManager::flush();
+            return $client;
+        }
+        $this->fail('no web application client was seeded');
+    }
+
+    private function updateUserRow(int $id, array $values): void
+    {
+        DB::table('users')->where('id', $id)->update($values);
+        EntityManager::clear();
+    }
+
+    private function emitCode(string $email, ?Client $client = null): string
+    {
+        $code = App::make(ITokenService::class)->createOTPFromPayload([
+            'connection' => OAuth2Protocol::OAuth2PasswordlessConnectionEmail,
+            'send'       => OAuth2Protocol::OAuth2PasswordlessSendCode,
+            'email'      => $email,
+            'scope'      => 'openid',
+        ], $client)->getValue();
+        Bus::fake([AddUserAction::class, PublishUserCreated::class, PublishUserUpdated::class]);
+        return $code;
+    }
+
+    private function claim(string $email, string $code): OAuth2OTP
+    {
+        return OAuth2OTP::fromParams($email, OAuth2Protocol::OAuth2PasswordlessConnectionEmail, $code, 'openid');
+    }
+
+    private function assertCodeRedeemed(string $code): void
+    {
+        $this->assertNotNull(DB::table('oauth2_otp')->where('value', $code)->value('redeemed_at'), 'the code was not redeemed');
+    }
+}

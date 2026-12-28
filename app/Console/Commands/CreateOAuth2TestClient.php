@@ -15,6 +15,8 @@
 use App\Models\OAuth2\Factories\ClientFactory;
 use Auth\User;
 use Illuminate\Console\Command;
+use Illuminate\Support\Facades\App;
+use libs\utils\ITransactionService;
 use LaravelDoctrine\ORM\Facades\EntityManager;
 use Models\OAuth2\ApiScope;
 use Models\OAuth2\Client;
@@ -60,15 +62,19 @@ class CreateOAuth2TestClient extends Command
             // as soon as a real login reaches /accounts/user/consent.
             $owner = EntityManager::getRepository(User::class)->findOneBy(['email' => self::OWNER_EMAIL]);
             if (is_null($owner)) {
-                $owner = new User();
-                $owner->setEmail(self::OWNER_EMAIL);
-                $owner->verifyEmail();
-                $owner->setPassword('1Qaz2wsx!9');
-                $owner->setFirstName(self::OWNER_EMAIL);
-                $owner->setLastName(self::OWNER_EMAIL);
-                $owner->setIdentifier(self::OWNER_EMAIL);
-                EntityManager::persist($owner);
-                EntityManager::flush();
+                // in a transaction of the service: the welcome mail and the jobs of a new user are queued
+                // after its commit, which never comes for a flush made outside of it
+                $owner = App::make(ITransactionService::class)->transaction(function () {
+                    $owner = new User();
+                    $owner->setEmail(self::OWNER_EMAIL);
+                    $owner->verifyEmail();
+                    $owner->setPassword('1Qaz2wsx!9');
+                    $owner->setFirstName(self::OWNER_EMAIL);
+                    $owner->setLastName(self::OWNER_EMAIL);
+                    $owner->setIdentifier(self::OWNER_EMAIL);
+                    EntityManager::persist($owner);
+                    return $owner;
+                });
             }
 
             $client = ClientFactory::build([
