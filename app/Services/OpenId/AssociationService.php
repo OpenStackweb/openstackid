@@ -19,7 +19,7 @@ use OpenId\Models\IAssociation;
 use OpenId\Repositories\IOpenIdAssociationRepository;
 use OpenId\Services\IAssociationService;
 use Models\OpenId\OpenIdAssociation;
-use Utils\Db\ITransactionService;
+use libs\utils\ITransactionService;
 use Utils\Exceptions\UnacquiredLockException;
 use Utils\Services\ICacheService;
 use Utils\Services\ILockManagerService;

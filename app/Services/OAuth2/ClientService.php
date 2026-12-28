@@ -38,7 +38,7 @@ use OAuth2\Services\IApiScopeService;
 use OAuth2\Services\IClientCredentialGenerator;
 use OAuth2\Services\IClientService;
 use models\exceptions\ValidationException;
-use Utils\Db\ITransactionService;
+use libs\utils\ITransactionService;
 use models\exceptions\EntityNotFoundException;
 use Utils\Exceptions\UnacquiredLockException;
 use Utils\Http\HttpUtils;

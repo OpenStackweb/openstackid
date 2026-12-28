@@ -57,7 +57,7 @@ use OAuth2\Services\IUserConsentService;
 use OAuth2\Strategies\IOAuth2AuthenticationStrategy;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\LoggerInterface;
-use Utils\Db\ITransactionService;
+use libs\utils\ITransactionService;
 use utils\json_types\JsonValue;
 use utils\json_types\NumericDate;
 use utils\json_types\StringOrURI;

@@ -26,7 +26,7 @@ use Illuminate\Support\Facades\Session;
 use Mockery;
 use models\exceptions\ValidationException;
 use Tests\BrowserKitTestCase;
-use Utils\Db\ITransactionService;
+use libs\utils\ITransactionService;
 
 /**
  * Class RecoveryCodeServiceDisableTwoFactorTest

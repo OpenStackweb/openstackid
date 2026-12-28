@@ -21,7 +21,7 @@ use OAuth2\Exceptions\InvalidClientType;
 use OAuth2\Exceptions\RecipientKeyNotFoundException;
 use OAuth2\Models\IClient;
 use OAuth2\Services\IClientJWKSetReader;
-use Utils\Db\ITransactionService;
+use libs\utils\ITransactionService;
 
 /**
  * Class ClientEncryptionKeyFinder

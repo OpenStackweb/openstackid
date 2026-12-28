@@ -4,7 +4,7 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "e1676b1c5a5f010189796ecee38ec6bc",
+    "content-hash": "239f0969739e9b8fcf41218460b61c4c",
     "packages": [
         {
             "name": "aws/aws-crt-php",
@@ -796,16 +796,16 @@
         },
         {
             "name": "doctrine/dbal",
-            "version": "3.10.6",
+            "version": "3.10.7",
             "source": {
                 "type": "git",
                 "url": "https://github.com/doctrine/dbal.git",
-                "reference": "c95589d775a0b2e543467d40f8c3ecccf586f2b4"
+                "reference": "92156a662c2e177a1c9305711a0ef3ee94dcdd2c"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/doctrine/dbal/zipball/c95589d775a0b2e543467d40f8c3ecccf586f2b4",
-                "reference": "c95589d775a0b2e543467d40f8c3ecccf586f2b4",
+                "url": "https://api.github.com/repos/doctrine/dbal/zipball/92156a662c2e177a1c9305711a0ef3ee94dcdd2c",
+                "reference": "92156a662c2e177a1c9305711a0ef3ee94dcdd2c",
                 "shasum": ""
             },
             "require": {
@@ -824,11 +824,11 @@
                 "doctrine/coding-standard": "14.0.0",
                 "fig/log-test": "^1",
                 "jetbrains/phpstorm-stubs": "2023.1",
-                "phpstan/phpstan": "2.1.30",
+                "phpstan/phpstan": "2.3.4",
                 "phpstan/phpstan-strict-rules": "^2",
-                "phpunit/phpunit": "9.6.34",
-                "slevomat/coding-standard": "8.27.1",
-                "squizlabs/php_codesniffer": "4.0.1",
+                "phpunit/phpunit": "9.6.36",
+                "slevomat/coding-standard": "8.31.1",
+                "squizlabs/php_codesniffer": "4.0.4",
                 "symfony/cache": "^5.4|^6.0|^7.0|^8.0",
                 "symfony/console": "^4.4|^5.4|^6.0|^7.0|^8.0"
             },
@@ -890,7 +890,7 @@
             ],
             "support": {
                 "issues": "https://github.com/doctrine/dbal/issues",
-                "source": "https://github.com/doctrine/dbal/tree/3.10.6"
+                "source": "https://github.com/doctrine/dbal/tree/3.10.7"
             },
             "funding": [
                 {
@@ -906,7 +906,7 @@
                     "type": "tidelift"
                 }
             ],
-            "time": "2026-07-21T12:57:49+00:00"
+            "time": "2026-11-08T21:35:21+00:00"
         },
         {
             "name": "doctrine/deprecations",
@@ -1874,19 +1874,20 @@
         },
         {
             "name": "fntechgit/base-api-utils-lv",
-            "version": "v1.0.0-beta.3",
+            "version": "v1.0.0-beta.5",
             "source": {
                 "type": "git",
                 "url": "https://github.com/fntechgit/base-api-utils-lv.git",
-                "reference": "3b850e77a29b3f44aad009795cd8993a5a4c05b5"
+                "reference": "324e3cc3fa0380cdc346c0ca1ab622a4d80d5b62"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/fntechgit/base-api-utils-lv/zipball/3b850e77a29b3f44aad009795cd8993a5a4c05b5",
-                "reference": "3b850e77a29b3f44aad009795cd8993a5a4c05b5",
+                "url": "https://api.github.com/repos/fntechgit/base-api-utils-lv/zipball/324e3cc3fa0380cdc346c0ca1ab622a4d80d5b62",
+                "reference": "324e3cc3fa0380cdc346c0ca1ab622a4d80d5b62",
                 "shasum": ""
             },
             "require": {
+                "doctrine/dbal": "^3.0",
                 "doctrine/orm": "^3.3",
                 "ezyang/htmlpurifier": "^4.17",
                 "illuminate/http": "^12.0|^13.0",
@@ -1897,6 +1898,7 @@
             },
             "require-dev": {
                 "ext-pdo_sqlite": "*",
+                "mockery/mockery": "^1.6",
                 "orchestra/testbench": "^10.0|^11.0",
                 "phpunit/phpunit": "^11.5|^12.0",
                 "symfony/cache": "^7.0"
@@ -1914,12 +1916,12 @@
             "license": [
                 "Apache-2.0"
             ],
-            "description": "Shared API utilities (filters, ordering, pagination, model serializers, text/JSON/HTML helpers) for FN Laravel + Doctrine services",
+            "description": "Shared API utilities (filters, ordering, pagination, model serializers, transaction service, text/JSON/HTML helpers) for FN Laravel + Doctrine services",
             "support": {
                 "issues": "https://github.com/fntechgit/base-api-utils-lv/issues",
-                "source": "https://github.com/fntechgit/base-api-utils-lv/tree/v1.0.0-beta.3"
+                "source": "https://github.com/fntechgit/base-api-utils-lv/tree/v1.0.0-beta.5"
             },
-            "time": "2026-12-09T16:05:57+00:00"
+            "time": "2026-12-24T03:56:29+00:00"
         },
         {
             "name": "fruitcake/php-cors",

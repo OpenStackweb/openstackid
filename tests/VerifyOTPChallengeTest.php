@@ -26,7 +26,7 @@ use OAuth2\Services\ISecurityContextService;
 use OpenId\Services\IUserService;
 use PHPUnit\Framework\TestCase as PHPUnitTestCase;
 use Services\IUserActionService;
-use Utils\Db\ITransactionService;
+use libs\utils\ITransactionService;
 use Utils\Services\ICacheService;
 
 /**

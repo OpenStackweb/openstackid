@@ -24,7 +24,7 @@ use OAuth2\Exceptions\InvalidClientType;
 use OAuth2\Exceptions\ServerKeyNotFoundException;
 use OAuth2\Models\IClient;
 use OAuth2\Repositories\IServerPrivateKeyRepository ;
-use Utils\Db\ITransactionService;
+use libs\utils\ITransactionService;
 /**
  * Class ServerSigningKeyFinder
  * @package OAuth2\Heuristics

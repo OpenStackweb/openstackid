@@ -29,7 +29,7 @@ use App\Services\Auth\IUserService as IAuthUserService;
 use PHPUnit\Framework\TestCase as PHPUnitTestCase;
 use RuntimeException;
 use Services\IUserActionService;
-use Utils\Db\ITransactionService;
+use libs\utils\ITransactionService;
 use Utils\Services\ICacheService;
 
 /**

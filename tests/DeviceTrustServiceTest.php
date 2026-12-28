@@ -24,7 +24,7 @@ use DateInterval;
 use DateTimeZone;
 use Mockery;
 use models\exceptions\EntityNotFoundException;
-use Utils\Db\ITransactionService;
+use libs\utils\ITransactionService;
 
 /**
  * Class DeviceTrustServiceTest

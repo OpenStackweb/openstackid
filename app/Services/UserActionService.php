@@ -16,7 +16,7 @@ use Exception;
 use models\exceptions\EntityNotFoundException;
 use Models\UserAction;
 use Illuminate\Support\Facades\Log;
-use Utils\Db\ITransactionService;
+use libs\utils\ITransactionService;
 /**
  * Class UserActionService
  * @package Services

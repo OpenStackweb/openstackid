@@ -12,5 +12,5 @@ abstract class UtilsServiceCatalog {
     const ServerConfigurationService = \Utils\Services\IServerConfigurationService::class;
     const CacheService               = \Utils\Services\ICacheService::class;
     const BannedIpService            = \Utils\Services\IBannedIPService::class;
-    const TransactionService         = \Utils\Db\ITransactionService::class;
+    const TransactionService         = \libs\utils\ITransactionService::class;
 } 

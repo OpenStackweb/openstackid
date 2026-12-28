@@ -25,14 +25,14 @@ use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Session;
 use LaravelDoctrine\ORM\Facades\EntityManager;
-use Utils\Db\ITransactionService;
+use libs\utils\ITransactionService;
 
 /**
  * Work that UserService::update runs after the update transaction commits (the spam re-classification
  * drained by afterCommit, and the verification email behind UserEmailUpdated) opens transactions of its own.
- * A failure there is swallowed by design (the change is already committed), but DoctrineTransactionService
- * closes and resets the entity manager on any exception, leaving the $user and $acting_admin that update()
- * holds bound to the old manager. The 2FA step that follows must not run on those stale instances: it used to
+ * A failure there is swallowed by design (the change is already committed), but the transaction service
+ * clears the entity manager on any exception, leaving the $user and $acting_admin that update() holds
+ * detached. The 2FA step that follows must not run on those stale instances: it used to
  * persist the stale user as a new one (Duplicate entry on the identifier) or fail to find it.
  *
  * @package Tests
@@ -87,11 +87,11 @@ final class UserUpdatePostCommitFailureTest extends BrowserKitTestCase
     }
 
     /**
-     * @return void a transaction that fails: it closes and resets the entity manager, like any failure does
+     * @return void a transaction that fails: it clears the entity manager, like any failure does
      */
     private function failingTransaction(): void
     {
-        // the exception is re thrown after the manager was reset
+        // the exception is re thrown after the manager was cleared
         $this->app->make(ITransactionService::class)->transaction(function () {
             throw new \RuntimeException('injected failure');
         });

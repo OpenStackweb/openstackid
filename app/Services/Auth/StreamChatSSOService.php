@@ -22,7 +22,7 @@ use Illuminate\Support\Facades\Log;
 use models\exceptions\EntityNotFoundException;
 use models\exceptions\ValidationException;
 use OAuth2\IResourceServerContext;
-use Utils\Db\ITransactionService;
+use libs\utils\ITransactionService;
 use GetStream\StreamChat\Client as StreamChatClient;
 /**
  * Class StreamChatSSOService

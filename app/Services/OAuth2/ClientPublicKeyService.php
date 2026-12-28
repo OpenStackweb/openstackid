@@ -17,7 +17,7 @@ use Models\OAuth2\Client;
 use models\utils\IEntity;
 use OAuth2\Models\IAsymmetricKey;
 use OAuth2\Services\IClientPublicKeyService;
-use Utils\Db\ITransactionService;
+use libs\utils\ITransactionService;
 use OAuth2\Repositories\IClientPublicKeyRepository;
 use Models\OAuth2\ClientPublicKey;
 use OAuth2\Repositories\IClientRepository;

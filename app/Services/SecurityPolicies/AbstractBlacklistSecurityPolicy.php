@@ -16,7 +16,7 @@ use App\libs\Auth\Repositories\IBannedIPRepository;
 use Illuminate\Support\Facades\Auth;
 use Models\BannedIP;
 use Illuminate\Support\Facades\Log;
-use Utils\Db\ITransactionService;
+use libs\utils\ITransactionService;
 use Utils\Services\ICacheService;
 use Utils\Services\ILockManagerService;
 use Utils\Services\ISecurityPolicy;

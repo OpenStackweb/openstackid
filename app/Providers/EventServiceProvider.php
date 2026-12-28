@@ -28,7 +28,7 @@ use App\Mail\UserPasswordResetMail;
 use App\Services\Auth\IUserService;
 use Auth\Repositories\IUserRepository;
 use Auth\User;
-use Utils\Db\ITransactionService;
+use libs\utils\ITransactionService;
 use Illuminate\Database\Events\MigrationsEnded;
 use Illuminate\Database\Events\MigrationsStarted;
 use Illuminate\Foundation\Support\Providers\EventServiceProvider as ServiceProvider;

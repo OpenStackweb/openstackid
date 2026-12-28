@@ -14,7 +14,7 @@
 use models\utils\IEntity;
 use OAuth2\Services\IServerPrivateKeyService;
 use OAuth2\Repositories\IServerPrivateKeyRepository;
-use Utils\Db\ITransactionService;
+use libs\utils\ITransactionService;
 use Models\OAuth2\ServerPrivateKey;
 use DateTime;
 use phpseclib3\Crypt\RSA;

@@ -49,7 +49,7 @@ use OAuth2\IResourceServerContext;
 use OAuth2\Models\IClient;
 use OAuth2\Repositories\IClientRepository;
 use OpenId\Services\IUserService;
-use Utils\Db\ITransactionService;
+use libs\utils\ITransactionService;
 use Utils\IPHelper;
 use Utils\Services\ILogService;
 use Utils\Services\IServerConfigurationService;
@@ -486,11 +486,11 @@ final class UserService extends AbstractService implements IUserService
         }
 
         // The after commit work above (the drained spam re-classification and the verification email) runs
-        // transactions of its own, and DoctrineTransactionService closes and resets the entity manager on any
-        // exception, even a retryable one that succeeds on the retry. Their failures are swallowed, but $user and
-        // $acting_admin would stay bound to the old manager: the 2FA step below would then persist the stale user
-        // as a new one (or not find it) after the profile change is already committed. When the manager was not
-        // reset this returns the same managed instances.
+        // transactions of its own, and the transaction service clears the entity manager on any exception (it
+        // replaces it when it was closed, or on a retryable failure, even one that succeeds on the retry). Their
+        // failures are swallowed, but $user and $acting_admin would be left detached: the 2FA step below would
+        // then persist the stale user as a new one (or not find it) after the profile change is already committed.
+        // When the manager was neither cleared nor replaced this returns the same managed instances.
         $user = $this->repository->getById($user->getId());
         if (!is_null($acting_admin))
             $acting_admin = $this->repository->getById($acting_admin->getId());
@@ -504,7 +504,7 @@ final class UserService extends AbstractService implements IUserService
         }
 
         // after the update transaction: the recovery code service runs its own (it locks the
-        // users row and re-hydrates $user, and DoctrineTransactionService does not nest).
+        // users row and re-hydrates $user).
         // Every business rule that could refuse the change was checked inside the update
         // transaction above, so only an infrastructure failure gets here; the profile
         // changes are committed by then, so they are still published and audited.

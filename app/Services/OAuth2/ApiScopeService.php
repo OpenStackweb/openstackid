@@ -20,7 +20,7 @@ use models\utils\IEntity;
 use OAuth2\Repositories\IApiRepository;
 use OAuth2\Repositories\IApiScopeRepository;
 use OAuth2\Services\IApiScopeService;
-use Utils\Db\ITransactionService;
+use libs\utils\ITransactionService;
 use models\exceptions\EntityNotFoundException;
 /**
  * Class ApiScopeService

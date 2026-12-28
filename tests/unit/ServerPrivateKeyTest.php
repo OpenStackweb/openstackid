@@ -23,7 +23,7 @@ use OAuth2\Repositories\IServerPrivateKeyRepository;
 use phpseclib3\Crypt\PublicKeyLoader;
 use PHPUnit\Framework\TestCase;
 use Services\OAuth2\ServerPrivateKeyService;
-use Utils\Db\ITransactionService;
+use libs\utils\ITransactionService;
 use Validators\CustomValidator;
 
 /**

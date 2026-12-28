@@ -12,7 +12,7 @@
  * limitations under the License.
  **/
 
-use Utils\Db\ITransactionService;
+use libs\utils\ITransactionService;
 
 /**
  * Class DoctrineTransactionAfterCommitTest

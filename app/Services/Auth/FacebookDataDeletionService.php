@@ -23,7 +23,7 @@ use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\URL;
 use LaravelDoctrine\ORM\Facades\Registry;
 use models\utils\RandomGenerator;
-use Utils\Db\ITransactionService;
+use libs\utils\ITransactionService;
 
 /**
  * Class FacebookDataDeletionService

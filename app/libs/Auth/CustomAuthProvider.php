@@ -18,7 +18,7 @@ use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Contracts\Auth\UserProvider;
 use Illuminate\Support\Facades\Log;
 use OpenId\Services\IUserService;
-use Utils\Db\ITransactionService;
+use libs\utils\ITransactionService;
 use Utils\Services\ICheckPointService;
 use Auth\Exceptions\AuthenticationException;
 use Auth\Exceptions\AuthenticationInvalidPasswordAttemptException;

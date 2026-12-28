@@ -17,7 +17,7 @@ use Auth\User;
 use Exception;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Auth;
-use Utils\Db\ITransactionService;
+use libs\utils\ITransactionService;
 use Utils\Services\ICheckPointService;
 use Utils\Services\ISecurityPolicy;
 use Utils\IPHelper;
@@ -97,8 +97,8 @@ class CheckPointService implements ICheckPointService
                 $user_trail->setExceptionType($class_name);
                 $user_trail->setStackTrace($ex->getTraceAsString());
                 if(Auth::check()){
-                    // looked up again: a rolled back transaction replaces the entity
-                    // manager, and the user held by the guard belongs to the old one
+                    // looked up again: a rolled back transaction clears the entity
+                    // manager (or replaces it), and the user held by the guard is detached
                     $currentUser = $this->user_repository->getById(Auth::id());
                     if($currentUser instanceof User)
                         $user_trail->setUser($currentUser);

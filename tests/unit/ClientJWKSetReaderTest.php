@@ -44,7 +44,7 @@ use phpseclib3\Crypt\RSA;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\NullLogger;
 use Services\OAuth2\HttpIClientJWKSetReader;
-use Utils\Db\ITransactionService;
+use libs\utils\ITransactionService;
 use Utils\Services\ICacheService;
 use utils\json_types\StringOrURI;
 

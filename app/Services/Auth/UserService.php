@@ -42,7 +42,7 @@ use models\exceptions\ValidationException;
 use Models\OAuth2\OAuth2OTP;
 use models\utils\RandomGenerator;
 use OAuth2\Repositories\IClientRepository;
-use Utils\Db\ITransactionService;
+use libs\utils\ITransactionService;
 
 /**
  * Class UserService

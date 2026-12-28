@@ -14,7 +14,7 @@
 use App\Services\AbstractService;
 use models\exceptions\EntityNotFoundException;
 use models\utils\IEntity;
-use Utils\Db\ITransactionService;
+use libs\utils\ITransactionService;
 use OAuth2\Repositories\IAsymmetricKeyRepository;
 /**
  * Class AsymmetricKeyService

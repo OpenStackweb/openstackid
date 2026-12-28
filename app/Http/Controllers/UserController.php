@@ -920,7 +920,7 @@ final class UserController extends OpenIdController
                 );
             } catch (AuthenticationException $ex) {
                 Log::warning($ex);
-                // Re-fetch user: the tx wrapper closed/reset the EM on failure, detaching the entity.
+                // Re-fetch user: the transaction service clears the EM when the outermost transaction fails, detaching the entity.
                 $userId = $pending->getUserId();
                 $user = $this->auth_service->getUserById($userId) ?? $user;
                 // Best-effort: an audit-logging failure here must not turn a
@@ -1048,7 +1048,7 @@ final class UserController extends OpenIdController
                 $this->auth_service->verifyMFARecoveryCode($user, $strategy, $recovery_code);
             } catch (AuthenticationException $ex) {
                 Log::warning($ex);
-                // Re-fetch user: the tx wrapper closed/reset the EM on failure, detaching the entity.
+                // Re-fetch user: the transaction service clears the EM when the outermost transaction fails, detaching the entity.
                 $userId = $pending->getUserId();
                 $user = $this->auth_service->getUserById($userId) ?? $user;
                 // Best-effort: see verify2FA() for rationale.

@@ -32,7 +32,7 @@ use Illuminate\Contracts\Support\DeferrableProvider;
 use Illuminate\Support\ServiceProvider;
 use Services\SecurityPolicies\AuthorizationCodeRedeemPolicy;
 use Services\SecurityPolicies\OAuth2SecurityPolicy;
-use Utils\Db\ITransactionService;
+use libs\utils\ITransactionService;
 use Utils\Services\UtilsServiceCatalog;
 use Services\Utils\CheckPointService;
 use Illuminate\Support\Facades\App;

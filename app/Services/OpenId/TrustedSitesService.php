@@ -23,7 +23,7 @@ use OpenId\Repositories\IOpenIdTrustedSiteRepository;
 use OpenId\Exceptions\OpenIdInvalidRealmException;
 use OpenId\Helpers\OpenIdUriHelper;
 use OpenId\Services\ITrustedSitesService;
-use Utils\Db\ITransactionService;
+use libs\utils\ITransactionService;
 use Utils\Services\IAuthService;
 use Utils\Services\ILogService;
 /**

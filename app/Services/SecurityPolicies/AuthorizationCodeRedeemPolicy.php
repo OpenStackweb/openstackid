@@ -16,7 +16,7 @@ use App\libs\Auth\Repositories\IBannedIPRepository;
 use Illuminate\Support\Facades\Log;
 use Exception;
 use OAuth2\Exceptions\ReplayAttackAuthCodeException;
-use Utils\Db\ITransactionService;
+use libs\utils\ITransactionService;
 use Utils\Services\ICacheService;
 use Utils\Services\ILockManagerService;
 use Utils\Services\IServerConfigurationService;

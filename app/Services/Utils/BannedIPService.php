@@ -21,7 +21,7 @@ use Exception;
 use models\exceptions\EntityNotFoundException;
 use models\exceptions\ValidationException;
 use models\utils\IEntity;
-use Utils\Db\ITransactionService;
+use libs\utils\ITransactionService;
 use Utils\Services\IAuthService;
 use Utils\Services\IBannedIPService;
 use Utils\Services\ICacheService;
