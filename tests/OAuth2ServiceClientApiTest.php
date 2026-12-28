@@ -253,6 +253,19 @@ final class OAuth2ServiceClientApiTest extends OpenStackIDBaseTestCase
         $this->assertSame($before, $this->clientCount());
     }
 
+    public function testAnApplicationNameWithHtmlIsRejected(): void
+    {
+        $before = $this->clientCount();
+
+        // the name is shown to administrators, as on the locked clients page
+        foreach (['<script>alert(1)</script>', '<img src=x onerror=alert(1)>', ['sign-42']] as $app_name) {
+            $this->createClient($this->signPayload(['app_name' => $app_name]));
+            $this->assertResponseStatus(412);
+        }
+
+        $this->assertSame($before, $this->clientCount());
+    }
+
     public function testAMissingFieldIsRejected(): void
     {
         $payload = $this->signPayload();

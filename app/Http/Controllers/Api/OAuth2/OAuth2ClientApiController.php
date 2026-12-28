@@ -68,7 +68,7 @@ final class OAuth2ClientApiController extends OAuth2ProtectedController
                 description: 'The calling client already created a client with this key; that client is returned unchanged',
                 content: new OA\JsonContent(ref: '#/components/schemas/ServiceClient')
             ),
-            new OA\Response(response: HttpResponse::HTTP_BAD_REQUEST, description: 'The body is not JSON'),
+            new OA\Response(response: HttpResponse::HTTP_BAD_REQUEST, description: 'The content type is not JSON'),
             new OA\Response(response: HttpResponse::HTTP_UNAUTHORIZED, description: 'Unauthorized'),
             new OA\Response(response: HttpResponse::HTTP_FORBIDDEN, description: 'Forbidden - only service accounts holding oauth2-clients/write are allowed'),
             new OA\Response(response: HttpResponse::HTTP_PRECONDITION_FAILED, description: 'Validation failed: missing field, scope not allowed for the calling client, invalid or weak key, key already in use, or app name taken'),
@@ -83,7 +83,8 @@ final class OAuth2ClientApiController extends OAuth2ProtectedController
 
             $payload = Request::json()->all();
             $validation = Validator::make($payload, [
-                'app_name'       => 'required|string|max:255',
+                // freetext, as the console: administrators' pages show the name unescaped
+                'app_name'       => 'bail|required|string|freetext|max:255',
                 // bail: the key rules expect a string, and a value of another type would reach them
                 'public_key_pem' => 'bail|required|string|public_key_pem|public_key_pem_length',
                 'alg'            => 'sometimes|string|in:' . implode(',', OAuth2Protocol::$supported_signing_algorithms_rsa),
@@ -131,7 +132,7 @@ final class OAuth2ClientApiController extends OAuth2ProtectedController
             new OA\Response(response: HttpResponse::HTTP_UNAUTHORIZED, description: 'Unauthorized'),
             new OA\Response(response: HttpResponse::HTTP_FORBIDDEN, description: 'Forbidden - only service accounts holding oauth2-clients/write are allowed'),
             new OA\Response(response: HttpResponse::HTTP_NOT_FOUND, description: 'No client with that id exists'),
-            new OA\Response(response: HttpResponse::HTTP_PRECONDITION_FAILED, description: 'The client exists but was not created by the calling client; it is kept'),
+            new OA\Response(response: HttpResponse::HTTP_PRECONDITION_FAILED, description: 'The client exists but was not created by the calling client, or the calling client is inactive or locked; it is kept'),
             new OA\Response(response: HttpResponse::HTTP_INTERNAL_SERVER_ERROR, description: 'Server error'),
         ]
     )]

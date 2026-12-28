@@ -185,6 +185,15 @@ final class ServiceClientRegistrationServiceTest extends OpenStackIDBaseTestCase
         $this->assertSame('PS256', $key->getAlgName());
     }
 
+    public function testRegisterKeepsAKidAndAnApplicationNameOfZero(): void
+    {
+        $result = $this->service->register(self::CallerClientId, $this->payload('sign_a', ['app_name' => '0', 'kid' => '0']));
+
+        $client = $this->findClient($result->getClient()->getClientId());
+        $this->assertSame('0', $client->getApplicationName());
+        $this->assertSame('0', $client->getPublicKeys()[0]->getKeyId());
+    }
+
     public function testRegisterRejectsACallerWithoutAnAllowedList(): void
     {
         Config::set('oauth2.service_clients.allowed_scopes', []);
@@ -477,6 +486,26 @@ final class ServiceClientRegistrationServiceTest extends OpenStackIDBaseTestCase
         // what ON DELETE SET NULL leaves when the creating client is deleted
         DB::table('oauth2_client')->where('client_id', $client_id)->update(['created_by_client_id' => null]);
         EntityManager::clear();
+
+        $this->assertRevokeRefused(self::CallerClientId, $client_id, ValidationException::class);
+        $this->assertNotNull($this->findClient($client_id));
+    }
+
+    public function testRevokeByAnInactiveCallerIsRefusedAndKeepsTheClient(): void
+    {
+        $client_id = $this->service->register(self::CallerClientId, $this->payload())->getClient()->getClientId();
+        $this->caller()->setActive(false);
+        EntityManager::flush();
+
+        $this->assertRevokeRefused(self::CallerClientId, $client_id, ValidationException::class);
+        $this->assertNotNull($this->findClient($client_id));
+    }
+
+    public function testRevokeByALockedCallerIsRefusedAndKeepsTheClient(): void
+    {
+        $client_id = $this->service->register(self::CallerClientId, $this->payload())->getClient()->getClientId();
+        $this->caller()->setLocked(true);
+        EntityManager::flush();
 
         $this->assertRevokeRefused(self::CallerClientId, $client_id, ValidationException::class);
         $this->assertNotNull($this->findClient($client_id));

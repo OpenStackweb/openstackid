@@ -86,11 +86,12 @@ final class ServiceClientRegistrationService extends AbstractService implements 
         $alg      = trim((string)($payload['alg'] ?? JSONWebSignatureAndEncryptionAlgorithms::RS256));
         $kid      = trim((string)($payload['kid'] ?? ''));
 
-        if (empty($app_name))
+        // compared with '' and not empty(): "0" is a valid name and kid
+        if ($app_name === '')
             throw new ValidationException('app_name is required.');
         if (!in_array($alg, OAuth2Protocol::$supported_signing_algorithms_rsa, true))
             throw new ValidationException(sprintf('alg %s is not supported.', $alg));
-        if (empty($kid))
+        if ($kid === '')
             $kid = $app_name;
         $requested_scopes = $payload['scopes'] ?? null;
         $fingerprint      = hash('sha256', $pem);
@@ -204,7 +205,10 @@ final class ServiceClientRegistrationService extends AbstractService implements 
             throw new EntityNotFoundException(sprintf('client %s not found.', $client_id));
 
         $caller = $this->client_repository->getClientById($caller_client_id);
-        if (is_null($caller) || !$client->wasCreatedBy($caller))
+        // a token issued before the caller was deactivated or locked still reaches this point
+        if (is_null($caller) || !$caller->isActive() || $caller->isLocked())
+            throw new ValidationException('the calling client is not allowed to delete clients.');
+        if (!$client->wasCreatedBy($caller))
             throw new ValidationException(sprintf('client %s was not created by the calling client.', $client_id));
 
         // dispatches oauth2.client.delete, which revokes the client's tokens
