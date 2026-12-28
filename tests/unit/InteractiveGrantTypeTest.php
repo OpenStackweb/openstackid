@@ -26,6 +26,7 @@ use jwk\impl\OctetSequenceJWKSpecification;
 use jwk\impl\RSAJWKFactory;
 use jwk\impl\RSAJWKPEMPrivateKeySpecification;
 use jwk\JSONWebKeyPublicKeyUseValues;
+use jwk\JSONWebKeyTypes;
 use jws\impl\specs\JWS_ParamsSpecification;
 use jws\JWSFactory;
 use jwt\impl\JWTClaimSet;
@@ -846,14 +847,6 @@ class InteractiveGrantTypeTest extends TestCase
     {
         $alg = JSONWebSignatureAndEncryptionAlgorithms::RS256;
 
-        $key_pair = openssl_pkey_new(['private_key_bits' => 2048, 'private_key_type' => OPENSSL_KEYTYPE_RSA]);
-        openssl_pkey_export($key_pair, $pem);
-
-        $server_jwk = RSAJWKFactory::build(
-            new RSAJWKPEMPrivateKeySpecification($pem, RSAJWKPEMPrivateKeySpecification::WithoutPassword, $alg)
-        );
-        $server_jwk->setKeyUse(JSONWebKeyPublicKeyUseValues::Signature)->setId('server-sig-key');
-
         $client = $this->setupValidClient();
         $client->shouldReceive('getIdTokenResponseInfo')
             ->andReturn(new JWTResponseInfo(DigitalSignatures_MACs_Registry::getInstance()->get($alg)));
@@ -864,14 +857,28 @@ class InteractiveGrantTypeTest extends TestCase
             ->andReturn(null);
         $this->jwk_set_reader_service->shouldReceive('read')->with($client)->andReturn(null);
 
-        // ServerSigningKeyFinder resolves ITransactionService through the App facade.
-        $app = Facade::getFacadeApplication();
-        $app->instance('app', $app);
-        $tx_service = Mockery::mock(ITransactionService::class);
-        $tx_service->shouldReceive('transaction')->andReturnUsing(function (callable $callback) {
-            return $callback();
-        });
-        $app->instance(ITransactionService::class, $tx_service);
+        return [$this->setupServerSigningKey(), $alg];
+    }
+
+    /**
+     * An active RS256 signing key of this IDP. With a kid, ServerSigningKeyFinder finds it by that kid;
+     * without one (a hint whose header has no kid), as the active signing key for RS256.
+     */
+    private function setupServerSigningKey(?string $kid = 'server-sig-key'): IJWK
+    {
+        $alg = JSONWebSignatureAndEncryptionAlgorithms::RS256;
+
+        $key_pair = openssl_pkey_new(['private_key_bits' => 2048, 'private_key_type' => OPENSSL_KEYTYPE_RSA]);
+        openssl_pkey_export($key_pair, $pem);
+
+        $server_jwk = RSAJWKFactory::build(
+            new RSAJWKPEMPrivateKeySpecification($pem, RSAJWKPEMPrivateKeySpecification::WithoutPassword, $alg)
+        );
+        $server_jwk->setKeyUse(JSONWebKeyPublicKeyUseValues::Signature);
+        if (!is_null($kid))
+            $server_jwk->setId($kid);
+
+        $this->setupTransactionService();
 
         $server_key_alg = Mockery::mock();
         $server_key_alg->shouldReceive('getName')->andReturn($alg);
@@ -880,11 +887,192 @@ class InteractiveGrantTypeTest extends TestCase
         $server_key->shouldReceive('getAlg')->andReturn($server_key_alg);
         $server_key->shouldReceive('toJWK')->andReturn($server_jwk);
         $server_key->shouldReceive('markAsUsed')->andReturnNull();
-        $this->server_private_key_repository->shouldReceive('getByKeyIdentifier')
-            ->with('server-sig-key')
-            ->andReturn($server_key);
+        if (!is_null($kid)) {
+            $this->server_private_key_repository->shouldReceive('getByKeyIdentifier')
+                ->with($kid)
+                ->andReturn($server_key);
+        } else {
+            $this->server_private_key_repository->shouldReceive('getActiveByCriteria')
+                ->with(JSONWebKeyTypes::RSA, JSONWebKeyPublicKeyUseValues::Signature, $alg)
+                ->andReturn($server_key);
+        }
 
-        return [$server_jwk, $alg];
+        return $server_jwk;
+    }
+
+    /**
+     * ServerSigningKeyFinder resolves ITransactionService through the App facade.
+     */
+    private function setupTransactionService(): void
+    {
+        $app = Facade::getFacadeApplication();
+        $app->instance('app', $app);
+        $tx_service = Mockery::mock(ITransactionService::class);
+        $tx_service->shouldReceive('transaction')->andReturnUsing(function (callable $callback) {
+            return $callback();
+        });
+        $app->instance(ITransactionService::class, $tx_service);
+    }
+
+    // -----------------------------------------------------------------------
+    // Which key verifies the hint (PR #159). The client's key is tried only for
+    // the algorithm the client is registered with. Any other algorithm, or a
+    // client registered with none, goes to this IDP's signing keys, and an HS*
+    // hint is refused there, because only the client secret can have signed it.
+    // -----------------------------------------------------------------------
+
+    /**
+     * A client that never set id_token_signed_response_alg (DB default 'none', so
+     * getSigningAlgorithm() is null) gets a hint this IDP signed for another client.
+     * That null used to reach ClientSigningKeyFinder::find(), which does not take
+     * one: a TypeError, so /oauth2/auth answered 500.
+     */
+    public function testServerSignedHintForAClientWithoutSigningAlgorithmIsVerifiedWithTheServerKey(): void
+    {
+        $client = $this->setupValidClient();
+        $client->shouldReceive('getIdTokenResponseInfo')->andReturn(new JWTResponseInfo(null));
+        $client->shouldNotReceive('getCurrentPublicKeyByUse');
+        $this->jwk_set_reader_service->shouldNotReceive('read');
+
+        $server_jwk = $this->setupServerSigningKey();
+        $hint = $this->signHint(
+            $server_jwk,
+            JSONWebSignatureAndEncryptionAlgorithms::RS256,
+            $this->buildHintClaimSet('999', 'jti-client-without-alg')
+        );
+
+        $this->setupSecurityContext();
+        $this->allowCleanupCalls();
+        $login_redirect = $this->expectHintReloadFailureEndsAtLogin();
+
+        $this->auth_service->shouldReceive('reloadSession')
+            ->once()
+            ->withArgs(function (SessionReloadHint $hint) {
+                return $hint->getJti() === 'jti-client-without-alg' && $hint->allowsSubFallback();
+            })
+            ->andThrow(new ReloadSessionException('user not found!'));
+
+        $result = $this->grant_type->publicHandle($this->buildOIDCRequest([
+            OAuth2Protocol::OAuth2Protocol_IDTokenHint => $hint,
+        ]));
+
+        $this->assertEquals($login_redirect, $result);
+    }
+
+    /**
+     * The client signs its own id_tokens with HS512 (its secret) and gets an RS256 hint
+     * this IDP signed for another client. The client secret must not be tried for an
+     * RS256 signature: the server key verifies it, and the sub-based fallback applies.
+     */
+    public function testServerSignedHintWithAnotherAlgorithmThanTheClientIsVerifiedWithTheServerKey(): void
+    {
+        $this->setupClientSecretSignedClient();
+
+        $server_jwk = $this->setupServerSigningKey();
+        $hint = $this->signHint(
+            $server_jwk,
+            JSONWebSignatureAndEncryptionAlgorithms::RS256,
+            $this->buildHintClaimSet('999', 'jti-cross-alg')
+        );
+
+        $this->setupSecurityContext();
+        $this->allowCleanupCalls();
+        $login_redirect = $this->expectHintReloadFailureEndsAtLogin();
+
+        $this->auth_service->shouldReceive('reloadSession')
+            ->once()
+            ->withArgs(function (SessionReloadHint $hint) {
+                return $hint->getJti() === 'jti-cross-alg' && $hint->allowsSubFallback();
+            })
+            ->andThrow(new ReloadSessionException('user not found!'));
+
+        $result = $this->grant_type->publicHandle($this->buildOIDCRequest([
+            OAuth2Protocol::OAuth2Protocol_IDTokenHint => $hint,
+        ]));
+
+        $this->assertEquals($login_redirect, $result);
+    }
+
+    /**
+     * A hint signed by this IDP without a kid in its header is verified with the
+     * active RS256 signing key, instead of failing on the missing kid.
+     */
+    public function testServerSignedHintWithoutKidIsVerifiedWithTheActiveServerKey(): void
+    {
+        $client = $this->setupValidClient();
+        $client->shouldReceive('getIdTokenResponseInfo')->andReturn(new JWTResponseInfo(null));
+
+        $server_jwk = $this->setupServerSigningKey(null);
+        $hint = $this->signHint(
+            $server_jwk,
+            JSONWebSignatureAndEncryptionAlgorithms::RS256,
+            $this->buildHintClaimSet('999', 'jti-without-kid')
+        );
+
+        $this->setupSecurityContext();
+        $this->allowCleanupCalls();
+        $login_redirect = $this->expectHintReloadFailureEndsAtLogin();
+
+        $this->auth_service->shouldReceive('reloadSession')
+            ->once()
+            ->withArgs(function (SessionReloadHint $hint) {
+                return $hint->getJti() === 'jti-without-kid' && $hint->allowsSubFallback();
+            })
+            ->andThrow(new ReloadSessionException('user not found!'));
+
+        $result = $this->grant_type->publicHandle($this->buildOIDCRequest([
+            OAuth2Protocol::OAuth2Protocol_IDTokenHint => $hint,
+        ]));
+
+        $this->assertEquals($login_redirect, $result);
+    }
+
+    public static function clientsNotRegisteredForHS256(): array
+    {
+        return [
+            'no signing algorithm' => [null],
+            'RS256' => [JSONWebSignatureAndEncryptionAlgorithms::RS256],
+        ];
+    }
+
+    /**
+     * A confidential client registered with no signing algorithm, or with RS256, signs a hint
+     * with its own secret (HS256) and puts any sub in it. Only the client secret can have
+     * signed it, so it is not an IDP-issued hint: it is refused before reloadSession(), and
+     * never reaches the sub-based fallback (the bypass closed in PR #158).
+     */
+    #[\PHPUnit\Framework\Attributes\DataProvider('clientsNotRegisteredForHS256')]
+    public function testHintSignedWithTheClientSecretIsRefusedWhenTheClientIsNotRegisteredForThatAlgorithm(?string $client_alg): void
+    {
+        $secret = 'ITc/6Y5N7kOtGKhgITc/6Y5N7kOtGKhgITc/6Y5N7kOtGKhgITc/6Y5N7kOtGKhg';
+        $alg    = JSONWebSignatureAndEncryptionAlgorithms::HS256;
+
+        $client = $this->setupValidClient();
+        $client->shouldReceive('getIdTokenResponseInfo')->andReturn(new JWTResponseInfo(
+            is_null($client_alg) ? null : DigitalSignatures_MACs_Registry::getInstance()->get($client_alg)
+        ));
+        $client->shouldReceive('getClientType')->andReturn(IClient::ClientType_Confidential);
+        $client->shouldReceive('getClientSecret')->andReturn($secret);
+        $client->shouldReceive('getCurrentPublicKeyByUse')->andReturn(null);
+        $this->jwk_set_reader_service->shouldReceive('read')->andReturn(null);
+        // ServerSigningKeyFinder can run, so the refusal comes from the HS* check and not
+        // from a lookup that could not start: given an HS* algorithm the finder would build
+        // the key from this client secret, and the hint would verify.
+        $this->setupTransactionService();
+
+        $jwk = OctetSequenceJWKFactory::build(new OctetSequenceJWKSpecification($secret, $alg));
+        $jwk->setKeyUse(JSONWebKeyPublicKeyUseValues::Signature)->setId('shared_secret');
+        $hint = $this->signHint($jwk, $alg, $this->buildHintClaimSet('999', 'jti-client-secret-forged'));
+
+        $this->setupSecurityContext();
+        $this->allowCleanupCalls();
+        $login_redirect = $this->expectHintRejectedBeforeReload();
+
+        $result = $this->grant_type->publicHandle($this->buildOIDCRequest([
+            OAuth2Protocol::OAuth2Protocol_IDTokenHint => $hint,
+        ]));
+
+        $this->assertEquals($login_redirect, $result);
     }
 
     // -----------------------------------------------------------------------

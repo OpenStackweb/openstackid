@@ -2957,7 +2957,8 @@ final class OIDCProtocolTestCase extends OpenStackIDBaseTestCase
 
         $this->assertTrue(array_key_exists('error_description', $output));
         $this->assertTrue(!empty($output['error_description']));
-        $this->assertTrue($output['error_description'] == 'original kid public_key_2 - current kid shared_secret');
+        // RS512 is not the client's HS512, so the hint is checked against the IDP's key, not the client secret
+        $this->assertSame('original kid public_key_2 - current kid server_key_sig', $output['error_description']);
     }
 
     public function testHybridFlowCodeAccessToken()
