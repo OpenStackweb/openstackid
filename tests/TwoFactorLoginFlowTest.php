@@ -56,6 +56,7 @@ use Laravel\Socialite\Contracts\Provider as SocialiteProviderContract;
 use Laravel\Socialite\Facades\Socialite;
 use Mockery;
 use Tests\Concerns\RememberedAccountsCookie;
+use Tests\Concerns\InjectsDeadlock;
 
 /**
  * Integration tests for the MFA-gated password login flow wired into UserController.
@@ -65,6 +66,7 @@ use Tests\Concerns\RememberedAccountsCookie;
 final class TwoFactorLoginFlowTest extends OpenStackIDBaseTestCase
 {
     use RememberedAccountsCookie;
+    use InjectsDeadlock;
 
     // Seeded super-admin (member of an enforced 2FA group, email verified, email_otp).
     private const ADMIN_EMAIL    = 'sebastian@tipit.net';
@@ -432,7 +434,7 @@ final class TwoFactorLoginFlowTest extends OpenStackIDBaseTestCase
     {
         $client = EntityManager::getRepository(Client::class)->findAll()[0];
 
-        $state = $this->deadlockOnceOnTheNextCodeInsert();
+        $state = $this->deadlockOnceOnInsertOf(OAuth2OTP::class);
 
         $code = App::make(ITokenService::class)->createOTPFromPayload([
             'connection' => OAuth2Protocol::OAuth2PasswordlessConnectionEmail,
@@ -450,7 +452,7 @@ final class TwoFactorLoginFlowTest extends OpenStackIDBaseTestCase
         $client = EntityManager::getRepository(Client::class)->findAll()[0];
         $admin = $this->user(self::ADMIN_EMAIL);
         $before = DB::table('oauth2_otp')->count();
-        $state = $this->deadlockOnceOnTheNextCodeInsert();
+        $state = $this->deadlockOnceOnInsertOf(OAuth2OTP::class);
 
         // the sign-in path: the code is created in a transaction nested in the one of issueMFAChallenge()
         App::make(IAuthService::class)->issueMFAChallenge(
@@ -461,43 +463,6 @@ final class TwoFactorLoginFlowTest extends OpenStackIDBaseTestCase
 
         $this->assertTrue($state->raised, 'the deadlock was not injected');
         $this->assertSame($before + 1, DB::table('oauth2_otp')->count(), 'the challenge was issued but its code was never stored');
-    }
-
-    /**
-     * A deadlock, once, on the flush that stores the next code: the outermost transaction runs again.
-     */
-    private function deadlockOnceOnTheNextCodeInsert(): \stdClass
-    {
-        $state = new \stdClass();
-        $state->raised = false;
-        \LaravelDoctrine\ORM\Facades\Registry::getManager('model')->getEventManager()->addEventListener(
-            \Doctrine\ORM\Events::onFlush,
-            new class($state) {
-                public function __construct(private object $state)
-                {
-                }
-
-                public function onFlush(\Doctrine\ORM\Event\OnFlushEventArgs $args): void
-                {
-                    if ($this->state->raised) return;
-                    foreach ($args->getObjectManager()->getUnitOfWork()->getScheduledEntityInsertions() as $entity) {
-                        if (!$entity instanceof OAuth2OTP) continue;
-                        $this->state->raised = true;
-                        throw new \Doctrine\DBAL\Exception\DeadlockException(
-                            new class('Deadlock found when trying to get lock; try restarting transaction', 1213) extends \Exception implements \Doctrine\DBAL\Driver\Exception {
-                                public function getSQLState(): ?string
-                                {
-                                    return '40001';
-                                }
-                            },
-                            null
-                        );
-                    }
-                }
-            }
-        );
-
-        return $state;
     }
 
     public function testA2FACodeIssuedToAClientIsFoundWithNoClient(): void

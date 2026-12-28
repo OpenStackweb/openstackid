@@ -184,6 +184,7 @@ final class AuthService extends AbstractService implements IAuthService
         // TX-A: it must not throw, that would roll the count back.
         $otp = $this->tx_service->transaction(function () use ($otp_value, $otp_conn, $user_name, $client, &$counted) {
 
+            $counted = false;
             $otp = $this->otp_repository->getNotRedeemedByValueUserNameConnectionAndPurpose(
                 $otp_value,
                 $user_name,
@@ -376,14 +377,38 @@ final class AuthService extends AbstractService implements IAuthService
         );
 
         // TX-C: resolve or create user, finalize, login
-        return $this->tx_service->transaction(function () use ($otp, $client, $remember) {
+        $otp_id = $otp->getId();
+
+        [$otp, $user] = $this->tx_service->transaction(function () use ($otp_id, $client) {
+            $otp = $this->loadOTP($otp_id);
             $user = $this->resolveOTPUser($otp);
             $this->finalizeRedemption($otp, $user, $client);
-            Auth::login($user, $remember);
-            $this->registerPrincipal($user);
-            Log::debug(sprintf("AuthService::loginWithOTP user %s logged in.", $user->getId()));
-            return $otp;
+            return [$otp, $user];
         });
+
+        // the session is not part of the transaction: the user is signed in once the code is
+        // redeemed, with the instance the current EntityManager manages
+        $user = $this->user_repository->getById($user->getId());
+        Auth::login($user, $remember);
+        $this->registerPrincipal($user);
+        Log::debug(sprintf("AuthService::loginWithOTP user %s logged in.", $user->getId()));
+
+        return $otp;
+    }
+
+    /**
+     * Loads again a code validated by a former transaction: one that is retried runs on a new
+     * EntityManager, which does not know the instance read before it.
+     * @param int $otp_id
+     * @return OAuth2OTP
+     * @throws AuthenticationException
+     */
+    private function loadOTP(int $otp_id): OAuth2OTP
+    {
+        $otp = $this->otp_repository->getById($otp_id);
+        if (!$otp instanceof OAuth2OTP)
+            throw new AuthenticationException("Non existent single-use code.");
+        return $otp;
     }
 
     /**
@@ -461,9 +486,12 @@ final class AuthService extends AbstractService implements IAuthService
             $client
         );
 
-        // TX-C: resolve OTP's user, enforce session-user binding, then finalize.
-        return $this->tx_service->transaction(function () use ($otp, $sessionUser, $client) {
+        $otp_id = $otp->getId();
 
+        // TX-C: resolve OTP's user, enforce session-user binding, then finalize.
+        return $this->tx_service->transaction(function () use ($otp_id, $sessionUser, $client) {
+
+            $otp = $this->loadOTP($otp_id);
             $user = $this->getUserByUsername($otp->getUserName());
 
             if (is_null($user) || !$user->canLogin()) {
