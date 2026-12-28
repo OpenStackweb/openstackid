@@ -82,12 +82,14 @@ final class OAuth2AccessTokenResponseFactory
 
                 if (in_array(OAuth2Protocol::OAuth2Protocol_ResponseType_IdToken, $response_type)) {
 
-                    $id_token = $token_service->createIdToken
-                    (
-                        $auth_code->getClientId(),
-                        $access_token,
-                        $auth_code->getNonce()
-                    );
+                    $id_token = is_null($access_token)
+                        ? $token_service->createIdTokenFromAuthorizationCode($auth_code)
+                        : $token_service->createIdToken
+                        (
+                            $auth_code->getClientId(),
+                            $access_token,
+                            $auth_code->getNonce()
+                        );
                 }
 
                 if (is_null($id_token) && is_null($access_token)) throw new InvalidOAuth2Request;

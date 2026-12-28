@@ -42,6 +42,7 @@ final class UserSessionsInvalidationTest extends TestCase
         parent::setUp();
         $container = new Container();
         $container->instance('config', new Repository(['session' => ['lifetime' => 120]]));
+        $container->instance('events', new \Illuminate\Events\Dispatcher($container));
         Container::setInstance($container);
         Facade::clearResolvedInstances();
         Facade::setFacadeApplication($container);
@@ -110,6 +111,18 @@ final class UserSessionsInvalidationTest extends TestCase
     // -------------------------------------------------------------------------
     // the instants of the lock: never go back
     // -------------------------------------------------------------------------
+
+    public function testADeactivationAlwaysMovesTheEpochForwardWhateverTheClockDoes(): void
+    {
+        // a previous lock stamped by a node whose clock is ahead of this one
+        $future = intval(microtime(true) * 1000000) + 3600 * 1000000;
+        $user = $this->userLockedAt($future);
+        (new ReflectionProperty(User::class, 'active'))->setValue($user, true);
+
+        $user->deActivate();
+
+        $this->assertTrue(UserSessionsInvalidation::isInvalidated($user, $future), 'the sessions of the previous epoch are over');
+    }
 
     public function testTheInstantOfTheTokensRevocationNeverGoesBack(): void
     {

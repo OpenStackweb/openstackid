@@ -1934,8 +1934,9 @@ SQL;
             // IdP while the account is still locked)
             $this->remember_token = null;
             // and so does a web session opened before it: the instant is taken here, in the transaction of the
-            // lock, not after it commits
-            $this->sessions_invalid_before = self::nowInMicroseconds($this->sessions_invalid_before);
+            // lock, not after it commits. The sessions compare it by equality, so it has to change on every
+            // lock, even if this clock is behind the one that wrote the previous value
+            $this->sessions_invalid_before = self::nowInMicroseconds(intval($this->sessions_invalid_before) + 1);
             Event::dispatch(new UserSpamStateUpdated(
                     $this->getId()
                 )

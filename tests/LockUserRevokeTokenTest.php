@@ -35,7 +35,9 @@ use LaravelDoctrine\ORM\Facades\EntityManager;
 use Models\OpenId\OpenIdTrustedSite;
 use OpenId\OpenIdProtocol;
 use OAuth2\OAuth2Protocol;
+use OAuth2\Services\IPrincipalService;
 use OAuth2\Services\ITokenService;
+use OAuth2\Services\OAuth2ServiceCatalog;
 use OpenId\Services\IUserService;
 use Services\SecurityPolicies\LockUserCounterMeasure;
 use Tests\Traits\OAuth2CodeFlow;
@@ -517,6 +519,74 @@ final class LockUserRevokeTokenTest extends OpenStackIDBaseTestCase
         $content = json_decode($response->getContent());
         $this->assertEquals(OAuth2Protocol::OAuth2Protocol_Error_InvalidGrant, $content->error);
         $this->assertStringNotContainsString($code, $content->error_description);
+    }
+
+    /**
+     * Lets an admin lock and unlock the user in the middle of a code exchange: after the grant checked the code
+     * against the lock, and before anything is issued. Call it before the first request (the controller keeps
+     * the services it was built with) and run the returned closure right before the exchange.
+     * @return \Closure
+     */
+    private function lockAndUnlockInTheMiddleOfAnExchange(): \Closure
+    {
+        $real = app(OAuth2ServiceCatalog::PrincipalService);
+        $armed = false;
+        $principal_service = Mockery::mock(IPrincipalService::class);
+        foreach (['get', 'save', 'registerRecalled', 'clear'] as $method)
+            $principal_service->shouldReceive($method)->andReturnUsing(fn(...$args) => $real->$method(...$args));
+        $principal_service->shouldReceive('register')->andReturnUsing(function ($user_id, $auth_time) use ($real, &$armed) {
+            if ($armed) {
+                $armed = false;
+                $user_service = app(IUserService::class);
+                $user_service->lockUserAndRevokeTokens($this->user->getId());
+                $user_service->unlockUser($this->user->getId());
+            }
+            return $real->register($user_id, $auth_time);
+        });
+        app()->instance(OAuth2ServiceCatalog::PrincipalService, $principal_service);
+
+        return function () use (&$armed) {
+            $armed = true;
+        };
+    }
+
+    /**
+     * The grant checks the code without a lock on the owner: the issuance has to check it again under the row
+     * lock, or a lock and unlock in between would give tokens that the revocation job does not reach.
+     */
+    public function testAuthorizationCodeIsCheckedAgainUnderTheOwnerLockWhenTokensAreIssued(): void
+    {
+        $lockInTheMiddle = $this->lockAndUnlockInTheMiddleOfAnExchange();
+        $code = $this->issueCode();
+        $this->asClientOnly();
+        $lockInTheMiddle();
+
+        $response = $this->exchangeCode($code);
+
+        $this->assertResponseStatus(400);
+        $content = json_decode($response->getContent());
+        $this->assertEquals(OAuth2Protocol::OAuth2Protocol_Error_InvalidGrant, $content->error);
+        $this->assertStringContainsString('lock', $content->error_description);
+        $this->assertStringNotContainsString($code, $content->error_description);
+    }
+
+    /**
+     * The same for the exchange that issues an id_token and no access token.
+     */
+    public function testHybridCodeIsCheckedAgainUnderTheOwnerLockWhenTheIdTokenIsIssued(): void
+    {
+        $lockInTheMiddle = $this->lockAndUnlockInTheMiddleOfAnExchange();
+        $this->be($this->user, 'web');
+        $code = $this->issueHybridCode();
+        $this->asClientOnly();
+        $lockInTheMiddle();
+
+        $response = $this->exchangeCode($code);
+
+        $this->assertResponseStatus(400);
+        $content = json_decode($response->getContent());
+        $this->assertEquals(OAuth2Protocol::OAuth2Protocol_Error_InvalidGrant, $content->error);
+        $this->assertObjectNotHasProperty('id_token', $content);
     }
 
     /**

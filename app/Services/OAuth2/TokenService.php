@@ -379,6 +379,26 @@ final class TokenService extends AbstractService implements ITokenService
         return $owner;
     }
 
+    /**
+     * The grant checks the code before the owner is locked, and a lock followed by an unlock can commit in
+     * between: what would be issued then is newer than the cutoff of the revocation job, so the job would leave
+     * it alone. Call it with the owner returned by lockActiveOwner(), in the transaction of the issuance.
+     * @param User|null $owner
+     * @param AuthorizationCode $auth_code
+     * @return void
+     * @throws InvalidGrantTypeException
+     */
+    private function checkAuthorizationCodeNotRevokedByLock(?User $owner, AuthorizationCode $auth_code): void
+    {
+        $issued = $auth_code->getIssued();
+        if (is_null($owner) || empty($issued)) return;
+
+        if ($owner->hasLockRevokedGrantsCreatedAt(new \DateTimeImmutable($issued, new \DateTimeZone('UTC')))) {
+            Log::warning(sprintf("TokenService::checkAuthorizationCodeNotRevokedByLock authorization code of user %s was issued before a lock that revoked the tokens.", $owner->getId()));
+            throw new InvalidGrantTypeException("Authorization code was revoked by a lock of its owner.");
+        }
+    }
+
     private function trackCachedByIssuance(string $hashed_value, ?string $client_id): void
     {
         if (!is_null($this->cached_by_issuance))
@@ -534,6 +554,7 @@ final class TokenService extends AbstractService implements ITokenService
                 is_null($user_id) ? null : intval($user_id),
                 "Owner of authorization code is not active."
             );
+            $this->checkAuthorizationCodeNotRevokedByLock($user, $auth_code);
             $client = $this->client_repository->getClientById($client_id);
 
             // TODO; move to a factory
@@ -1846,6 +1867,28 @@ final class TokenService extends AbstractService implements ITokenService
      * @throws InvalidClientCredentials
      * @throws \jwt\exceptions\ClaimAlreadyExistsException
      */
+    /**
+     * The id_token of a code exchange that issues no access token: nothing else checks the owner again for it,
+     * so it is built under the row lock of the owner, like the tokens that are stored.
+     * @param AuthorizationCode $auth_code
+     * @return IBasicJWT
+     * @throws InvalidGrantTypeException
+     */
+    public function createIdTokenFromAuthorizationCode(AuthorizationCode $auth_code): IBasicJWT
+    {
+        return $this->tx_service->transaction(function () use ($auth_code) {
+            $user_id = $auth_code->getUserId();
+            $owner = $this->lockActiveOwner
+            (
+                is_null($user_id) ? null : intval($user_id),
+                "Owner of authorization code is not active."
+            );
+            $this->checkAuthorizationCodeNotRevokedByLock($owner, $auth_code);
+
+            return $this->createIdToken($auth_code->getClientId(), null, $auth_code->getNonce());
+        });
+    }
+
     public function createIdToken
     (
         string             $client_id,

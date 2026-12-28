@@ -189,6 +189,15 @@ interface ITokenService {
     public function revokeRefreshToken(string $value, bool $is_hashed = false, ?User $current_user = null);
 
     /**
+     * The id_token of an authorization code exchange that issues no access token: the owner of the code is
+     * checked again under its row lock.
+     * @param AuthorizationCode $auth_code
+     * @return IBasicJWT
+     * @throws InvalidGrantTypeException
+     */
+    public function createIdTokenFromAuthorizationCode(AuthorizationCode $auth_code): IBasicJWT;
+
+    /**
      * @param string $client_id
      * @param AccessToken|null $access_token
      * @param AuthorizationCode|null $auth_code
