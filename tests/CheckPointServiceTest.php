@@ -17,7 +17,7 @@ use Exception;
 use Illuminate\Support\Facades\DB;
 use LaravelDoctrine\ORM\Facades\EntityManager;
 use RuntimeException;
-use Utils\Db\ITransactionService;
+use libs\utils\ITransactionService;
 use Utils\Services\ICheckPointService;
 
 /**
@@ -27,7 +27,7 @@ use Utils\Services\ICheckPointService;
 final class CheckPointServiceTest extends OpenStackIDBaseTestCase
 {
     /**
-     * A rolled back transaction resets the entity manager the session user was loaded with; the exception
+     * A rolled back transaction clears the entity manager the session user was loaded with; the exception
      * that rolled it back is still recorded for that user.
      */
     public function testTracksTheExceptionOfASessionUserAfterARolledBackTransaction(): void

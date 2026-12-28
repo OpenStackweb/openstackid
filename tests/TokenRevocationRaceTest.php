@@ -170,6 +170,24 @@ final class TokenRevocationRaceTest extends OpenStackIDBaseTestCase
         $this->assertResponseStatus(200);
     }
 
+    public function testIssuanceFailedByAnErrorLeavesNoUncommittedAccessTokenOnTheCache(): void
+    {
+        [, $refresh_token] = $this->issueTokens();
+
+        $recorder = $this->recordPersistedAccessTokens();
+        // an \Error is not an \Exception, and the transaction service rolls back on it too
+        $this->failNextInsertOf(AccessTokenDB::class, new \TypeError('failure while the access token is stored'));
+        $this->refresh($refresh_token);
+
+        $this->assertResponseStatus(500);
+        $this->assertCount(1, $recorder->hashes, 'the rolled back attempt persisted its access token');
+        $this->assertFalse(
+            app(ICacheService::class)->exists($recorder->hashes[0]),
+            'the access token of the rolled back attempt is still on the cache'
+        );
+        $this->assertFalse($this->isStoredOnTheDB($recorder->hashes[0]));
+    }
+
     // -------------------------------------------------------------------------
     // Owner deactivated while the issuance runs
     // -------------------------------------------------------------------------

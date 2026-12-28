@@ -341,7 +341,8 @@ final class TokenService extends AbstractService implements ITokenService
                 $this->dropCachedByIssuance();
                 return $issue();
             });
-        } catch (Exception $ex) {
+        } catch (\Throwable $ex) {
+            // \Error too: the transaction service rolls back on it
             $this->dropCachedByIssuance();
             throw $ex;
         } finally {
