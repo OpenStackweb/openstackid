@@ -15,6 +15,7 @@
 use App\Models\Utils\BaseEntity;
 use App\Repositories\DoctrineClientPublicKeyRepository;
 use Closure;
+use Doctrine\DBAL\TransactionIsolationLevel;
 use DateTime;
 use DateTimeZone;
 use Illuminate\Support\Facades\App;
@@ -37,7 +38,7 @@ use OAuth2\OAuth2Protocol;
 use OAuth2\Repositories\IClientPublicKeyRepository;
 use OAuth2\Services\IServiceClientRegistrationService;
 use phpseclib3\Crypt\PublicKeyLoader;
-use Utils\Db\ITransactionService;
+use libs\utils\ITransactionService;
 use Utils\Exceptions\UnacquiredLockException;
 use Utils\Services\ILockManagerService;
 
@@ -350,14 +351,18 @@ final class ServiceClientRegistrationServiceTest extends OpenStackIDBaseTestCase
 
     public function testRegisterSucceedsWhenTheTransactionRunsOnANewEntityManager(): void
     {
-        // DoctrineTransactionService runs a retry (a lost connection, a deadlock) on a new entity manager
+        // the transaction service replaces a closed entity manager (a lost connection, a deadlock)
+        // before it retries, so the retry runs on a new one
         $tx_service = App::make(ITransactionService::class);
         $this->app->instance(ITransactionService::class, new class($tx_service) implements ITransactionService {
             public function __construct(private readonly ITransactionService $inner) { }
-            public function transaction(Closure $callback)
+            public function transaction(
+                Closure $callback,
+                int|TransactionIsolationLevel $isolationLevel = TransactionIsolationLevel::READ_COMMITTED
+            )
             {
                 Registry::resetManager(BaseEntity::EntityManager);
-                return $this->inner->transaction($callback);
+                return $this->inner->transaction($callback, $isolationLevel);
             }
             public function afterCommit(Closure $callback): void { $this->inner->afterCommit($callback); }
         });

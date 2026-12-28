@@ -40,7 +40,7 @@ use OAuth2\Services\RegisteredServiceClient;
 use phpseclib3\Crypt\PublicKeyLoader;
 use phpseclib3\Crypt\RSA\PublicKey as RSAPublicKey;
 use phpseclib3\Exception\NoKeyLoadedException;
-use Utils\Db\ITransactionService;
+use libs\utils\ITransactionService;
 use Utils\Exceptions\UnacquiredLockException;
 use Utils\Services\ILockManagerService;
 
@@ -137,7 +137,7 @@ final class ServiceClientRegistrationService extends AbstractService implements 
     ): RegisteredServiceClient
     {
         return $this->tx_service->transaction(function () use ($caller_client_id, $requested_scopes, $pem, $raw_pem, $fingerprint, $app_name, $alg, $kid) {
-            // loaded inside the transaction: a retry runs on a new entity manager
+            // loaded inside the transaction: a retry can run on a new entity manager
             $caller = $this->getCaller($caller_client_id);
 
             // a repeat answers the existing client before the scope policy is checked, so a
