@@ -60,7 +60,7 @@
                         }
                     },
                     "400": {
-                        "description": "The body is not JSON"
+                        "description": "The content type is not JSON"
                     },
                     "401": {
                         "description": "Unauthorized"
@@ -118,7 +118,7 @@
                         "description": "No client with that id exists"
                     },
                     "412": {
-                        "description": "The client exists but was not created by the calling client; it is kept"
+                        "description": "The client exists but was not created by the calling client, or the calling client is inactive or locked; it is kept"
                     },
                     "500": {
                         "description": "Server error"
