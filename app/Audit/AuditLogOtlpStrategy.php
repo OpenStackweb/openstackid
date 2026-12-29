@@ -12,6 +12,8 @@ namespace App\Audit;
  * See the License for the specific language governing permissions and
  * limitations under the License.
  **/
+use Illuminate\Support\Facades\App;
+use libs\utils\ITransactionService;
 use App\Audit\Interfaces\IAuditStrategy;
 use Doctrine\ORM\PersistentCollection;
 use Illuminate\Support\Facades\Log;
@@ -72,8 +74,13 @@ class AuditLogOtlpStrategy implements IAuditStrategy
                 $auditData['audit.description'] = $description;
             }
             Log::debug("AuditLogOtlpStrategy::audit sending entry to OTEL", ["user_id" => $ctx->userId, "user_email" => $ctx->userEmail, 'payload' => $auditData]);
-            EmitAuditLogJob::dispatch($this->getLogMessage($event_type), $auditData);
-            Log::debug("AuditLogOtlpStrategy::audit entry sent to OTEL", ["user_id" => $ctx->userId, "user_email" => $ctx->userEmail]);
+            // this runs during the flush, before the commit: a change that is rolled back, or
+            // that a retry makes again, must not be reported. Outside a transaction it runs now.
+            $message = $this->getLogMessage($event_type);
+            App::make(ITransactionService::class)->afterCommit(function () use ($message, $auditData, $ctx) {
+                EmitAuditLogJob::dispatch($message, $auditData);
+                Log::debug("AuditLogOtlpStrategy::audit entry sent to OTEL", ["user_id" => $ctx->userId, "user_email" => $ctx->userEmail]);
+            });
 
         } catch (\Exception $ex) {
             Log::error('OTEL audit logging error: ' . $ex->getMessage(), [
