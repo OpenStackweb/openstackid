@@ -13,10 +13,7 @@
  **/
 
 use App\Jobs\AddUserAction;
-use Doctrine\DBAL\Driver\PDO\Exception as PDODriverException;
-use Doctrine\DBAL\Exception\DeadlockException;
 use Doctrine\ORM\Event\OnFlushEventArgs;
-use Doctrine\ORM\Event\PrePersistEventArgs;
 use Doctrine\ORM\Events;
 use Illuminate\Contracts\Bus\Dispatcher as BusDispatcher;
 use Illuminate\Support\Facades\DB;
@@ -35,6 +32,7 @@ use OAuth2\Services\ITokenService;
 use Services\OAuth2\TokenService;
 use ReflectionProperty;
 use Tests\Concurrency\HookedCacheService;
+use Tests\Traits\FailsFlush;
 use Tests\Traits\OAuth2CodeFlow;
 use RuntimeException;
 use Utils\Services\IAuthService;
@@ -49,68 +47,7 @@ use Utils\Services\ICacheService;
 final class TokenRevocationRaceTest extends OpenStackIDBaseTestCase
 {
     use OAuth2CodeFlow;
-
-    /**
-     * Makes the next flush that inserts an entity of the given class fail, once.
-     * @param string $entity_class
-     * @param \Throwable $failure
-     */
-    private function failNextInsertOf(string $entity_class, \Throwable $failure): void
-    {
-        $listener = new class($entity_class, $failure) {
-            private bool $thrown = false;
-
-            public function __construct(private string $entity_class, private \Throwable $failure)
-            {
-            }
-
-            public function onFlush(OnFlushEventArgs $args): void
-            {
-                if ($this->thrown) return;
-                foreach ($args->getObjectManager()->getUnitOfWork()->getScheduledEntityInsertions() as $entity) {
-                    if ($entity instanceof $this->entity_class) {
-                        $this->thrown = true;
-                        throw $this->failure;
-                    }
-                }
-            }
-        };
-        EntityManager::getEventManager()->addEventListener([Events::onFlush], $listener);
-    }
-
-    /**
-     * Records the (hashed) value of every access token persisted from now on, the ones of attempts that are rolled
-     * back included. A rolled back attempt resets the entity manager and with it this listener, so what an attempt
-     * persisted before the failure is what is recorded.
-     * @return object with the public array $hashes
-     */
-    private function recordPersistedAccessTokens(): object
-    {
-        $recorder = new class {
-            public array $hashes = [];
-
-            public function prePersist(PrePersistEventArgs $args): void
-            {
-                $entity = $args->getObject();
-                if ($entity instanceof AccessTokenDB)
-                    $this->hashes[] = $entity->getValue();
-            }
-        };
-        EntityManager::getEventManager()->addEventListener([Events::prePersist], $recorder);
-        return $recorder;
-    }
-
-    /**
-     * Makes the next flush that inserts an access token fail with a deadlock, once, as a concurrent
-     * transaction would (the transaction service rolls back and retries the whole issuance).
-     */
-    private function failNextAccessTokenInsertWithADeadlock(): void
-    {
-        $this->failNextInsertOf(
-            AccessTokenDB::class,
-            new DeadlockException(PDODriverException::new(new \PDOException('Deadlock found when trying to get lock')), null)
-        );
-    }
+    use FailsFlush;
 
     /**
      * @return string[] the hashed values of the access tokens of the client listed on the cache

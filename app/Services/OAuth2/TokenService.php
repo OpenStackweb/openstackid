@@ -2147,7 +2147,13 @@ final class TokenService extends AbstractService implements ITokenService
                 )
             );
 
-            return $this->issueInTransaction(function () use ($access_token, $client) {
+            $client_id = !is_null($client) ? $client->getClientId() : null;
+
+            return $this->issueInTransaction(function () use ($access_token, $client_id) {
+                // loaded here: a retried attempt runs on a new entity manager, and a client loaded
+                // outside the transaction would be detached from it
+                $client = is_null($client_id) ? null : $this->client_repository->getClientById($client_id);
+
                 // TODO; move to a factory
                 $value = $access_token->getValue();
                 $hashed_value = Hash::compute('sha256', $value);
