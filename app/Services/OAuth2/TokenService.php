@@ -1164,9 +1164,8 @@ final class TokenService extends AbstractService implements ITokenService
             $hashed_value = Hash::compute('sha256', $value);
             $client_id = $refresh_token->getClientId();
             $user_id = $refresh_token->getUserId();
-            // the refresh token is stored in its own transaction, after the one of its access token: lock the
-            // owner row and check it again, so an account locked in between does not get a refresh token the
-            // revocation that follows the lock would miss (see createAccessToken)
+            // the refresh token joins the transaction of its access token when nested; the owner is checked
+            // here too for a standalone call (see createAccessToken)
             $user = $this->lockActiveOwner
             (
                 is_null($user_id) ? null : intval($user_id),
