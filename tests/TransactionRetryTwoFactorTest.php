@@ -18,6 +18,7 @@ use App\libs\Auth\Models\UserTrustedDevice;
 use App\Services\Auth\IDeviceTrustService;
 use App\Services\Auth\IRecoveryCodeService;
 use App\Services\Auth\ITwoFactorAuditService;
+use Auth\Repositories\IUserRecoveryCodeRepository;
 use Auth\User;
 use Doctrine\ORM\UnitOfWork;
 use Illuminate\Support\Facades\App;
@@ -25,6 +26,10 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Session;
 use LaravelDoctrine\ORM\Facades\EntityManager;
+use Mockery;
+use OpenId\Services\IUserService;
+use PHPUnit\Framework\Attributes\DataProvider;
+use Tests\Concerns\CreatesPlainUsers;
 use Tests\Concerns\InjectsDeadlock;
 
 /**
@@ -34,6 +39,7 @@ use Tests\Concerns\InjectsDeadlock;
 final class TransactionRetryTwoFactorTest extends OpenStackIDBaseTestCase
 {
     use InjectsDeadlock;
+    use CreatesPlainUsers;
 
     private const USER_EMAIL = 'sebastian@tipit.net';
 
@@ -191,6 +197,49 @@ final class TransactionRetryTwoFactorTest extends OpenStackIDBaseTestCase
 
         $this->assertTrue($state->raised, 'the deadlock was not injected');
         $this->assertSame($before + 1, $this->rows('two_factor_audit_log', $user));
+    }
+
+    public static function adminChanges(): array
+    {
+        return ['enable' => [true], 'disable' => [false]];
+    }
+
+    #[DataProvider('adminChanges')]
+    public function testTheUpdatedUserShowsATwoFactorChangeThatWasRetried(bool $enabled): void
+    {
+        $this->be($this->user());
+        $target = $this->createPlainUser('target');
+        $this->updateUserRow($target, ['two_factor_enabled' => (int) !$enabled]);
+        $state = $this->deadlockOnceOnTheUserRowLock();
+
+        $updated = App::make(IUserService::class)->update($target->getId(), ['two_factor_enabled' => $enabled]);
+
+        $this->assertTrue($state->raised, 'the deadlock was not injected');
+        $this->assertSame((int) $enabled, (int) $this->column($target, 'two_factor_enabled'));
+        $this->assertSame($enabled, $updated->isTwoFactorEnabled(), 'the response reports the former value');
+    }
+
+    /** Before anything is changed: the instance the caller holds keeps its former state. */
+    private function deadlockOnceOnTheUserRowLock(): \stdClass
+    {
+        $state = new \stdClass();
+        $state->raised = false;
+        $real = App::make(IUserRecoveryCodeRepository::class);
+        $repository = Mockery::mock(IUserRecoveryCodeRepository::class);
+        $repository->shouldReceive('lockUserRow')->andReturnUsing(function (User $user) use ($real, $state): void {
+            if (!$state->raised) {
+                $state->raised = true;
+                throw $this->deadlock();
+            }
+            $real->lockUserRow($user);
+        });
+        $repository->shouldReceive('deleteAllForUser')->andReturnUsing(fn(User $user) => $real->deleteAllForUser($user));
+
+        App::instance(IUserRecoveryCodeRepository::class, $repository);
+        App::forgetInstance(IRecoveryCodeService::class);
+        App::forgetInstance(IUserService::class);
+
+        return $state;
     }
 
     private function codes(): IRecoveryCodeService
