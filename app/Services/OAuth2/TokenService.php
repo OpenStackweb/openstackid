@@ -646,7 +646,9 @@ final class TokenService extends AbstractService implements ITokenService
                 $user = $this->auth_service->getUserById($user_id);
                 $access_token_db->setOwner($user);
                 $action = sprintf("Access token renewed from Refresh Token %s Client %s", $refresh_token_db->getId(), $client_id);
-                AddUserAction::dispatch($user->getId(), IPHelper::getUserIp(), $action);
+                $owner_id = $user->getId();
+                $ip = IPHelper::getUserIp();
+                $this->tx_service->afterCommit(fn() => AddUserAction::dispatch($owner_id, $ip, $action));
             }
 
             $this->access_token_repository->add($access_token_db);

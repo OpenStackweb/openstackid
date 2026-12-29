@@ -90,7 +90,9 @@ class LockUserCounterMeasure implements ISecurityPolicyCounterMeasure
                             $max_login_failed_attempts
                         );
 
-                        AddUserAction::dispatch($user->getId(), IPHelper::getUserIp(), $action);
+                        $locked_id = $user->getId();
+                        $ip = IPHelper::getUserIp();
+                        $this->tx_service->afterCommit(fn() => AddUserAction::dispatch($locked_id, $ip, $action));
 
                         $this->user_service->lockUser($user->getId());
                     }
