@@ -12,6 +12,7 @@
  * limitations under the License.
  **/
 
+use Auth\Repositories\IUserRepository;
 use App\libs\Auth\Models\TwoFactorAuditLog;
 use App\Services\Auth\IRecoveryCodeService;
 use App\Services\Auth\ITwoFactorAuditService;
@@ -71,6 +72,9 @@ final class Reset2FACommand extends Command
 
         // the service owns the side effects (flags, codes, devices) in one transaction
         $recovery_code_service->disableTwoFactor($user, null, null);
+        // the service changes the instance it loads: if its transaction was retried, the one
+        // held here still has the former 2FA state
+        $user = app(IUserRepository::class)->getById($user->getId());
 
         $operator = sprintf('%s@%s', self::processUser(), gethostname());
 

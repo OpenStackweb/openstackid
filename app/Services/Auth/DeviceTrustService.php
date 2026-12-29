@@ -127,14 +127,21 @@ final class DeviceTrustService implements IDeviceTrustService
             return $device;
         }
 
-        $device = $this->tx_service->transaction(function () use ($deviceId) {
+        [$device, $revoked] = $this->tx_service->transaction(function () use ($deviceId) {
             $device = $this->loadDevice($deviceId);
+            // checked again on every attempt: another request can revoke it before a retry
+            if ($device->isRevoked() || $device->isExpired()) {
+                return [$device, false];
+            }
+
             $device->setIsRevoked(true);
             $this->repository->add($device, false);
-            return $device;
+            return [$device, true];
         });
 
-        $this->logDeviceRevoked($user, $device);
+        if ($revoked) {
+            $this->logDeviceRevoked($user, $device);
+        }
 
         return $device;
     }

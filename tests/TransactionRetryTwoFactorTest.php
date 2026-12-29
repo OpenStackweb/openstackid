@@ -22,6 +22,7 @@ use Auth\Repositories\IUserRecoveryCodeRepository;
 use Auth\User;
 use Doctrine\ORM\UnitOfWork;
 use Illuminate\Support\Facades\App;
+use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Session;
@@ -199,6 +200,40 @@ final class TransactionRetryTwoFactorTest extends OpenStackIDBaseTestCase
         $this->assertSame($before + 1, $this->rows('two_factor_audit_log', $user));
     }
 
+    public function testADeviceRevokedByAnotherRequestBeforeTheRetryIsNotAuditedAgain(): void
+    {
+        $user = $this->user();
+        $this->devices()->trustDevice($user, 'agent', '127.0.0.1');
+        $device_id = (int) DB::table('user_trusted_devices')->where('user_id', $user->getId())->value('id');
+        $state = $this->deadlockOnceOnFlush(function (UnitOfWork $uow) use ($device_id): bool {
+            DB::table('user_trusted_devices')->where('id', $device_id)->update(['is_revoked' => 1]);
+            return true;
+        });
+
+        $device = $this->devices()->revokeTrustedDevice($user, $device_id);
+
+        $this->assertTrue($state->raised, 'the deadlock was not injected');
+        $this->assertTrue($device->isRevoked());
+        $this->assertSame(0, DB::table('two_factor_audit_log')->where('user_id', $user->getId())
+            ->where('event_type', 'device_revoked')->count(), 'this request revoked nothing');
+    }
+
+    public function testTheResetCommandDoesNotReportTheFormerStateAfterARetry(): void
+    {
+        $user = $this->createPlainUser('reset');
+        $this->updateUserRow($user, ['two_factor_enabled' => 1]);
+        EntityManager::clear();
+        $state = $this->deadlockOnceOnTheUserRowLock();
+
+        $code = Artisan::call('idp:reset-2fa', ['email' => $user->getEmail(), '--reason' => 'ticket 123']);
+        $output = Artisan::output();
+
+        $this->assertTrue($state->raised, 'the deadlock was not injected');
+        $this->assertSame(0, $code, $output);
+        $this->assertSame(0, (int) $this->column($user, 'two_factor_enabled'));
+        $this->assertStringNotContainsString('2FA enforced group', $output);
+    }
+
     public static function adminChanges(): array
     {
         return ['enable' => [true], 'disable' => [false]];
@@ -233,6 +268,7 @@ final class TransactionRetryTwoFactorTest extends OpenStackIDBaseTestCase
             }
             $real->lockUserRow($user);
         });
+        $repository->shouldReceive('getUnusedByUser')->andReturnUsing(fn(User $user) => $real->getUnusedByUser($user));
         $repository->shouldReceive('deleteAllForUser')->andReturnUsing(fn(User $user) => $real->deleteAllForUser($user));
 
         App::instance(IUserRecoveryCodeRepository::class, $repository);
