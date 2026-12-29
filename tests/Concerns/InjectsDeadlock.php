@@ -61,6 +61,22 @@ trait InjectsDeadlock
         return $state;
     }
 
+    /**
+     * A deadlock, once, on the flush that follows the $times-th flush that matches. For what a closure
+     * does after a flush of a nested transaction, such as queuing a mail: failing that flush would
+     * retry the transaction before it got there.
+     * @param \Closure(UnitOfWork):bool $matches
+     */
+    private function deadlockOnceAfterFlush(\Closure $matches, int $times = 1): \stdClass
+    {
+        $seen = 0;
+        return $this->deadlockOnceOnFlush(function (UnitOfWork $uow) use ($matches, $times, &$seen): bool {
+            if ($seen === $times) return true;
+            if ($matches($uow)) $seen++;
+            return false;
+        });
+    }
+
     private function deadlockOnceOnInsertOf(string $class): \stdClass
     {
         return $this->deadlockOnceOnFlush(fn(UnitOfWork $uow) => !empty(array_filter(

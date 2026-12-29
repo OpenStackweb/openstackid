@@ -23,6 +23,7 @@ use App\Mail\UserPasswordResetRequestMail;
 use App\Mail\WelcomeNewUserEmail;
 use App\Services\Auth\IUserService;
 use Auth\User;
+use Doctrine\ORM\UnitOfWork;
 use Illuminate\Support\Facades\App;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Auth;
@@ -83,6 +84,19 @@ final class TransactionRetryUserFlowsTest extends OpenStackIDBaseTestCase
         $this->assertSame(1, (int) DB::table('users')->where('id', $id)->value('email_verified'), 'the mailed link is dead');
     }
 
+    public function testTheEmailUpdatedListenerMailsOnceWhenRetriedAfterTheMailWasBuilt(): void
+    {
+        $id = $this->user()->getId();
+        $this->updateUserRow($id, ['email_verified' => 0]);
+        // the token is stored by a nested transaction, the mail is built after it
+        $state = $this->deadlockOnceAfterFlush(fn(UnitOfWork $uow) => !empty($uow->getScheduledEntityUpdates()));
+
+        Event::dispatch(new UserEmailUpdated($id));
+
+        $this->assertTrue($state->raised, 'the deadlock was not injected');
+        Mail::assertQueued(UserEmailVerificationRequest::class, 1);
+    }
+
     public function testAVerifiedEmailIsPublishedOnce(): void
     {
         $id = $this->user()->getId();
@@ -101,7 +115,9 @@ final class TransactionRetryUserFlowsTest extends OpenStackIDBaseTestCase
 
     public function testAPasswordResetRequestIsMailedOnce(): void
     {
-        $state = $this->deadlockOnceOnFlush(fn($uow) => !empty($uow->getScheduledEntityInsertions()));
+        // the first request is stored by a transaction of its own, the second one by a transaction
+        // nested in the one that mails it: only a later failure retries after the mail was built
+        $state = $this->deadlockOnceAfterFlush(fn(UnitOfWork $uow) => !empty($uow->getScheduledEntityInsertions()), 2);
 
         App::make(IUserService::class)->requestPasswordReset(['email' => self::USER_EMAIL]);
 
@@ -161,7 +177,8 @@ final class TransactionRetryUserFlowsTest extends OpenStackIDBaseTestCase
     {
         $email = 'retried.newcomer@nomail.test';
         $code = $this->emitCode($email);
-        $state = $this->deadlockOnceOnInsertOf(User::class);
+        // the flush that redeems the code, after the user was registered and welcomed
+        $state = $this->deadlockOnceOnUpdateOf(OAuth2OTP::class);
 
         App::make(IAuthService::class)->loginWithOTP($this->claim($email, $code));
 
