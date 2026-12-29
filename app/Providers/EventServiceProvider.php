@@ -182,9 +182,10 @@ final class EventServiceProvider extends ServiceProvider
             $user         = $repository->getById($event->getUserId());
             if(is_null($user)) return;
             if(!$user instanceof User) return;
-            Mail::queue(new UserPasswordResetMail($user));
-            // Revoke all OAuth2 tokens for this user across all clients
+            // Revoke all OAuth2 tokens for this user across all clients. Scheduled before the mail: the
+            // password is already committed, a mail that cannot be queued must not skip the revocation
             RevokeUserGrantsOnPasswordChange::dispatch($user)->afterResponse();
+            Mail::queue(new UserPasswordResetMail($user));
         });
 
         Event::listen(OAuth2ClientLocked::class, function($event){

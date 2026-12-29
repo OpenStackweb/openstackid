@@ -17,11 +17,15 @@ use App\Jobs\EmitAuditLogJob;
 use App\Jobs\RevokeUserGrantsOnExplicitLogout;
 use App\Jobs\RevokeUserGrantsOnPasswordChange;
 use App\Jobs\RevokeUserGrantsOnSessionRevocation;
+use App\Services\Auth\IUserService;
 use Auth\User;
+use Illuminate\Support\Facades\App;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Queue;
 use LaravelDoctrine\ORM\Facades\EntityManager;
+use libs\utils\ITransactionService;
 use Mockery;
 use OAuth2\Services\ITokenService;
 
@@ -77,6 +81,24 @@ final class PasswordChangeRevokeTokenTest extends OpenStackIDBaseTestCase
             return $userId->getValue($job)   === $this->test_user->getId()
                 && $clientId->getValue($job) === null;
         });
+    }
+
+    /**
+     * The listener runs once the new password is committed: a mail that cannot be queued must not
+     * leave the former grants alive.
+     */
+    public function testGrantsAreRevokedWhenTheNotificationMailCannotBeQueued(): void
+    {
+        // the seeder flushes outside the transaction service: run what it left pending before mocking
+        App::make(ITransactionService::class)->transaction(fn() => null);
+        Mail::shouldReceive('queue')->once()->andThrow(new \RuntimeException('mail queue unavailable'));
+        $service = App::make(IUserService::class);
+        $link = $service->generatePasswordResetRequest($this->test_user->getEmail())->getResetLink();
+
+        $service->resetPassword(basename(parse_url($link, PHP_URL_PATH)), 'N3wP4ssword!2026');
+        app()->terminate();
+
+        Queue::assertPushed(RevokeUserGrantsOnPasswordChange::class);
     }
 
     // -------------------------------------------------------------------------
