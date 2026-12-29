@@ -93,12 +93,18 @@ final class DeviceTrustService implements IDeviceTrustService
         }
 
         $device_id = $device->getId();
-        $this->tx_service->transaction(function () use ($device_id) {
-            $device = $this->loadDevice($device_id);
+        return $this->tx_service->transaction(function () use ($device_id) {
+            // checked again on every attempt: the device can be revoked, expire or be removed
+            // between the read above and a retry
+            $device = $this->repository->getById($device_id);
+            if (!$device instanceof UserTrustedDevice || $device->isRevoked() || $device->isExpired()) {
+                return false;
+            }
+
             $device->setLastSeenAt(new DateTime('now', new DateTimeZone('UTC')));
             $this->repository->add($device, false);
+            return true;
         });
-        return true;
     }
 
     public function getActiveTrustedDevices(User $user): array

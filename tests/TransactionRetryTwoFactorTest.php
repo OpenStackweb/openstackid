@@ -136,6 +136,34 @@ final class TransactionRetryTwoFactorTest extends OpenStackIDBaseTestCase
         $this->assertNotSame('2020-01-01 00:00:00', DB::table('user_trusted_devices')->where('user_id', $user->getId())->value('last_seen_at'));
     }
 
+    public function testADeviceRevokedBeforeTheRetryIsNotTrusted(): void
+    {
+        $user = $this->user();
+        $token = $this->devices()->trustDevice($user, 'agent', '127.0.0.1');
+        // another request changes the device while the first attempt is failing
+        $state = $this->deadlockOnceOnFlush(function (UnitOfWork $uow) use ($user): bool {
+            DB::table('user_trusted_devices')->where('user_id', $user->getId())->update(['is_revoked' => 1]);
+            return true;
+        });
+
+        $this->assertFalse($this->devices()->isDeviceTrusted($user, $token), '2FA would be skipped');
+        $this->assertTrue($state->raised, 'the deadlock was not injected');
+    }
+
+    public function testADeviceRemovedBeforeTheRetryIsNotTrusted(): void
+    {
+        $user = $this->user();
+        $token = $this->devices()->trustDevice($user, 'agent', '127.0.0.1');
+        // another request changes the device while the first attempt is failing
+        $state = $this->deadlockOnceOnFlush(function (UnitOfWork $uow) use ($user): bool {
+            DB::table('user_trusted_devices')->where('user_id', $user->getId())->delete();
+            return true;
+        });
+
+        $this->assertFalse($this->devices()->isDeviceTrusted($user, $token), '2FA would be skipped');
+        $this->assertTrue($state->raised, 'the deadlock was not injected');
+    }
+
     public function testADeviceIsRevokedByARetriedTransaction(): void
     {
         $user = $this->user();
