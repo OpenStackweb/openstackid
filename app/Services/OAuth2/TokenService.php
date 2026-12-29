@@ -1427,8 +1427,9 @@ final class TokenService extends AbstractService implements ITokenService
 
         // one transaction under the lock of the user (see IUserRepository::getByIdForUpdate): an issuance for
         // the user running now (a refresh, with its rotated refresh token, or a code exchange) commits before
-        // the tokens are read, so they are all found; one that starts now waits and then sees its refresh token
-        // void (or the owner inactive, after a lock)
+        // the tokens are read, so they are all found; a refresh that starts now waits and then sees its refresh
+        // token void (or the owner inactive, after a lock). Authorization codes are not revoked: while the owner
+        // is active, a code issued before can still be exchanged until it expires (OAuth2.AuthorizationCode.Lifetime)
         $this->tx_service->transaction(function () use ($user_id, $client_id) {
 
             $user = $this->user_repository->getByIdForUpdate($user_id);
