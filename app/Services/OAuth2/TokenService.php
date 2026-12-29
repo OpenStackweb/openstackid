@@ -1381,23 +1381,7 @@ final class TokenService extends AbstractService implements ITokenService
                 );
             }
 
-            $client = $access_token_db->getClient();
-
-            // mark first, then delete the cache entry: a read that misses the cache while this transaction is open
-            // still finds the row and stores the token on the cache again, and it must find the mark when it checks
-            // after storing (see getAccessToken)
-            $this->markAccessTokenAsRevoked($hashed_value);
-
-            //delete from cache
-            $this->cache_service->delete($hashed_value);
-            $this->cache_service->deleteMemberSet
-            (
-                $client->getClientId() . TokenService::ClientAccessTokenPrefixList,
-                $access_token_db->getValue()
-            );
-
-            //check on DB... and delete it
-            $this->access_token_repository->delete($access_token_db);
+            $this->deleteRevokedAccessToken($access_token_db, $this->getAccessTokenRevokedMarkLifetime());
 
             return true;
         });
@@ -1467,6 +1451,10 @@ final class TokenService extends AbstractService implements ITokenService
             if (is_null($user))
                 throw new EntityNotFoundException("User not found.");
 
+            // the user stays locked until this transaction commits, so nothing in the loops below opens a nested
+            // transaction: each one flushes the entity manager, and with every token loaded on it the time under
+            // the lock grows with the square of the number of tokens. All the changes are flushed once, at commit.
+
             // read from the DB, not from the collections of the user, which can be loaded since before
             foreach ($this->refresh_token_repository->getAllNotVoidByOwnerId($user_id) as $refreshToken) {
 
@@ -1493,10 +1481,14 @@ final class TokenService extends AbstractService implements ITokenService
                         $refreshToken->getValue()
                     )
                 );
-                $this->revokeRefreshToken($refreshToken->getValue(), true, $user);
+                // only voided here: its access tokens are revoked below, with the rest of the ones of the user
+                $refreshToken->setVoid();
             }
 
-            // the access tokens left (the ones of the refresh tokens above are gone already)
+            // read once: getConfigValue runs a transaction of its own
+            $mark_lifetime = $this->getAccessTokenRevokedMarkLifetime();
+
+            // all the access tokens of the user, the ones of the refresh tokens above included
             foreach ($this->access_token_repository->getAllByOwnerId($user_id) as $accessToken) {
 
                 if (!empty($client_id) && $accessToken->hasClient() && $accessToken->getClient()->getClientId() != $client_id) {
@@ -1522,7 +1514,7 @@ final class TokenService extends AbstractService implements ITokenService
                         $accessToken->getValue()
                     )
                 );
-                $this->revokeAccessToken($accessToken->getValue(), true, $user);
+                $this->deleteRevokedAccessToken($accessToken, $mark_lifetime);
             }
         });
     }
@@ -1574,16 +1566,53 @@ final class TokenService extends AbstractService implements ITokenService
      */
     public function markAccessTokenAsRevoked($at_hash)
     {
+        $this->addAccessTokenRevokedMark($at_hash, $this->getAccessTokenRevokedMarkLifetime());
+    }
+
+    private function getAccessTokenRevokedMarkLifetime(): int
+    {
+        return max
+        (
+            intval($this->configuration_service->getConfigValue('OAuth2.AccessToken.Revoked.Lifetime')),
+            self::MinAccessTokenRevokedMarkLifetime
+        );
+    }
+
+    private function addAccessTokenRevokedMark(string $at_hash, int $lifetime): void
+    {
         $this->cache_service->addSingleValue
         (
             $this->getAccessTokenRevokedKey($at_hash),
             $this->getAccessTokenRevokedKey($at_hash),
-            max
-            (
-                intval($this->configuration_service->getConfigValue('OAuth2.AccessToken.Revoked.Lifetime')),
-                self::MinAccessTokenRevokedMarkLifetime
-            )
+            $lifetime
         );
+    }
+
+    /**
+     * Marks an access token as revoked, drops it from the cache and removes it (not flushed: the caller's
+     * transaction does it).
+     * @param AccessTokenDB $access_token_db
+     * @param int $mark_lifetime see getAccessTokenRevokedMarkLifetime
+     */
+    private function deleteRevokedAccessToken(AccessTokenDB $access_token_db, int $mark_lifetime): void
+    {
+        $hashed_value = $access_token_db->getValue();
+
+        // mark first, then delete the cache entry: a read that misses the cache while the transaction is open
+        // still finds the row and stores the token on the cache again, and it must find the mark when it checks
+        // after storing (see getAccessToken)
+        $this->addAccessTokenRevokedMark($hashed_value, $mark_lifetime);
+
+        //delete from cache
+        $this->cache_service->delete($hashed_value);
+        $this->cache_service->deleteMemberSet
+        (
+            $access_token_db->getClient()->getClientId() . TokenService::ClientAccessTokenPrefixList,
+            $hashed_value
+        );
+
+        //check on DB... and delete it
+        $this->access_token_repository->delete($access_token_db);
     }
 
     /**
