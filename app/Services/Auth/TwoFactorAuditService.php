@@ -13,9 +13,11 @@ namespace App\Services\Auth;
  * limitations under the License.
  **/
 
+use models\exceptions\EntityNotFoundException;
 use App\Jobs\EmitAuditLogJob;
 use App\libs\Auth\Models\TwoFactorAuditLog;
 use Auth\Repositories\ITwoFactorAuditLogRepository;
+use Auth\Repositories\IUserRepository;
 use Auth\User;
 use Illuminate\Support\Facades\Log;
 use libs\utils\ITransactionService;
@@ -28,7 +30,8 @@ final class TwoFactorAuditService implements ITwoFactorAuditService
 {
     public function __construct(
         private readonly ITwoFactorAuditLogRepository $repository,
-        private readonly ITransactionService $tx_service
+        private readonly ITransactionService $tx_service,
+        private readonly IUserRepository $user_repository
     ) {
     }
 
@@ -45,7 +48,6 @@ final class TwoFactorAuditService implements ITwoFactorAuditService
         ]);
 
         $auditLog = new TwoFactorAuditLog();
-        $auditLog->setUser($user);
         $auditLog->setEventType($eventType);   // throws InvalidArgumentException on unknown type
         $auditLog->setMethod($method);          // throws InvalidArgumentException on unknown method
         $auditLog->setIpAddress($ipAddress);
@@ -55,7 +57,14 @@ final class TwoFactorAuditService implements ITwoFactorAuditService
         $auditLog->setUserAgent(request()?->userAgent() ?? '');
         $auditLog->setMetadata($metadata);
 
-        $this->tx_service->transaction(function () use ($auditLog) {
+        $user_id = $user->getId();
+        $this->tx_service->transaction(function () use ($auditLog, $user_id) {
+            // loaded inside the transaction: the caller's instance can come from before a retried one,
+            // of this service or of an earlier call of the same request
+            $user = $this->user_repository->getById($user_id);
+            if (!$user instanceof User)
+                throw new EntityNotFoundException('User not found.');
+            $auditLog->setUser($user);
             $this->repository->add($auditLog, false);
         });
 

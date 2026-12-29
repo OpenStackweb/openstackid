@@ -15,6 +15,7 @@ namespace App\Services\Auth;
 
 use App\libs\Auth\Models\TwoFactorAuditLog;
 use App\libs\Auth\Models\UserTrustedDevice;
+use Auth\Repositories\IUserRepository;
 use Auth\Repositories\IUserTrustedDeviceRepository;
 use Auth\User;
 use DateTime;
@@ -34,7 +35,8 @@ final class DeviceTrustService implements IDeviceTrustService
     public function __construct(
         private readonly IUserTrustedDeviceRepository $repository,
         private readonly ITwoFactorAuditService $audit_service,
-        private readonly ITransactionService $tx_service
+        private readonly ITransactionService $tx_service,
+        private readonly IUserRepository $user_repository
     )
     {
     }
@@ -53,18 +55,17 @@ final class DeviceTrustService implements IDeviceTrustService
         $expiresAt = clone $now;
         $expiresAt->add(new DateInterval("P{$lifetimeDays}D"));
 
-        $device = new UserTrustedDevice();
-        $device->setUser($user);
-        $device->setDeviceIdentifier($this->generateDeviceIdentifier($rawToken));
-        $device->setDeviceName(substr($userAgent, 0, 255));
-        $device->setIpAddress($ipAddress);
-        $device->setUserAgent($userAgent);
-        $device->setTrustedAt($now);
-        $device->setExpiresAt($expiresAt);
-        $device->setLastSeenAt(clone $now);
-        $device->setIsRevoked(false);
-
-        $this->tx_service->transaction(function () use ($device) {
+        $this->tx_service->transaction(function () use ($user, $rawToken, $userAgent, $ipAddress, $now, $expiresAt) {
+            $device = new UserTrustedDevice();
+            $device->setUser($this->loadUser($user));
+            $device->setDeviceIdentifier($this->generateDeviceIdentifier($rawToken));
+            $device->setDeviceName(substr($userAgent, 0, 255));
+            $device->setIpAddress($ipAddress);
+            $device->setUserAgent($userAgent);
+            $device->setTrustedAt($now);
+            $device->setExpiresAt($expiresAt);
+            $device->setLastSeenAt(clone $now);
+            $device->setIsRevoked(false);
             $this->repository->add($device, false);
         });
 
@@ -91,8 +92,10 @@ final class DeviceTrustService implements IDeviceTrustService
             return false;
         }
 
-        $device->setLastSeenAt(new DateTime('now', new DateTimeZone('UTC')));
-        $this->tx_service->transaction(function () use ($device) {
+        $device_id = $device->getId();
+        $this->tx_service->transaction(function () use ($device_id) {
+            $device = $this->loadDevice($device_id);
+            $device->setLastSeenAt(new DateTime('now', new DateTimeZone('UTC')));
             $this->repository->add($device, false);
         });
         return true;
@@ -118,9 +121,11 @@ final class DeviceTrustService implements IDeviceTrustService
             return $device;
         }
 
-        $this->tx_service->transaction(function () use ($device) {
+        $device = $this->tx_service->transaction(function () use ($deviceId) {
+            $device = $this->loadDevice($deviceId);
             $device->setIsRevoked(true);
             $this->repository->add($device, false);
+            return $device;
         });
 
         $this->logDeviceRevoked($user, $device);
@@ -160,5 +165,28 @@ final class DeviceTrustService implements IDeviceTrustService
         } catch (\Throwable $ex) {
             Log::warning($ex);
         }
+    }
+
+    /**
+     * The entity the current EntityManager manages for a user received from the caller. A transaction
+     * that is retried runs on a new EntityManager, which does not know the caller's instance.
+     * @param User $user
+     * @return User
+     * @throws EntityNotFoundException
+     */
+    private function loadUser(User $user): User
+    {
+        $managed = $this->user_repository->getById($user->getId());
+        if (!$managed instanceof User)
+            throw new EntityNotFoundException('User not found.');
+        return $managed;
+    }
+
+    private function loadDevice(int $deviceId): UserTrustedDevice
+    {
+        $device = $this->repository->getById($deviceId);
+        if (!$device instanceof UserTrustedDevice)
+            throw new EntityNotFoundException('Trusted device not found.');
+        return $device;
     }
 }

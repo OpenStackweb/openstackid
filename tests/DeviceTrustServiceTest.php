@@ -13,6 +13,7 @@ namespace Tests;
  * limitations under the License.
  **/
 
+use Auth\Repositories\IUserRepository;
 use App\libs\Auth\Models\TwoFactorAuditLog;
 use App\libs\Auth\Models\UserTrustedDevice;
 use App\Services\Auth\DeviceTrustService;
@@ -43,15 +44,19 @@ final class DeviceTrustServiceTest extends BrowserKitTestCase
     /** @var \Mockery\MockInterface&ITransactionService */
     private $tx_service;
 
+    /** @var \Mockery\MockInterface&IUserRepository */
+    private $user_repo;
+
     public function setUp(): void
     {
         parent::setUp();
         $this->repo = Mockery::mock(IUserTrustedDeviceRepository::class);
+        $this->user_repo = Mockery::mock(IUserRepository::class);
         $this->audit_service = Mockery::mock(ITwoFactorAuditService::class);
         $this->audit_service->shouldReceive('log')->byDefault();
         $this->tx_service = Mockery::mock(ITransactionService::class);
         $this->tx_service->shouldReceive('transaction')->andReturnUsing(fn($cb) => $cb())->byDefault();
-        $this->service = new DeviceTrustService($this->repo, $this->audit_service, $this->tx_service);
+        $this->service = new DeviceTrustService($this->repo, $this->audit_service, $this->tx_service, $this->user_repo);
     }
 
     public function tearDown(): void
@@ -66,7 +71,7 @@ final class DeviceTrustServiceTest extends BrowserKitTestCase
 
     public function testIsDeviceTrustedNullCookie(): void
     {
-        $user = Mockery::mock(User::class);
+        $user = $this->makeUser();
         $user->shouldReceive('getTwoFactorMethod')->andReturn(User::MFAMethod_OTP);
         $this->repo->shouldNotReceive('getByUserAndDeviceIdentifier');
 
@@ -75,7 +80,7 @@ final class DeviceTrustServiceTest extends BrowserKitTestCase
 
     public function testIsDeviceTrustedEmptyCookie(): void
     {
-        $user = Mockery::mock(User::class);
+        $user = $this->makeUser();
         $user->shouldReceive('getTwoFactorMethod')->andReturn(User::MFAMethod_OTP);
         $this->repo->shouldNotReceive('getByUserAndDeviceIdentifier');
 
@@ -84,7 +89,7 @@ final class DeviceTrustServiceTest extends BrowserKitTestCase
 
     public function testIsDeviceTrustedWrongCookie(): void
     {
-        $user = Mockery::mock(User::class);
+        $user = $this->makeUser();
         $user->shouldReceive('getTwoFactorMethod')->andReturn(User::MFAMethod_OTP);
         $this->repo
             ->shouldReceive('getByUserAndDeviceIdentifier')
@@ -96,7 +101,7 @@ final class DeviceTrustServiceTest extends BrowserKitTestCase
 
     public function testIsDeviceTrustedRevokedDevice(): void
     {
-        $user = Mockery::mock(User::class);
+        $user = $this->makeUser();
         $user->shouldReceive('getTwoFactorMethod')->andReturn(User::MFAMethod_OTP);
 
         $device = $this->makeDevice(expired: false, revoked: true);
@@ -111,7 +116,7 @@ final class DeviceTrustServiceTest extends BrowserKitTestCase
 
     public function testIsDeviceTrustedExpiredDevice(): void
     {
-        $user = Mockery::mock(User::class);
+        $user = $this->makeUser();
         $user->shouldReceive('getTwoFactorMethod')->andReturn(User::MFAMethod_OTP);
 
         $device = $this->makeDevice(expired: true, revoked: false);
@@ -126,7 +131,7 @@ final class DeviceTrustServiceTest extends BrowserKitTestCase
 
     public function testIsDeviceTrustedValidDevice(): void
     {
-        $user = Mockery::mock(User::class);
+        $user = $this->makeUser();
         $user->shouldReceive('getTwoFactorMethod')->andReturn(User::MFAMethod_OTP);
 
         $device = $this->makeDevice(expired: false, revoked: false);
@@ -142,7 +147,7 @@ final class DeviceTrustServiceTest extends BrowserKitTestCase
 
     public function testIsDeviceTrustedUpdatesLastSeenAt(): void
     {
-        $user = Mockery::mock(User::class);
+        $user = $this->makeUser();
         $user->shouldReceive('getTwoFactorMethod')->andReturn(User::MFAMethod_OTP);
 
         $device = $this->makeDevice(expired: false, revoked: false);
@@ -168,7 +173,7 @@ final class DeviceTrustServiceTest extends BrowserKitTestCase
 
     public function testTrustDeviceReturnsToken(): void
     {
-        $user = Mockery::mock(User::class);
+        $user = $this->makeUser();
         $user->shouldReceive('getTwoFactorMethod')->andReturn(User::MFAMethod_OTP);
 
         $this->repo->shouldReceive('add')->once();
@@ -181,7 +186,7 @@ final class DeviceTrustServiceTest extends BrowserKitTestCase
 
     public function testTrustDeviceStoresHash(): void
     {
-        $user = Mockery::mock(User::class);
+        $user = $this->makeUser();
         $user->shouldReceive('getTwoFactorMethod')->andReturn(User::MFAMethod_OTP);
 
         /** @var UserTrustedDevice|null $persistedDevice */
@@ -203,7 +208,7 @@ final class DeviceTrustServiceTest extends BrowserKitTestCase
 
     public function testTrustDeviceRawTokenNotStored(): void
     {
-        $user = Mockery::mock(User::class);
+        $user = $this->makeUser();
         $user->shouldReceive('getTwoFactorMethod')->andReturn(User::MFAMethod_OTP);
 
         /** @var UserTrustedDevice|null $persistedDevice */
@@ -225,7 +230,7 @@ final class DeviceTrustServiceTest extends BrowserKitTestCase
 
     public function testTrustDeviceCreatesExactlyOneRecord(): void
     {
-        $user = Mockery::mock(User::class);
+        $user = $this->makeUser();
         $user->shouldReceive('getTwoFactorMethod')->andReturn(User::MFAMethod_OTP);
 
         $this->repo->shouldReceive('add')->once();
@@ -235,7 +240,7 @@ final class DeviceTrustServiceTest extends BrowserKitTestCase
 
     public function testTrustDeviceEmitsDeviceTrustedAuditEvent(): void
     {
-        $user = Mockery::mock(User::class);
+        $user = $this->makeUser();
         $user->shouldReceive('getTwoFactorMethod')->andReturn(User::MFAMethod_OTP);
 
         $this->repo->shouldReceive('add')->once();
@@ -250,7 +255,7 @@ final class DeviceTrustServiceTest extends BrowserKitTestCase
 
     public function testTrustDeviceSetsExpiresAtFromConfig(): void
     {
-        $user = Mockery::mock(User::class);
+        $user = $this->makeUser();
         $user->shouldReceive('getTwoFactorMethod')->andReturn(User::MFAMethod_OTP);
 
         /** @var UserTrustedDevice|null $persistedDevice */
@@ -279,7 +284,7 @@ final class DeviceTrustServiceTest extends BrowserKitTestCase
 
     public function testRemoveTrustedDevicesRevokesEveryActiveDeviceAndLogsOneEventEach(): void
     {
-        $user = Mockery::mock(User::class);
+        $user = $this->makeUser();
         $user->shouldReceive('getTwoFactorMethod')->andReturn(User::MFAMethod_OTP);
 
         $devices = [
@@ -313,7 +318,7 @@ final class DeviceTrustServiceTest extends BrowserKitTestCase
 
     public function testRemoveTrustedDevicesWithoutActiveDevicesLogsNothing(): void
     {
-        $user = Mockery::mock(User::class);
+        $user = $this->makeUser();
 
         $this->repo->shouldReceive('revokeAllActiveForUser')->once()->with($user)->andReturn([]);
         $this->audit_service->shouldNotReceive('log');
@@ -323,7 +328,7 @@ final class DeviceTrustServiceTest extends BrowserKitTestCase
 
     public function testRemoveTrustedDevicesSurvivesAuditFailure(): void
     {
-        $user = Mockery::mock(User::class);
+        $user = $this->makeUser();
         $user->shouldReceive('getTwoFactorMethod')->andReturn(User::MFAMethod_OTP);
 
         $device = $this->makeDevice(expired: false, revoked: false);
@@ -345,7 +350,7 @@ final class DeviceTrustServiceTest extends BrowserKitTestCase
 
     public function testRevokeTrustedDeviceRevokesAndLogsOnce(): void
     {
-        $user = Mockery::mock(User::class);
+        $user = $this->makeUser();
         $user->shouldReceive('getTwoFactorMethod')->andReturn(User::MFAMethod_OTP);
 
         $device = $this->makeDevice(expired: false, revoked: false);
@@ -363,7 +368,7 @@ final class DeviceTrustServiceTest extends BrowserKitTestCase
 
     public function testRevokeTrustedDeviceThrowsWhenNotOwnedOrMissing(): void
     {
-        $user = Mockery::mock(User::class);
+        $user = $this->makeUser();
 
         $this->repo->shouldReceive('getByIdAndUser')->once()->with(42, $user)->andReturn(null);
         $this->repo->shouldNotReceive('add');
@@ -375,7 +380,7 @@ final class DeviceTrustServiceTest extends BrowserKitTestCase
 
     public function testRevokeAlreadyRevokedDeviceIsNoOp(): void
     {
-        $user = Mockery::mock(User::class);
+        $user = $this->makeUser();
 
         $device = $this->makeDevice(expired: false, revoked: true);
         $this->repo->shouldReceive('getByIdAndUser')->once()->andReturn($device);
@@ -387,7 +392,7 @@ final class DeviceTrustServiceTest extends BrowserKitTestCase
 
     public function testRevokeExpiredDeviceIsNoOp(): void
     {
-        $user = Mockery::mock(User::class);
+        $user = $this->makeUser();
 
         $device = $this->makeDevice(expired: true, revoked: false);
         $this->repo->shouldReceive('getByIdAndUser')->once()->andReturn($device);
@@ -415,6 +420,15 @@ final class DeviceTrustServiceTest extends BrowserKitTestCase
     // Helpers
     // -------------------------------------------------------------------------
 
+    /** A user the repository finds again: the service loads it inside its transactions. */
+    private function makeUser(): \Mockery\MockInterface
+    {
+        $user = Mockery::mock(User::class);
+        $user->shouldReceive('getId')->andReturn(1);
+        $this->user_repo->shouldReceive('getById')->with(1)->andReturn($user)->byDefault();
+        return $user;
+    }
+
     private function makeDevice(bool $expired, bool $revoked): UserTrustedDevice
     {
         $device = new UserTrustedDevice();
@@ -436,6 +450,8 @@ final class DeviceTrustServiceTest extends BrowserKitTestCase
         $device->setTrustedAt($now);
         $device->setLastSeenAt(clone $now);
 
+        // the service loads the device again inside its transaction
+        $this->repo->shouldReceive('getById')->andReturn($device)->byDefault();
         return $device;
     }
 }
