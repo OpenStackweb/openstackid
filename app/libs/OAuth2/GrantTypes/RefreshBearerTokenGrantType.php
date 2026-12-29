@@ -133,14 +133,7 @@ final class RefreshBearerTokenGrantType extends AbstractGrantType
         $refresh_token = $this->token_service->getRefreshToken($refresh_token_value);
 
         if (is_null($refresh_token)) {
-            throw new InvalidGrantTypeException
-            (
-                sprintf
-                (
-                    "Refresh token %s does not exists.",
-                    $refresh_token_value
-                )
-            );
+            throw new InvalidGrantTypeException("Refresh token does not exist.");
         }
 
         if ($refresh_token->getClientId() !== $this->current_client->getClientId()) {
@@ -148,8 +141,8 @@ final class RefreshBearerTokenGrantType extends AbstractGrantType
             (
                 sprintf
                 (
-                    "Refresh token %s does not belongs to client %s.",
-                    $refresh_token_value, $this->current_client->getClientId()
+                    "Refresh token does not belong to client %s.",
+                    $this->current_client->getClientId()
                 )
             );
         }

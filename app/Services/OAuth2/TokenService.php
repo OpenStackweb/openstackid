@@ -697,7 +697,7 @@ final class TokenService extends AbstractService implements ITokenService
             $rotate
         ) {
 
-            Log::debug(sprintf("TokenService::createAccessTokenFromRefreshToken refresh_token %s scope %s", $refresh_token->getValue(), $scope));
+            Log::debug(sprintf("TokenService::createAccessTokenFromRefreshToken refresh_token hash %s scope %s", Hash::compute('sha256', $refresh_token->getValue()), $scope));
 
             // a refresh token must not outlive the account that owns it: if the owner was locked
             // (deactivated) after the token was issued, the grant is no longer valid
@@ -1238,9 +1238,9 @@ final class TokenService extends AbstractService implements ITokenService
 
         if (is_null($refresh_token_db)) {
             if ($this->isRefreshTokenRevoked($hashed_value))
-                throw new RevokedRefreshTokenException(sprintf("revoked refresh token %s !", $value));
+                throw new RevokedRefreshTokenException("Refresh token is revoked.");
 
-            throw new InvalidGrantTypeException(sprintf("refresh token %s does not exists!", $value));
+            throw new InvalidGrantTypeException("Refresh token does not exist.");
         }
 
         // explicitly invalidated (rotation / replay detection) : never ignored
@@ -1250,11 +1250,7 @@ final class TokenService extends AbstractService implements ITokenService
             throw new ReplayAttackRefreshTokenException
             (
                 $value,
-                sprintf
-                (
-                    "refresh token %s is void",
-                    $value
-                )
+                "Refresh token is void."
             );
         }
 
@@ -1674,8 +1670,8 @@ final class TokenService extends AbstractService implements ITokenService
     public function invalidateRefreshToken(string $value, bool $is_hashed = false, ?User $current_user = null)
     {
         return $this->tx_service->transaction(function () use ($value, $is_hashed, $current_user) {
-            Log::debug(sprintf("TokenService::invalidateRefreshToken value %s is_hashed %b", $value, $is_hashed));
             $hashed_value = !$is_hashed ? Hash::compute('sha256', $value) : $value;
+            Log::debug(sprintf("TokenService::invalidateRefreshToken hash %s", $hashed_value));
             // under the row lock the refresh token grant takes: a refresh of this token running now commits
             // before it is voided. When the client does not rotate, the access tokens that refresh issued are
             // linked to this token, so they are found and revoked afterwards. Limit: with the rotate refresh
@@ -1684,11 +1680,11 @@ final class TokenService extends AbstractService implements ITokenService
             // already rotated token (revoking the tokens of the user or of the client does cover it)
             $refresh_token = $this->refresh_token_repository->getByValueForUpdate($hashed_value);
             if (is_null($refresh_token)) {
-                Log::debug(sprintf("TokenService::invalidateRefreshToken refresh token %s not found", $value));
+                Log::debug(sprintf("TokenService::invalidateRefreshToken refresh token hash %s not found", $hashed_value));
                 return false;
             }
             if (!is_null($current_user) && !$current_user->belongToGroup(IGroupSlugs::SuperAdminGroup) && $refresh_token->hasOwner() && $refresh_token->getOwnerId() != $current_user->getId()) {
-                throw new ValidationException(sprintf("Refresh Token %s does not belongs to user id %s.", $value, $current_user->getId()));
+                throw new ValidationException(sprintf("Refresh Token does not belong to user id %s.", $current_user->getId()));
             }
 
             $refresh_token->setVoid();
@@ -1713,7 +1709,7 @@ final class TokenService extends AbstractService implements ITokenService
     public function revokeRefreshToken(string $value, bool $is_hashed = false, ?User $current_user = null)
     {
         return $this->tx_service->transaction(function () use ($value, $is_hashed, $current_user) {
-            Log::debug(sprintf("TokenService::revokeRefreshToken value %s is_hashed %b", $value, $is_hashed));
+            Log::debug(sprintf("TokenService::revokeRefreshToken hash %s", !$is_hashed ? Hash::compute('sha256', $value) : $value));
             $res = $this->invalidateRefreshToken($value, $is_hashed, $current_user);
             return $res && $this->clearAccessTokensForRefreshToken($value, $is_hashed);
         });
@@ -1729,9 +1725,9 @@ final class TokenService extends AbstractService implements ITokenService
     public function clearAccessTokensForRefreshToken($value, $is_hashed = false)
     {
 
-        Log::debug(sprintf("TokenService::clearAccessTokensForRefreshToken value %s is_hashed %b", $value, $is_hashed));
-
         $hashed_value = !$is_hashed ? Hash::compute('sha256', $value) : $value;
+
+        Log::debug(sprintf("TokenService::clearAccessTokensForRefreshToken hash %s", $hashed_value));
 
         $refresh_token_db = $this->refresh_token_repository->getByValue($hashed_value);
 
