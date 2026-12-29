@@ -107,6 +107,29 @@ final class TokenRevocationRaceTest extends OpenStackIDBaseTestCase
         $this->assertResponseStatus(200);
     }
 
+    public function testRetriedRefreshQueuesTheRenewalAuditOnce(): void
+    {
+        [, $refresh_token] = $this->issueTokens();
+
+        $queued = 0;
+        $real = app(BusDispatcher::class);
+        $counting = Mockery::mock($real)->makePartial();
+        $counting->shouldReceive('dispatch')->andReturnUsing(function ($job) use ($real, &$queued) {
+            if ($job instanceof AddUserAction && str_contains(serialize($job), 'Access token renewed'))
+                $queued++;
+            return $real->dispatch($job);
+        });
+        $this->app->instance(BusDispatcher::class, $counting);
+
+        // the audit of the first attempt is registered before the insert that fails
+        $deadlock = $this->failNextAccessTokenInsertWithADeadlock();
+        $this->refresh($refresh_token);
+
+        $this->assertTrue($deadlock->thrown, 'the first attempt was not rolled back');
+        $this->assertResponseStatus(200);
+        $this->assertSame(1, $queued);
+    }
+
     public function testIssuanceFailedByAnErrorLeavesNoUncommittedAccessTokenOnTheCache(): void
     {
         [, $refresh_token] = $this->issueTokens();

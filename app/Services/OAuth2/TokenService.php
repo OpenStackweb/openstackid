@@ -690,15 +690,11 @@ final class TokenService extends AbstractService implements ITokenService
     public function createAccessTokenFromRefreshToken(RefreshToken $refresh_token, $scope = null, bool $rotate = false)
     {
 
-        // the user action is dispatched once the issuance is committed, not on every attempt
-        $renewal_action = null;
-
         //preserve entire operation on db transaction...
         $access_token = $this->issueInTransaction(function () use (
             $refresh_token,
             $scope,
-            $rotate,
-            &$renewal_action
+            $rotate
         ) {
 
             Log::debug(sprintf("TokenService::createAccessTokenFromRefreshToken refresh_token %s scope %s", $refresh_token->getValue(), $scope));
@@ -788,10 +784,13 @@ final class TokenService extends AbstractService implements ITokenService
 
             if (!is_null($owner)) {
                 $access_token_db->setOwner($owner);
-                $renewal_action = [
-                    $owner->getId(),
-                    sprintf("Access token renewed from Refresh Token %s Client %s", $refresh_token_db->getId(), $client_id)
-                ];
+                $owner_id = $owner->getId();
+                $action = sprintf("Access token renewed from Refresh Token %s Client %s", $refresh_token_db->getId(), $client_id);
+                // runs once the issuance is committed (dropped with a rolled back attempt); best effort: a queue
+                // that rejects it is logged and does not fail the response that carries the new tokens
+                $this->tx_service->afterCommit(function () use ($owner_id, $action) {
+                    AddUserAction::dispatch($owner_id, IPHelper::getUserIp(), $action);
+                });
             }
 
             // flushed now: the rotation below looks it up (createRefreshToken) in this same transaction
@@ -815,16 +814,6 @@ final class TokenService extends AbstractService implements ITokenService
 
             return $access_token;
         });
-
-        // the issuance is committed (with the rotation, the former refresh token is void already): the audit
-        // is best effort, a queue that rejects it must not fail the response that carries the new tokens
-        if (!is_null($renewal_action)) {
-            try {
-                AddUserAction::dispatch($renewal_action[0], IPHelper::getUserIp(), $renewal_action[1]);
-            } catch (Exception $ex) {
-                Log::warning(sprintf("TokenService::createAccessTokenFromRefreshToken could not queue the user action: %s", $ex->getMessage()));
-            }
-        }
 
         return $access_token;
     }
