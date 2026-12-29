@@ -718,10 +718,10 @@ final class TokenService extends AbstractService implements ITokenService
             // one that starts now waits for this issuance to commit (and then finds its access token)
             $refresh_token_db = $this->refresh_token_repository->getByValueForUpdate($refresh_token_hashed_value);
             if (is_null($refresh_token_db)) {
-                throw new InvalidGrantTypeException(sprintf("Refresh token %s does not exists.", $refresh_token_value));
+                throw new InvalidGrantTypeException("Refresh token does not exist.");
             }
             if ($refresh_token_db->isVoid()) {
-                throw new InvalidGrantTypeException(sprintf("Refresh token %s is revoked or expired.", $refresh_token_value));
+                throw new InvalidGrantTypeException("Refresh token is revoked or expired.");
             }
 
             //validate scope if present...
