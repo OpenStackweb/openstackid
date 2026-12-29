@@ -146,10 +146,16 @@ final class GroupService extends AbstractService implements IGroupService
      */
     public function addUser2Group(Group $group, int $user_id): void
     {
-       $user = $this->tx_service->transaction(function() use($group, $user_id){
+       $group_id = $group->getId();
+       $user = $this->tx_service->transaction(function() use($group_id, $user_id){
             $user = $this->user_repository->getById($user_id);
             if(is_null($user))
                 throw new EntityNotFoundException();
+
+            // loaded inside the transaction: a retry does not know the instance the caller holds
+            $group = $this->group_repository->getById($group_id);
+            if(!$group instanceof Group)
+                throw new EntityNotFoundException("group not found");
 
             $user->addToGroup($group);
             return $user;
@@ -172,10 +178,16 @@ final class GroupService extends AbstractService implements IGroupService
      */
     public function removeUserFromGroup(Group $group, int $user_id): void
     {
-        $user = $this->tx_service->transaction(function() use($group, $user_id){
+        $group_id = $group->getId();
+        $user = $this->tx_service->transaction(function() use($group_id, $user_id){
             $user = $this->user_repository->getById($user_id);
             if(is_null($user))
                 throw new EntityNotFoundException();
+
+            // loaded inside the transaction: a retry does not know the instance the caller holds
+            $group = $this->group_repository->getById($group_id);
+            if(!$group instanceof Group)
+                throw new EntityNotFoundException("group not found");
 
             $user->removeFromGroup($group);
 

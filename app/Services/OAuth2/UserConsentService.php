@@ -64,7 +64,16 @@ class UserConsentService extends AbstractService implements IUserConsentService
      */
     public function addUserConsent(User $user, Client $client, string $scopes):UserConsent
     {
-        return $this->tx_service->transaction(function() use($user, $client, $scopes){
+        $user_id = $user->getId();
+        $client_id = $client->getId();
+        return $this->tx_service->transaction(function() use($user_id, $client_id, $scopes){
+            // loaded inside the transaction: a retry does not know the instances the caller holds
+            $user = $this->user_repository->getById($user_id);
+            if(!$user instanceof User)
+                throw new EntityNotFoundException("user not found");
+            $client = $this->client_repository->getById($client_id);
+            if(!$client instanceof Client)
+                throw new EntityNotFoundException("client not found");
 
             $scope_set = explode(' ', $scopes);
             sort($scope_set);

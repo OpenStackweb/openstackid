@@ -12,6 +12,7 @@
  * limitations under the License.
  **/
 
+use Auth\Repositories\IUserRepository;
 use App\libs\Utils\URLUtils;
 use App\Services\AbstractService;
 use Auth\User;
@@ -47,16 +48,23 @@ final class TrustedSitesService extends AbstractService implements ITrustedSites
      * @param ILogService $log_service
      * @param ITransactionService $tx_service
      */
+	/**
+	 * @var IUserRepository
+	 */
+	private $user_repository;
+
 	public function __construct
     (
         IOpenIdTrustedSiteRepository $repository,
         ILogService $log_service,
-        ITransactionService $tx_service
+        ITransactionService $tx_service,
+        IUserRepository $user_repository
     )
 	{
 	    parent::__construct($tx_service);
 		$this->repository  = $repository;
 		$this->log_service = $log_service;
+		$this->user_repository = $user_repository;
 	}
 
     /**
@@ -69,12 +77,18 @@ final class TrustedSitesService extends AbstractService implements ITrustedSites
     public function addTrustedSite(User $user, string $realm, string $policy, $data = []):OpenIdTrustedSite
 	{
 
-	    return $this->tx_service->transaction(function() use($user, $realm, $policy, $data){
+	    $user_id = $user->getId();
+	    return $this->tx_service->transaction(function() use($user_id, $realm, $policy, $data){
             $site = null;
             try {
 
                 if (!OpenIdUriHelper::isValidRealm($realm))
                     throw new OpenIdInvalidRealmException(sprintf('realm %s is invalid', $realm));
+
+                // loaded inside the transaction: a retry does not know the instance the caller holds
+                $user = $this->user_repository->getById($user_id);
+                if (!$user instanceof User)
+                    throw new EntityNotFoundException("user not found");
 
                 $site  = new OpenIdTrustedSite;
                 $site->setRealm($realm);
