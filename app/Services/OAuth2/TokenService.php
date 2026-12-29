@@ -1587,8 +1587,7 @@ final class TokenService extends AbstractService implements ITokenService
         $hashed_value = $access_token_db->getValue();
 
         // mark first, then delete the cache entry: a read that misses the cache while the transaction is open
-        // still finds the row and stores the token on the cache again, and it must find the mark when it checks
-        // after storing (see getAccessToken)
+        // still finds the row, and its conditional store must find the mark (see storeAccessTokenDBOnCache)
         $this->addAccessTokenRevokedMark($hashed_value, $mark_lifetime);
 
         //delete from cache
