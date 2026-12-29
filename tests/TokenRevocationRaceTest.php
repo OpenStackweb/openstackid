@@ -212,6 +212,32 @@ final class TokenRevocationRaceTest extends OpenStackIDBaseTestCase
         $this->assertEquals(OAuth2Protocol::OAuth2Protocol_Error_AccessDenied, $fragment['error'] ?? null);
     }
 
+    /**
+     * Hybrid flow ("code token"): the access token goes out from the authorization endpoint too, so the error is
+     * the one of that endpoint and not the invalid_grant of the token endpoint.
+     */
+    public function testHybridFlowSeesADeactivationCommittedAfterTheOwnerWasLoaded(): void
+    {
+        Session::put("openid.authorization.response", IAuthService::AuthorizationResponse_AllowOnce);
+
+        $this->deactivateFromAnotherConnection();
+        $response = $this->action("POST", "OAuth2\OAuth2ProviderController@auth", [
+            OAuth2Protocol::OAuth2Protocol_ClientId     => self::ClientId,
+            OAuth2Protocol::OAuth2Protocol_RedirectUri  => 'https://www.test.com/oauth2',
+            OAuth2Protocol::OAuth2Protocol_ResponseType => 'code token',
+            OAuth2Protocol::OAuth2Protocol_Scope        => 'openid profile email',
+            OAuth2Protocol::OAuth2Protocol_Nonce        => 'n-0S6_WzA2Mj',
+            OAuth2Protocol::OAuth2Protocol_State        => '123456',
+        ], [], [], []);
+
+        $this->assertResponseStatus(302);
+        $fragment = [];
+        parse_str((string)parse_url($response->getTargetUrl(), PHP_URL_FRAGMENT), $fragment);
+        $this->assertArrayNotHasKey('access_token', $fragment);
+        $this->assertArrayNotHasKey('code', $fragment);
+        $this->assertEquals(OAuth2Protocol::OAuth2Protocol_Error_AccessDenied, $fragment['error'] ?? null);
+    }
+
     // -------------------------------------------------------------------------
     // Refresh token revoked while the refresh runs
     // -------------------------------------------------------------------------

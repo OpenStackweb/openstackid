@@ -13,8 +13,10 @@
  * limitations under the License.
  **/
 
+use OAuth2\Exceptions\AccessDeniedException;
 use OAuth2\Exceptions\InvalidApplicationType;
 use OAuth2\Exceptions\InvalidClientType;
+use OAuth2\Exceptions\InvalidGrantTypeException;
 use OAuth2\Exceptions\InvalidOAuth2Request;
 use OAuth2\Exceptions\OAuth2GenericException;
 use OAuth2\Models\AuthorizationCode;
@@ -195,11 +197,16 @@ class HybridGrantType extends InteractiveGrantType
 
         if (in_array(OAuth2Protocol::OAuth2Protocol_ResponseType_Token, $request->getResponseType(false)))
         {
-            $access_token = $this->token_service->createAccessToken
-            (
-                $auth_code,
-                $request->getRedirectUri()
-            );
+            try {
+                $access_token = $this->token_service->createAccessToken
+                (
+                    $auth_code,
+                    $request->getRedirectUri()
+                );
+            } catch (InvalidGrantTypeException $ex) {
+                // the owner was deactivated meanwhile: invalid_grant is an error of the token endpoint
+                throw new AccessDeniedException($ex->getMessage());
+            }
         }
 
         if (in_array(OAuth2Protocol::OAuth2Protocol_ResponseType_IdToken, $request->getResponseType(false)))
