@@ -16,6 +16,7 @@ use App\Events\UserEmailUpdated;
 use App\Jobs\AddUserAction;
 use App\Jobs\PublishUserCreated;
 use App\Jobs\PublishUserUpdated;
+use App\Mail\OAuth2PasswordlessOTPMail;
 use App\Mail\UserEmailVerificationRequest;
 use App\Mail\UserEmailVerificationSuccess;
 use App\Mail\UserPasswordResetMail;
@@ -158,6 +159,20 @@ final class TransactionRetryUserFlowsTest extends OpenStackIDBaseTestCase
         $this->assertSame(1, DB::table('oauth2_otp')->where('value', $code)->count(), 'the code was sent but never stored');
         Mail::assertQueuedCount(1);
         Bus::assertDispatchedTimes(AddUserAction::class, 1);
+    }
+
+    public function testACodeIsSentOnceWhenRetriedAfterTheMailWasBuilt(): void
+    {
+        // the code is stored by the first transaction, the second one mails it
+        $state = $this->deadlockOnceAfterFlush(fn(UnitOfWork $uow) => !empty(array_filter(
+            $uow->getScheduledEntityInsertions(),
+            fn(object $entity) => $entity instanceof OAuth2OTP
+        )));
+
+        $this->emitCode(self::USER_EMAIL);
+
+        $this->assertTrue($state->raised, 'the deadlock was not injected');
+        Mail::assertQueued(OAuth2PasswordlessOTPMail::class, 1);
     }
 
     public function testACodeIsRedeemedByARetriedLogin(): void
