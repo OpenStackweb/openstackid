@@ -14,6 +14,7 @@
 use OpenId\Services\OpenIdServiceCatalog;
 use Utils\Services\IAuthService;
 use OpenId\Repositories\IOpenIdTrustedSiteRepository;
+use Auth\Repositories\IUserRepository;
 use Auth\User;
 use LaravelDoctrine\ORM\Facades\EntityManager;
 use Mockery;
@@ -38,6 +39,12 @@ final class TrustedSitesServiceTest extends BrowserKitTestCase {
 
 		$mock_user = Mockery::mock(User::class);
 		$mock_user->shouldReceive('addTrustedSite');
+		$mock_user->shouldReceive('getId')->andReturn(1);
+
+		// the service loads the user by id inside its transaction
+		$user_repo_mock = Mockery::mock(IUserRepository::class);
+		$user_repo_mock->shouldReceive('getById')->with(1)->andReturn($mock_user);
+		$this->app->instance(IUserRepository::class, $user_repo_mock);
 
 		$service = $this->app[OpenIdServiceCatalog::TrustedSitesService];
 		$res = $service->addTrustedSite($mock_user,
