@@ -23,6 +23,7 @@ use App\Mail\UserPasswordResetMail;
 use App\Mail\UserPasswordResetRequestMail;
 use App\Mail\WelcomeNewUserEmail;
 use App\Services\Auth\IUserService;
+use Services\OAuth2\TokenService;
 use Auth\User;
 use Doctrine\ORM\UnitOfWork;
 use Illuminate\Support\Facades\App;
@@ -39,6 +40,7 @@ use libs\utils\ITransactionService;
 use Models\OAuth2\AccessToken as AccessTokenDB;
 use Models\OAuth2\Client;
 use Models\OAuth2\OAuth2OTP;
+use Models\OAuth2\RefreshToken as RefreshTokenDB;
 use OAuth2\OAuth2Message;
 use OAuth2\Models\IClient;
 use OAuth2\OAuth2Protocol;
@@ -48,6 +50,7 @@ use OAuth2\Services\ITokenService;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\Concerns\InjectsDeadlock;
 use Utils\Services\IAuthService;
+use Utils\Services\ICacheService;
 
 /**
  * A transaction that is retried must store the same changes, and queue the same mails and jobs,
@@ -269,6 +272,32 @@ final class TransactionRetryUserFlowsTest extends OpenStackIDBaseTestCase
         $this->assertTrue($state->raised, 'the deadlock was not injected');
         $this->assertSame($before + 1, DB::table('oauth2_access_token')->count());
         $this->assertSame($otp->getUserId(), App::make(ITokenService::class)->getAccessToken($token->getValue())->getUserId());
+    }
+
+    public function testARefreshTokenIsCountedOnceWhenItsTransactionIsRetried(): void
+    {
+        $scope = 'openid ' . OAuth2Protocol::OfflineAccess_Scope;
+        $id = $this->client()->getId();
+        DB::table('oauth2_client')->where('id', $id)->update(['use_refresh_token' => 1]);
+        EntityManager::clear();
+        $client = EntityManager::getRepository(Client::class)->find($id);
+        $client_id = $client->getClientId();
+        $code = App::make(ITokenService::class)->createOTPFromPayload([
+            'connection' => OAuth2Protocol::OAuth2PasswordlessConnectionEmail,
+            'send'       => OAuth2Protocol::OAuth2PasswordlessSendCode,
+            'email'      => self::USER_EMAIL,
+            'scope'      => $scope,
+        ], $client)->getValue();
+        $otp = OAuth2OTP::fromParams(self::USER_EMAIL, OAuth2Protocol::OAuth2PasswordlessConnectionEmail, $code, $scope);
+        $client = EntityManager::getRepository(Client::class)->find($id);
+        $state = $this->deadlockOnceOnInsertOf(RefreshTokenDB::class);
+
+        App::make(ITokenService::class)->createAccessTokenFromOTP($otp, $client);
+
+        $this->assertTrue($state->raised, 'the deadlock was not injected');
+        $cache = App::make(ICacheService::class);
+        $this->assertEquals(1, $cache->getSingleValue($client_id . TokenService::ClientRefreshTokensQty));
+        $this->assertEquals(1, $cache->getSingleValue($client_id . TokenService::ClientAccessTokensQty));
     }
 
     public static function userCommands(): array
