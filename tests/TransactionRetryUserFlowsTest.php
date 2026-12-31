@@ -252,6 +252,25 @@ final class TransactionRetryUserFlowsTest extends OpenStackIDBaseTestCase
         Mail::assertQueued(OAuth2PasswordlessOTPMail::class, 1);
     }
 
+    public function testATokenIsIssuedForACodeWhenRetriedAfterItWasBuilt(): void
+    {
+        $code = $this->emitCode(self::USER_EMAIL, $this->client());
+        $otp = $this->claim(self::USER_EMAIL, $code);
+        $client = $this->client();
+        $before = DB::table('oauth2_access_token')->count();
+        // the flush that stores the token, what the closure does after it has already run once
+        $state = $this->deadlockOnceAfterFlush(fn(UnitOfWork $uow) => !empty(array_filter(
+            $uow->getScheduledEntityInsertions(),
+            fn(object $entity) => $entity instanceof AccessTokenDB
+        )));
+
+        $token = App::make(ITokenService::class)->createAccessTokenFromOTP($otp, $client);
+
+        $this->assertTrue($state->raised, 'the deadlock was not injected');
+        $this->assertSame($before + 1, DB::table('oauth2_access_token')->count());
+        $this->assertSame($otp->getUserId(), App::make(ITokenService::class)->getAccessToken($token->getValue())->getUserId());
+    }
+
     public static function userCommands(): array
     {
         return [['idp:create-raw-user'], ['idp:create-super-admin']];
