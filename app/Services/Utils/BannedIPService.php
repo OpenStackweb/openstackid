@@ -11,6 +11,8 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  **/
+use Illuminate\Support\Facades\App;
+use Auth\Repositories\IUserRepository;
 use App\Http\Utils\IUserIPHelperProvider;
 use App\libs\Auth\Repositories\IBannedIPRepository;
 use App\Services\AbstractService;
@@ -106,7 +108,8 @@ final class BannedIPService extends AbstractService implements IBannedIPService
                     $banned_ip->setHits($initial_hits);
 
                     if (Auth::check()) {
-                        $banned_ip->setUser(Auth::user());
+                        // looked up inside the transaction: after a retry the user held by the guard is detached
+                        $banned_ip->setUser(App::make(IUserRepository::class)->getById(Auth::id()));
                     }
 
                     if($banned_ip->isNew())

@@ -433,7 +433,7 @@ final class ClientService extends AbstractService implements IClientService
         $do_create = function () use ($payload) {
             return $this->tx_service->transaction(function () use ($payload) {
 
-                $current_user  = $this->auth_service->getCurrentUser();
+                $current_user  = $this->loadCurrentUser();
 
                 $app_name =  trim($payload['app_name']);
 
@@ -492,7 +492,7 @@ final class ClientService extends AbstractService implements IClientService
         $do_update = function () use ($id, $payload) {
             return $this->tx_service->transaction(function () use ($id, $payload) {
 
-                $editing_user = $this->auth_service->getCurrentUser();
+                $editing_user = $this->loadCurrentUser();
 
                 $client = $this->client_repository->getById($id);
 
@@ -618,7 +618,7 @@ final class ClientService extends AbstractService implements IClientService
                 throw new ValidationException(sprintf('you cant assign to this client api scope %s', $scope_id));
 
             $client->addScope($scope);
-            $client->setEditedBy($this->auth_service->getCurrentUser());
+            $client->setEditedBy($this->loadCurrentUser());
             return $client;
         });
     }
@@ -647,7 +647,7 @@ final class ClientService extends AbstractService implements IClientService
                 throw new ValidationException(sprintf("Scope %s can not be removed.",  OAuth2Protocol::OfflineAccess_Scope));
             }
             $client->removeScope($scope);
-            $client->setEditedBy($this->auth_service->getCurrentUser());
+            $client->setEditedBy($this->loadCurrentUser());
             return $client;
         });
 
@@ -679,7 +679,7 @@ final class ClientService extends AbstractService implements IClientService
 
         return $this->tx_service->transaction(function () use ($id)
         {
-            $current_user = $this->auth_service->getCurrentUser();
+            $current_user = $this->loadCurrentUser();
 
             $client = $this->client_repository->getById($id);
 
@@ -723,8 +723,10 @@ final class ClientService extends AbstractService implements IClientService
                 throw new EntityNotFoundException($id, sprintf("client id %s does not exists!", $id));
             }
             $client->setLocked(true);
-            $client->setEditedBy($this->auth_service->getCurrentUser());
-            Event::dispatch(new OAuth2ClientLocked($client->getClientId()));
+            $client->setEditedBy($this->loadCurrentUser());
+            // its listener mails the owner: once the lock is committed, and only once
+            $client_id = $client->getClientId();
+            $this->tx_service->afterCommit(fn() => Event::dispatch(new OAuth2ClientLocked($client_id)));
             return $client;
         });
 
@@ -744,7 +746,7 @@ final class ClientService extends AbstractService implements IClientService
                 throw new EntityNotFoundException($id, sprintf("client id %s does not exists!", $id));
             }
             $client->setLocked(false);
-            $client->setEditedBy($this->auth_service->getCurrentUser());
+            $client->setEditedBy($this->loadCurrentUser());
             return $client;
         });
 
@@ -766,7 +768,7 @@ final class ClientService extends AbstractService implements IClientService
                 throw new EntityNotFoundException($id, sprintf("client id %s does not exists!", $id));
             }
             $client->setActive($active);
-            $client->setEditedBy($this->auth_service->getCurrentUser());
+            $client->setEditedBy($this->loadCurrentUser());
             return $client;
         });
     }
@@ -786,7 +788,7 @@ final class ClientService extends AbstractService implements IClientService
                 throw new EntityNotFoundException($id, sprintf("client id %s does not exists!", $id));
             }
             $client->setUseRefreshToken($use_refresh_token);
-            $client->setEditedBy($this->auth_service->getCurrentUser());
+            $client->setEditedBy($this->loadCurrentUser());
             return $client;
         });
     }
@@ -807,8 +809,20 @@ final class ClientService extends AbstractService implements IClientService
             }
 
             $client->setRotateRefreshToken($rotate_refresh_token);
-            $client->setEditedBy($this->auth_service->getCurrentUser());
+            $client->setEditedBy($this->loadCurrentUser());
             return $client;
         });
+    }
+
+    /**
+     * The signed in user as the current EntityManager manages it. The session guard holds the instance
+     * loaded by the request: a transaction that is retried runs on a new EntityManager, which does not
+     * know it.
+     * @return User|null
+     */
+    private function loadCurrentUser(): ?User
+    {
+        $user = $this->auth_service->getCurrentUser();
+        return is_null($user) ? null : $this->auth_service->getUserById($user->getId());
     }
 }

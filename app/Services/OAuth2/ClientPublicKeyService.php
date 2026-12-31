@@ -114,7 +114,9 @@ final class ClientPublicKeyService extends AsymmetricKeyService implements IClie
             );
 
             $client->addPublicKey($public_key);
-            $client->setEditedBy($this->auth_service->getCurrentUser());
+            // loaded inside the transaction: after a retry the instance held by the session guard is detached
+            $current_user = $this->auth_service->getCurrentUser();
+            $client->setEditedBy(is_null($current_user) ? null : $this->auth_service->getUserById($current_user->getId()));
 
             return $public_key;
         });
