@@ -26,6 +26,7 @@ use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Session;
 use Laminas\Math\Rand;
+use models\exceptions\EntityNotFoundException;
 use models\exceptions\ValidationException;
 use libs\utils\ITransactionService;
 use Utils\IPHelper;
@@ -81,6 +82,7 @@ final class RecoveryCodeService implements IRecoveryCodeService
     public function generateRecoveryCodes(User $user): RecoveryCodesBatch
     {
         $batch = $this->tx_service->transaction(function () use ($user) {
+            $user = $this->loadUser($user);
             $this->repository->lockUserRow($user);
             return $this->regenerateCodesForUser($user);
         });
@@ -99,6 +101,7 @@ final class RecoveryCodeService implements IRecoveryCodeService
         // codes are generated in one unit of work, with no second call nested
         // inside it (e.g. generateRecoveryCodes()).
         $batch = $this->tx_service->transaction(function () use ($user, $method) {
+            $user = $this->loadUser($user);
             // The lock re-hydrates $user from the database, so it must come
             // before enable2FA() mutates the entity.
             $this->repository->lockUserRow($user);
@@ -136,6 +139,7 @@ final class RecoveryCodeService implements IRecoveryCodeService
         // throwing inside the callback: a throw makes the transaction service
         // roll back and clear the EntityManager, which leaves $user detached.
         $outcome = $this->tx_service->transaction(function () use ($user, $batchId) {
+            $user = $this->loadUser($user);
             $this->repository->lockUserRow($user);
 
             $current = $this->repository->getCurrentBatchId($user);
@@ -186,6 +190,8 @@ final class RecoveryCodeService implements IRecoveryCodeService
      */
     public function requiresRecoveryCodeEnrollment(User $user): bool
     {
+        // the caller can hold an instance from before a retried write, which did not change it
+        $user = $this->loadUser($user);
         return $this->enrollmentRequired($user, $this->countUnusedRecoveryCodes($user));
     }
 
@@ -271,6 +277,7 @@ final class RecoveryCodeService implements IRecoveryCodeService
         // joins this transaction, and its failure, even when caught, marks the whole
         // unit of work rollback-only
         $revoked_devices = $this->tx_service->transaction(function () use ($user) {
+            $user = $this->loadUser($user);
             // serializes with a concurrent regenerate: it also deletes and inserts
             // codes. The lock re-hydrates $user, so it must precede disable2FA().
             $this->repository->lockUserRow($user);
@@ -308,6 +315,7 @@ final class RecoveryCodeService implements IRecoveryCodeService
     public function enableTwoFactorForUser(User $user, string $method, User $actor): void
     {
         $this->tx_service->transaction(function () use ($user, $method) {
+            $user = $this->loadUser($user);
             // the lock re-hydrates $user, so it must precede enable2FA()
             $this->repository->lockUserRow($user);
             $user->enable2FA($method);
@@ -391,6 +399,8 @@ final class RecoveryCodeService implements IRecoveryCodeService
      */
     public function getStatus(User $user): RecoveryCodesStatus
     {
+        // see requiresRecoveryCodeEnrollment()
+        $user = $this->loadUser($user);
         $remaining = $this->countUnusedRecoveryCodes($user);
 
         return new RecoveryCodesStatus(
@@ -400,5 +410,20 @@ final class RecoveryCodeService implements IRecoveryCodeService
             !is_null($user->getRecoveryCodesAcknowledgedAt()),
             $this->enrollmentRequired($user, $remaining)
         );
+    }
+
+    /**
+     * The entity the current EntityManager manages for a user received from the caller. A transaction
+     * that is retried runs on a new EntityManager, which does not know the caller's instance.
+     * @param User $user
+     * @return User
+     * @throws EntityNotFoundException
+     */
+    private function loadUser(User $user): User
+    {
+        $managed = $this->user_repository->getById($user->getId());
+        if (!$managed instanceof User)
+            throw new EntityNotFoundException('User not found.');
+        return $managed;
     }
 }

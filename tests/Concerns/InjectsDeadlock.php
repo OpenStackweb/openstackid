@@ -23,6 +23,20 @@ use LaravelDoctrine\ORM\Facades\Registry;
  */
 trait InjectsDeadlock
 {
+    /** What MySQL answers to the transaction it picks as the victim. */
+    private function deadlock(): DeadlockException
+    {
+        return new DeadlockException(
+            new class('Deadlock found when trying to get lock; try restarting transaction', 1213) extends \Exception implements \Doctrine\DBAL\Driver\Exception {
+                public function getSQLState(): ?string
+                {
+                    return '40001';
+                }
+            },
+            null
+        );
+    }
+
     /**
      * A deadlock, once, on the first flush whose unit of work matches: the outermost transaction runs again.
      * @param \Closure(UnitOfWork):bool $matches
@@ -35,8 +49,8 @@ trait InjectsDeadlock
 
         Registry::getManager('model')->getEventManager()->addEventListener(
             Events::onFlush,
-            new class($state, $matches) {
-                public function __construct(private object $state, private \Closure $matches)
+            new class($state, $matches, fn() => $this->deadlock()) {
+                public function __construct(private object $state, private \Closure $matches, private \Closure $deadlock)
                 {
                 }
 
@@ -45,15 +59,7 @@ trait InjectsDeadlock
                     if ($this->state->raised) return;
                     if (!($this->matches)($args->getObjectManager()->getUnitOfWork())) return;
                     $this->state->raised = true;
-                    throw new DeadlockException(
-                        new class('Deadlock found when trying to get lock; try restarting transaction', 1213) extends \Exception implements \Doctrine\DBAL\Driver\Exception {
-                            public function getSQLState(): ?string
-                            {
-                                return '40001';
-                            }
-                        },
-                        null
-                    );
+                    throw ($this->deadlock)();
                 }
             }
         );

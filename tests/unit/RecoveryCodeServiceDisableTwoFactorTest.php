@@ -91,6 +91,8 @@ final class RecoveryCodeServiceDisableTwoFactorTest extends BrowserKitTestCase
         $this->built_user_ids[] = $id;
         $user = Mockery::mock(User::class);
         $user->shouldReceive('getId')->andReturn($id);
+        // the service loads the user again inside its transaction
+        $this->user_repo->shouldReceive('getById')->with($id)->andReturn($user)->byDefault();
         $user->shouldReceive('getTwoFactorMethod')->andReturn(User::MFAMethod_OTP);
         $user->shouldReceive('isTwoFactorEnforcedByGroup')->andReturn($enforced);
         $user->shouldReceive('hasPasswordSet')->andReturn($hasPassword);

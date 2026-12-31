@@ -518,6 +518,11 @@ final class UserService extends AbstractService implements IUserService
                 }
             }
         } finally {
+            // the recovery code service changes the instance it loads: if its transaction was
+            // retried, the one held here still has the former 2FA state
+            if (!is_null($two_factor_change))
+                $user = $this->repository->getById($user->getId());
+
             try {
                 if (Config::get("queue.enable_message_broker", false) == true)
                     PublishUserUpdated::dispatch($user)->onConnection('message_broker');

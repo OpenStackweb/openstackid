@@ -13,6 +13,7 @@ namespace Tests\unit;
  * limitations under the License.
  **/
 
+use Auth\Repositories\IUserRepository;
 use App\Jobs\EmitAuditLogJob;
 use App\libs\Auth\Models\TwoFactorAuditLog;
 use App\Services\Auth\TwoFactorAuditService;
@@ -42,6 +43,9 @@ final class TwoFactorAuditServiceTest extends TestCase
     /** @var \Mockery\MockInterface&User */
     private $user;
 
+    /** @var \Mockery\MockInterface&IUserRepository */
+    private $user_repository;
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -49,10 +53,12 @@ final class TwoFactorAuditServiceTest extends TestCase
 
         $this->repository = Mockery::mock(ITwoFactorAuditLogRepository::class);
         $this->tx_service = Mockery::mock(ITransactionService::class);
-        $this->service = new TwoFactorAuditService($this->repository, $this->tx_service);
+        $this->user_repository = Mockery::mock(IUserRepository::class);
+        $this->service = new TwoFactorAuditService($this->repository, $this->tx_service, $this->user_repository);
 
         $this->user = Mockery::mock(User::class);
         $this->user->shouldReceive('getId')->andReturn(42);
+        $this->user_repository->shouldReceive('getById')->with(42)->andReturn($this->user)->byDefault();
     }
 
     protected function tearDown(): void
