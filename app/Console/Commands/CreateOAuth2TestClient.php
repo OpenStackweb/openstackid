@@ -17,7 +17,7 @@ use Auth\User;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\App;
 use libs\utils\ITransactionService;
-use LaravelDoctrine\ORM\Facades\EntityManager;
+use LaravelDoctrine\ORM\Facades\Registry;
 use Models\OAuth2\ApiScope;
 use Models\OAuth2\Client;
 use OAuth2\Models\IClient;
@@ -53,14 +53,14 @@ class CreateOAuth2TestClient extends Command
 
     public function handle(): int
     {
-        $repository = EntityManager::getRepository(Client::class);
+        $repository = Registry::getManager('model')->getRepository(Client::class);
         $client = $repository->findOneBy(['client_id' => self::CLIENT_ID]);
 
         if (is_null($client)) {
             // The consent screen's getDeveloperEmail() dereferences the
             // client's owner unconditionally - a client without one 500s
             // as soon as a real login reaches /accounts/user/consent.
-            $owner = EntityManager::getRepository(User::class)->findOneBy(['email' => self::OWNER_EMAIL]);
+            $owner = Registry::getManager('model')->getRepository(User::class)->findOneBy(['email' => self::OWNER_EMAIL]);
             if (is_null($owner)) {
                 // in a transaction of the service: the welcome mail and the jobs of a new user are queued
                 // after its commit, which never comes for a flush made outside of it
@@ -72,7 +72,7 @@ class CreateOAuth2TestClient extends Command
                     $owner->setFirstName(self::OWNER_EMAIL);
                     $owner->setLastName(self::OWNER_EMAIL);
                     $owner->setIdentifier(self::OWNER_EMAIL);
-                    EntityManager::persist($owner);
+                    Registry::getManager('model')->persist($owner);
                     return $owner;
                 });
             }
@@ -90,22 +90,22 @@ class CreateOAuth2TestClient extends Command
                 'use_refresh_token'          => true,
                 'redirect_uris'              => self::REDIRECT_URI,
             ]);
-            EntityManager::persist($client);
-            EntityManager::flush();
+            Registry::getManager('model')->persist($client);
+            Registry::getManager('model')->flush();
             $this->info('Created client: ' . self::CLIENT_ID);
         } else {
             $this->info('Client already exists: ' . self::CLIENT_ID);
         }
 
-        $scope = EntityManager::getRepository(ApiScope::class)->findOneBy(['name' => 'profile']);
+        $scope = Registry::getManager('model')->getRepository(ApiScope::class)->findOneBy(['name' => 'profile']);
         if (is_null($scope)) {
             $this->error("api scope 'profile' not found - run php artisan db:seed first");
             return 1;
         }
 
         $client->addScope($scope);
-        EntityManager::persist($client);
-        EntityManager::flush();
+        Registry::getManager('model')->persist($client);
+        Registry::getManager('model')->flush();
 
         return 0;
     }

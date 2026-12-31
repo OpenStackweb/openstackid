@@ -316,6 +316,33 @@ final class TransactionRetryUserFlowsTest extends OpenStackIDBaseTestCase
         Bus::assertDispatchedTimes(PublishUserCreated::class, 1);
     }
 
+    #[DataProvider('userCommands')]
+    public function testAUserIsCreatedByARetriedCommand(string $command): void
+    {
+        $email = 'retried.command@nomail.test';
+        $state = $this->deadlockOnceOnInsertOf(User::class);
+
+        $this->assertSame(0, Artisan::call($command, ['email' => $email, 'password' => '1Qaz2wsx!9']));
+
+        $this->assertTrue($state->raised, 'the deadlock was not injected');
+        $this->assertSame(1, DB::table('users')->where('email', $email)->count());
+        Mail::assertQueued(WelcomeNewUserEmail::class, 1);
+    }
+
+    public function testTheTestClientCommandSurvivesARetry(): void
+    {
+        // the seeder registers the client of the command, which would then create nothing
+        DB::table('oauth2_client')
+            ->where('client_id', '.-_~87D8/Vcvr6fvQbH4HyNgwTlfSyQ3x.openstack.client')
+            ->update(['client_id' => 'moved.out.of.the.way']);
+        EntityManager::clear();
+        $state = $this->deadlockOnceOnInsertOf(User::class);
+
+        $this->assertSame(0, Artisan::call('idp:create-oauth2-test-client'), Artisan::output());
+
+        $this->assertTrue($state->raised, 'the deadlock was not injected');
+    }
+
     private function user(): User
     {
         return EntityManager::getRepository(User::class)->getByEmailOrName(self::USER_EMAIL);
