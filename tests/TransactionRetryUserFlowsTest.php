@@ -25,6 +25,7 @@ use App\Mail\WelcomeNewUserEmail;
 use App\Services\Auth\IUserService;
 use Services\OAuth2\TokenService;
 use Auth\User;
+use Auth\UserPasswordResetRequest;
 use Doctrine\ORM\UnitOfWork;
 use Illuminate\Support\Facades\App;
 use Illuminate\Support\Facades\Artisan;
@@ -163,6 +164,18 @@ final class TransactionRetryUserFlowsTest extends OpenStackIDBaseTestCase
             $uow->getScheduledEntityInsertions(),
             fn(object $entity) => $entity instanceof OAuth2OTP
         )));
+
+        $this->emitCode(self::USER_EMAIL);
+
+        $this->assertTrue($state->raised, 'the deadlock was not injected');
+        Mail::assertQueued(OAuth2PasswordlessOTPMail::class, 1);
+    }
+
+    public function testACodeIsSentWhenTheResetRequestOfItsMailDeadlocks(): void
+    {
+        // the mail of a verified user with no password carries a reset link, stored by a nested transaction
+        $this->updateUserRow($this->user()->getId(), ['password' => null, 'email_verified' => 1]);
+        $state = $this->deadlockOnceOnInsertOf(UserPasswordResetRequest::class);
 
         $this->emitCode(self::USER_EMAIL);
 

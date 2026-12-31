@@ -15,6 +15,7 @@
 use App\Mail\OAuth2PasswordlessOTPMail;
 use App\Services\Auth\IUserService;
 use Auth\User;
+use Doctrine\DBAL\Exception\RetryableException;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
 use Models\OAuth2\OAuth2OTP;
@@ -109,6 +110,10 @@ implements IOTPChannelStrategy
             );
             // send() runs inside a transaction that can be retried
             $this->tx_service->afterCommit(fn() => Mail::queue($mail));
+        }
+        catch (RetryableException $ex){
+            // a deadlock or a lock timeout: the transaction that runs send() has to be retried
+            throw $ex;
         }
         catch (\Exception $ex){
             Log::error($ex);
