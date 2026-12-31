@@ -145,15 +145,7 @@ final class TransactionRetryUserFlowsTest extends OpenStackIDBaseTestCase
         $client = $this->client();
         $state = $this->deadlockOnceOnInsertOf(OAuth2OTP::class);
 
-        $code = App::make(ITokenService::class)->createOTPFromRequest(
-            new OAuth2PasswordlessAuthenticationRequest(new OAuth2AuthorizationRequest(new OAuth2Message([
-                OAuth2Protocol::OAuth2PasswordlessConnection => OAuth2Protocol::OAuth2PasswordlessConnectionEmail,
-                OAuth2Protocol::OAuth2PasswordlessSend       => OAuth2Protocol::OAuth2PasswordlessSendCode,
-                OAuth2Protocol::OAuth2PasswordlessEmail      => self::USER_EMAIL,
-                OAuth2Protocol::OAuth2Protocol_Scope         => 'openid',
-            ]))),
-            $client
-        )->getValue();
+        $code = App::make(ITokenService::class)->createOTPFromRequest($this->passwordlessRequest(), $client)->getValue();
 
         $this->assertTrue($state->raised, 'the deadlock was not injected');
         $this->assertSame(1, DB::table('oauth2_otp')->where('value', $code)->count(), 'the code was sent but never stored');
@@ -232,6 +224,34 @@ final class TransactionRetryUserFlowsTest extends OpenStackIDBaseTestCase
         $this->assertSame($before + 1, DB::table('oauth2_access_token')->count());
     }
 
+    public function testACodeIssuedToAClientIsSentWhenRetriedAfterTheMailWasBuilt(): void
+    {
+        $client = $this->reloadedClient();
+        $state = $this->deadlockOnceAfterFlush(fn(UnitOfWork $uow) => !empty(array_filter(
+            $uow->getScheduledEntityInsertions(),
+            fn(object $entity) => $entity instanceof OAuth2OTP
+        )));
+
+        $this->emitCode(self::USER_EMAIL, $client);
+
+        $this->assertTrue($state->raised, 'the deadlock was not injected');
+        Mail::assertQueued(OAuth2PasswordlessOTPMail::class, 1);
+    }
+
+    public function testACodeRequestedByAClientIsSentWhenRetriedAfterTheMailWasBuilt(): void
+    {
+        $client = $this->reloadedClient();
+        $state = $this->deadlockOnceAfterFlush(fn(UnitOfWork $uow) => !empty(array_filter(
+            $uow->getScheduledEntityInsertions(),
+            fn(object $entity) => $entity instanceof OAuth2OTP
+        )));
+
+        App::make(ITokenService::class)->createOTPFromRequest($this->passwordlessRequest(), $client);
+
+        $this->assertTrue($state->raised, 'the deadlock was not injected');
+        Mail::assertQueued(OAuth2PasswordlessOTPMail::class, 1);
+    }
+
     public static function userCommands(): array
     {
         return [['idp:create-raw-user'], ['idp:create-super-admin']];
@@ -262,6 +282,27 @@ final class TransactionRetryUserFlowsTest extends OpenStackIDBaseTestCase
             return $client;
         }
         $this->fail('no web application client was seeded');
+    }
+
+    /**
+     * A client with nothing loaded yet: the seeder leaves its scopes initialized, which would hide
+     * that they cannot be read from a discarded entity manager.
+     */
+    private function reloadedClient(): Client
+    {
+        $id = $this->client()->getId();
+        EntityManager::clear();
+        return EntityManager::getRepository(Client::class)->find($id);
+    }
+
+    private function passwordlessRequest(): OAuth2PasswordlessAuthenticationRequest
+    {
+        return new OAuth2PasswordlessAuthenticationRequest(new OAuth2AuthorizationRequest(new OAuth2Message([
+            OAuth2Protocol::OAuth2PasswordlessConnection => OAuth2Protocol::OAuth2PasswordlessConnectionEmail,
+            OAuth2Protocol::OAuth2PasswordlessSend       => OAuth2Protocol::OAuth2PasswordlessSendCode,
+            OAuth2Protocol::OAuth2PasswordlessEmail      => self::USER_EMAIL,
+            OAuth2Protocol::OAuth2Protocol_Scope         => 'openid',
+        ])));
     }
 
     private function updateUserRow(int $id, array $values): void

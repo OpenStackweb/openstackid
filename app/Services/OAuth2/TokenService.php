@@ -1818,7 +1818,13 @@ final class TokenService extends AbstractService implements ITokenService
             return $otp;
         });
 
-        return $this->tx_service->transaction(function () use ($otp) {
+        $otp_id = $otp->getId();
+
+        return $this->tx_service->transaction(function () use ($otp_id) {
+            // loaded by id: after a retry the instance of the transaction above is detached and its
+            // client cannot be read, a failure the email channel only logs
+            $otp = $this->otp_repository->getById($otp_id);
+            if (!$otp instanceof OAuth2OTP) throw new EntityNotFoundException('OTP not found.');
             // create channel and value to send ( depending on connection and send params )
             OTPChannelStrategyFactory::build($otp->getConnection())->send
             (
@@ -1882,7 +1888,13 @@ final class TokenService extends AbstractService implements ITokenService
             return $otp;
         });
 
-        return $this->tx_service->transaction(function () use ($otp) {
+        $otp_id = $otp->getId();
+
+        return $this->tx_service->transaction(function () use ($otp_id) {
+            // loaded by id: after a retry the instance of the transaction above is detached and its
+            // client cannot be read, a failure the email channel only logs
+            $otp = $this->otp_repository->getById($otp_id);
+            if (!$otp instanceof OAuth2OTP) throw new EntityNotFoundException('OTP not found.');
             // create channel and value to send ( depending on connection and send params )
             OTPChannelStrategyFactory::build($otp->getConnection())->send
             (
