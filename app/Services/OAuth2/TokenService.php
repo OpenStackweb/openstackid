@@ -1217,11 +1217,12 @@ final class TokenService extends AbstractService implements ITokenService
                     $this->storeAccessTokenDBOnCache($access_token_db);
             }
 
-            $this->cache_service->incCounter
+            // not idempotent: counted once, whatever the number of attempts
+            $this->tx_service->afterCommit(fn() => $this->cache_service->incCounter
             (
                 $client_id . TokenService::ClientRefreshTokensQty,
                 TokenService::ClientRefreshTokensQtyLifetime
-            );
+            ));
 
             return $refresh_token;
         });
