@@ -206,9 +206,17 @@ final class UserService extends AbstractService implements IUserService
     public function updateFailedLoginAttempts(int $user_id): User
     {
         return $this->tx_service->transaction(function () use ($user_id) {
-            $user = $this->repository->getById($user_id);
+            // parallel failed attempts queue on the row lock, and each one adds 1 to the stored counter
+            $user = $this->repository->getByIdExclusiveLock($user_id);
             if (!$user instanceof User) throw new EntityNotFoundException();
-            $user->updateLoginFailedAttempt();
+            // an attempt that was in flight when a parallel one locked the account: a locked account is not
+            // counted, the same as when it is rejected before the password check
+            if (!$user->isActive()) return $user;
+            $attempts = $user->updateLoginFailedAttempt();
+            // after the commit, so a retried transaction does not repeat it
+            $this->tx_service->afterCommit(function () use ($user_id, $attempts) {
+                AddUserAction::dispatch($user_id, IPHelper::getUserIp(), sprintf("Login failed attempt (%s).", $attempts));
+            });
             return $user;
         });
     }
@@ -223,7 +231,22 @@ final class UserService extends AbstractService implements IUserService
         return $this->tx_service->transaction(function () use ($user_id) {
             $user = $this->repository->getById($user_id);
             if (!$user instanceof User) throw new EntityNotFoundException();
-            return $user->lock();
+            $user->lock();
+            $action = 'User Locked.';
+            $current_user = Auth::user();
+            if ($current_user instanceof User) {
+                $action = sprintf
+                (
+                    "User Locked by user  %s (%s)",
+                    $current_user->getEmail(),
+                    $current_user->getId()
+                );
+            }
+            // after the commit, so a retried transaction does not repeat it
+            $this->tx_service->afterCommit(function () use ($user_id, $action) {
+                AddUserAction::dispatch($user_id, IPHelper::getUserIp(), $action);
+            });
+            return $user;
         });
     }
 

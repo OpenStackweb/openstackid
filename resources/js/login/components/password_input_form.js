@@ -73,7 +73,7 @@ const PasswordInputForm = ({
       );
     }
 
-    if (attempts > 0 && attempts === maxAttempts && !userIsActive) {
+    if (attempts > 0 && attempts >= maxAttempts && !userIsActive) {
       return (
         <p className={styles.error_label} data-testid="error-label">
           Your account has been locked due to multiple failed login
