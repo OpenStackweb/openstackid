@@ -32,6 +32,7 @@ use Auth\Repositories\IUserRepository;
 use Auth\User;
 use Auth\UserPasswordResetRequest;
 use Illuminate\Support\Facades\App;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Log;
@@ -128,6 +129,12 @@ final class UserService extends AbstractService implements IUserService
     public function registerUser(array $payload, ?OAuth2OTP $otp = null):User
     {
         return $this->tx_service->transaction(function () use ($payload, $otp) {
+
+            // the factory and the user read the signed in user from the guard, which keeps the instance
+            // of the entity manager a retry discards
+            $current_user = Auth::user();
+            if ($current_user instanceof User)
+                Auth::setUser($this->loadUser($current_user));
 
             $email = trim($payload['email']);
 

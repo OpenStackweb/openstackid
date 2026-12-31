@@ -300,6 +300,21 @@ final class TransactionRetryUserFlowsTest extends OpenStackIDBaseTestCase
         $this->assertEquals(1, $cache->getSingleValue($client_id . TokenService::ClientAccessTokensQty));
     }
 
+    public function testANewUserIsRegisteredByARetriedLoginWhileSomeoneIsSignedIn(): void
+    {
+        $email = 'signed.in.newcomer@nomail.test';
+        $code = $this->emitCode($email);
+        Auth::login($this->user());
+        $state = $this->deadlockOnceOnUpdateOf(OAuth2OTP::class);
+
+        App::make(IAuthService::class)->loginWithOTP($this->claim($email, $code));
+
+        $this->assertTrue($state->raised, 'the deadlock was not injected');
+        $this->assertSame(1, DB::table('users')->where('email', $email)->count());
+        $this->assertCodeRedeemed($code);
+        $this->assertSame($email, Auth::user()->getEmail());
+    }
+
     public static function userCommands(): array
     {
         return [['idp:create-raw-user'], ['idp:create-super-admin']];
