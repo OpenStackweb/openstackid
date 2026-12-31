@@ -13,6 +13,7 @@ namespace Auth;
  * limitations under the License.
  **/
 
+use App\Audit\AuditContext;
 use App\libs\OAuth2\Exceptions\ReloadSessionException;
 use App\libs\OAuth2\Repositories\IOAuth2OTPRepository;
 use App\Services\AbstractService;
@@ -400,12 +401,21 @@ final class AuthService extends AbstractService implements IAuthService
         // TX-C: resolve or create user, finalize, login
         $otp_id = $otp->getId();
 
-        [$otp, $user] = $this->tx_service->transaction(function () use ($otp_id, $client) {
-            $otp = $this->loadOTP($otp_id);
-            $user = $this->resolveOTPUser($otp);
-            $this->finalizeRedemption($otp, $user, $client);
-            return [$otp, $user];
-        });
+        try {
+            [$otp, $user] = $this->tx_service->transaction(function () use ($otp_id, $client) {
+                // a former attempt may have left a user that was rolled back
+                AuditContext::setActor(null);
+                $otp = $this->loadOTP($otp_id);
+                $user = $this->resolveOTPUser($otp);
+                $this->finalizeRedemption($otp, $user, $client);
+                // the redemption is flushed before the sign-in below: the audit cannot read
+                // its author from the session
+                AuditContext::setActor($user);
+                return [$otp, $user];
+            });
+        } finally {
+            AuditContext::setActor(null);
+        }
 
         // the session is not part of the transaction: the user is signed in once the code is
         // redeemed, with the instance the current EntityManager manages

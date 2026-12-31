@@ -14,6 +14,7 @@
 
 use App\Events\UserEmailUpdated;
 use App\Jobs\AddUserAction;
+use App\Jobs\EmitAuditLogJob;
 use App\Jobs\PublishUserCreated;
 use App\Jobs\PublishUserUpdated;
 use App\Mail\OAuth2PasswordlessOTPMail;
@@ -181,6 +182,47 @@ final class TransactionRetryUserFlowsTest extends OpenStackIDBaseTestCase
 
         $this->assertTrue($state->raised, 'the deadlock was not injected');
         Mail::assertQueued(OAuth2PasswordlessOTPMail::class, 1);
+    }
+
+    public static function redemptionAudits(): array
+    {
+        return [
+            'guest'                  => [false, false],
+            'guest, retried'         => [false, true],
+            'someone else signed in' => [true, false],
+        ];
+    }
+
+    #[DataProvider('redemptionAudits')]
+    public function testARedemptionIsAuditedAsMadeByTheOwnerOfTheCode(bool $signed_in, bool $retried): void
+    {
+        $code = $this->emitCode(self::USER_EMAIL);
+        if ($signed_in) {
+            $other_id = DB::table('users')->where('email', '<>', self::USER_EMAIL)->where('active', 1)->value('id');
+            Auth::login(EntityManager::getRepository(User::class)->find($other_id));
+        }
+        $state = $retried ? $this->deadlockOnceOnUpdateOf(OAuth2OTP::class) : null;
+        Bus::fake([EmitAuditLogJob::class]);
+        // the audit listener does nothing in the testing environment
+        $env = app()['env'];
+        Config::set('opentelemetry.enabled', true);
+        app()['env'] = 'local';
+        try {
+            App::make(IAuthService::class)->loginWithOTP($this->claim(self::USER_EMAIL, $code));
+        } finally {
+            app()['env'] = $env;
+            Config::set('opentelemetry.enabled', false);
+        }
+
+        if ($retried) $this->assertTrue($state->raised, 'the deadlock was not injected');
+        $audits = Bus::dispatched(
+            EmitAuditLogJob::class,
+            fn(EmitAuditLogJob $job) => ($job->auditData['audit.entity'] ?? null) === 'OAuth2OTP'
+        );
+        $this->assertNotEmpty($audits);
+        foreach ($audits as $audit)
+            $this->assertSame(self::USER_EMAIL, $audit->auditData['auth.user.email']);
+        $this->assertFalse(app()->bound('audit.actor'), 'the actor outlived the redemption');
     }
 
     public function testACodeIsRedeemedByARetriedLogin(): void
