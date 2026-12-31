@@ -168,7 +168,10 @@ final class EventServiceProvider extends ServiceProvider
             $support_email = Config::get("mail.support_email", null);
             if(!empty($support_email)) {
                 $attempts = $user->getLoginFailedAttempt();
-                Mail::queue(new UserLockedEmail($user, $support_email, $attempts));
+                // the user is locked inside a transaction: mail once it is committed, and only once
+                App::make(ITransactionService::class)->afterCommit(
+                    fn() => Mail::queue(new UserLockedEmail($user, $support_email, $attempts))
+                );
             }
         });
 

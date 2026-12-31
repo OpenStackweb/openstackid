@@ -564,11 +564,16 @@ final class UserService extends AbstractService implements IUserService
             if (is_null($user) || !$user instanceof User)
                 throw new EntityNotFoundException("user not found");
 
-            try {
-                if (Config::get("queue.enable_message_broker", false) == true)
-                    PublishUserDeleted::dispatch($user)->onConnection('message_broker');
-            } catch (\Exception $ex) {
-                Log::warning($ex);
+            if (Config::get("queue.enable_message_broker", false) == true) {
+                // built while the user still has its data, queued once the deletion is committed
+                $job = new PublishUserDeleted($user);
+                $this->tx_service->afterCommit(function () use ($job) {
+                    try {
+                        dispatch($job)->onConnection('message_broker');
+                    } catch (\Exception $ex) {
+                        Log::warning($ex);
+                    }
+                });
             }
 
             $this->repository->delete($user);
