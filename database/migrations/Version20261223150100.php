@@ -16,6 +16,8 @@ use App\libs\OAuth2\IClientScopes;
 use Database\Seeders\SeedUtils;
 use Doctrine\Migrations\AbstractMigration;
 use Doctrine\DBAL\Schema\Schema as Schema;
+use LaravelDoctrine\ORM\Facades\EntityManager;
+use Models\OAuth2\Api;
 
 /**
  * Class Version20261223150100
@@ -29,6 +31,8 @@ class Version20261223150100 extends AbstractMigration
      */
     public function up(Schema $schema): void
     {
+        // down() leaves the seeded rows in place, so a migrate after a rollback must not insert them again
+        if (!is_null(EntityManager::getRepository(Api::class)->findOneBy(['name' => 'clients']))) return;
         if (!SeedUtils::seedApi("clients", "OAuth2 Clients API")) return;
 
         SeedUtils::seedScopes([
