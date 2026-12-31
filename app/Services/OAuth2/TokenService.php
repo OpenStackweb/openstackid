@@ -2268,20 +2268,19 @@ final class TokenService extends AbstractService implements ITokenService
                     $this->createRefreshToken($access_token);
                 }
 
-                $this->storesAccessTokenOnCache($access_token);
-                // stores brand new access token hash value on a set by client id...
-                {
-                    if (!is_null($client))
-                        $this->cache_service->addMemberSet($client->getClientId() . TokenService::ClientAccessTokenPrefixList, $hashed_value);
-
-                    // not idempotent: counted once, whatever the number of attempts
-                    $counter = $client->getClientId() . TokenService::ClientAccessTokensQty;
-                    $this->tx_service->afterCommit(fn() => $this->cache_service->incCounter
+                // the cache is not part of the transaction: written once the token is committed, so a retry
+                // does not find its own entry and the access token counter is incremented once
+                $client_id = $client->getClientId();
+                $this->tx_service->afterCommit(function () use ($access_token, $client_id, $hashed_value) {
+                    $this->storesAccessTokenOnCache($access_token);
+                    // stores brand new access token hash value on a set by client id...
+                    $this->cache_service->addMemberSet($client_id . TokenService::ClientAccessTokenPrefixList, $hashed_value);
+                    $this->cache_service->incCounter
                     (
-                        $counter,
+                        $client_id . TokenService::ClientAccessTokensQty,
                         TokenService::ClientAccessTokensQtyLifetime
-                    ));
-                }
+                    );
+                });
 
                 return $access_token;
             });
