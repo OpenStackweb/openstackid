@@ -16,7 +16,7 @@ use Auth\User;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\App;
 use libs\utils\ITransactionService;
-use LaravelDoctrine\ORM\Facades\EntityManager;
+use LaravelDoctrine\ORM\Facades\Registry;
 
 /**
  * Class CreateRawUser
@@ -40,7 +40,7 @@ class CreateRawUser extends Command
         $email    = trim($this->argument('email'));
         $password = trim($this->argument('password'));
 
-        $user = EntityManager::getRepository(User::class)->findOneBy(['email' => $email]);
+        $user = Registry::getManager('model')->getRepository(User::class)->findOneBy(['email' => $email]);
         if (is_null($user)) {
             // in a transaction of the service: the welcome mail and the jobs of a new user are queued
             // after its commit, which never comes for a flush made outside of it
@@ -52,7 +52,7 @@ class CreateRawUser extends Command
                 $user->setFirstName($email);
                 $user->setLastName($email);
                 $user->setIdentifier($email);
-                EntityManager::persist($user);
+                Registry::getManager('model')->persist($user);
                 return $user;
             });
             $this->info("Created user: {$email}");
