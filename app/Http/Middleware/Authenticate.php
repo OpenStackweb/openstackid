@@ -61,7 +61,7 @@ class Authenticate
             (
                 sprintf
                 (
-                    "Authenticate::handle current user %s is not active, ending the session",
+                    "Authenticate::handle current user %s is not active, or was locked after this session was opened, ending the session",
                     $current_user->getId()
                 )
             );
