@@ -684,138 +684,151 @@ final class TokenService extends AbstractService implements ITokenService
     /**
      * @param RefreshToken $refresh_token
      * @param null $scope
-     * @param bool $rotate
      * @return AccessToken|void
      */
-    public function createAccessTokenFromRefreshToken(RefreshToken $refresh_token, $scope = null, bool $rotate = false)
+    public function createAccessTokenFromRefreshToken(RefreshToken $refresh_token, $scope = null)
     {
-
         //preserve entire operation on db transaction...
-        $access_token = $this->issueInTransaction(function () use (
-            $refresh_token,
-            $scope,
-            $rotate
-        ) {
-
-            Log::debug(sprintf("TokenService::createAccessTokenFromRefreshToken refresh_token hash %s scope %s", Hash::compute('sha256', $refresh_token->getValue()), $scope));
-
-            // a refresh token must not outlive the account that owns it: if the owner was locked
-            // (deactivated) after the token was issued, the grant is no longer valid
-            // (the description is static: the error reaches the client and the logs, and must not echo
-            // the token)
-            $owner_id = $refresh_token->getUserId();
-            $owner = $this->lockActiveOwner
-            (
-                is_null($owner_id) ? null : intval($owner_id),
-                "Owner of refresh token is not active."
-            );
-
-            $refresh_token_value = $refresh_token->getValue();
-            $refresh_token_hashed_value = Hash::compute('sha256', $refresh_token_value);
-
-            // the grant loaded the refresh token before this transaction (and maybe from the second level
-            // cache): read it again under its row lock, so a revocation that committed in between is seen and
-            // one that starts now waits for this issuance to commit (and then finds its access token)
-            $refresh_token_db = $this->refresh_token_repository->getByValueForUpdate($refresh_token_hashed_value);
-            if (is_null($refresh_token_db)) {
-                throw new InvalidGrantTypeException("Refresh token does not exist.");
-            }
-            if ($refresh_token_db->isVoid()) {
-                throw new InvalidGrantTypeException("Refresh token is revoked or expired.");
-            }
-
-            //validate scope if present...
-            if (!is_null($scope) && empty($scope)) {
-                $original_scope = $refresh_token->getScope();
-                $aux_original_scope = explode(OAuth2Protocol::OAuth2Protocol_Scope_Delimiter, $original_scope);
-                $aux_scope = explode(OAuth2Protocol::OAuth2Protocol_Scope_Delimiter, $scope);
-                //compare original scope with given one, and validate if its included on original one
-                //or not
-                if (count(array_diff($aux_scope, $aux_original_scope)) !== 0) {
-                    throw new InvalidGrantTypeException
-                    (
-                        sprintf
-                        (
-                            "requested scope %s is not contained on original one %s",
-                            $scope,
-                            $original_scope
-                        )
-                    );
-                }
-            } else {
-                //get original scope
-                $scope = $refresh_token->getScope();
-            }
-
-            //create new access token
-            $access_token = $this->identifier_generator->generate
-            (
-                AccessToken::createFromRefreshToken
-                (
-                    $refresh_token,
-                    $scope,
-                    $this->getRefreshedAccessTokenLifetime()
-                )
-            );
-
-            $value = $access_token->getValue();
-            $hashed_value = Hash::compute('sha256', $value);
-
-            $this->storesAccessTokenOnCache($access_token);
-
-            //get user id
-            $user_id = $access_token->getUserId();
-            //get current client
-            $client_id = $access_token->getClientId();
-            $client = $this->client_repository->getClientById($client_id);
-
-            //todo : move to a factory
-
-            $access_token_db = new AccessTokenDB();
-            $access_token_db->setValue($hashed_value);
-            $access_token_db->setFromIp($this->ip_helper->getCurrentUserIpAddress());
-            $access_token_db->setLifetime($access_token->getLifetime());
-            $access_token_db->setScope($access_token->getScope());
-            $access_token_db->setAudience($access_token->getAudience());
-
-            //save relationships
-            $access_token_db->setRefreshToken($refresh_token_db);
-            $access_token_db->setClient($client);
-
-            if (!is_null($owner)) {
-                $access_token_db->setOwner($owner);
-                $owner_id = $owner->getId();
-                $action = sprintf("Access token renewed from Refresh Token %s Client %s", $refresh_token_db->getId(), $client_id);
-                // runs once the issuance is committed (dropped with a rolled back attempt); best effort: a queue
-                // that rejects it is logged and does not fail the response that carries the new tokens
-                $this->tx_service->afterCommit(function () use ($owner_id, $action) {
-                    AddUserAction::dispatch($owner_id, IPHelper::getUserIp(), $action);
-                });
-            }
-
-            // flushed now: the rotation below looks it up (createRefreshToken) in this same transaction
-            $this->access_token_repository->add($access_token_db, true);
-
-            //stores brand-new access token hash value on a set by client id...
-            $this->cache_service->addMemberSet($client_id . TokenService::ClientAccessTokenPrefixList, $hashed_value);
-            $this->cache_service->incCounter
-            (
-                $client_id . TokenService::ClientAccessTokensQty,
-                TokenService::ClientAccessTokensQtyLifetime
-            );
-
-            // rotation: the new refresh token and the invalidation of the former one are part of this issuance,
-            // so a revocation of the tokens of the owner (which waits for it) finds them all, and a failure
-            // leaves neither a new access token without its refresh token nor two valid refresh tokens
-            if ($rotate) {
-                $this->createRefreshToken($access_token, true);
-                $refresh_token_db->setVoid();
-            }
-
+        return $this->issueInTransaction(function () use ($refresh_token, $scope) {
+            [$access_token] = $this->issueFromRefreshToken($refresh_token, $scope);
             return $access_token;
         });
+    }
 
-        return $access_token;
+    /**
+     * @param RefreshToken $refresh_token
+     * @param null $scope
+     * @return AccessToken
+     */
+    public function rotateRefreshToken(RefreshToken $refresh_token, $scope = null)
+    {
+        // the new refresh token and the invalidation of the former one are part of the issuance, so a
+        // revocation of the tokens of the owner (which waits for it) finds them all, and a failure
+        // leaves neither a new access token without its refresh token nor two valid refresh tokens
+        return $this->issueInTransaction(function () use ($refresh_token, $scope) {
+            [$access_token, $refresh_token_db] = $this->issueFromRefreshToken($refresh_token, $scope);
+            $this->createRefreshToken($access_token, true);
+            $refresh_token_db->setVoid();
+            return $access_token;
+        });
+    }
+
+    /**
+     * Issues an access token from a refresh token. Must run inside issueInTransaction.
+     * @param RefreshToken $refresh_token
+     * @param string|null $scope
+     * @return array the new access token and the row of the refresh token, locked by this transaction
+     */
+    private function issueFromRefreshToken(RefreshToken $refresh_token, $scope): array
+    {
+        Log::debug(sprintf("TokenService::issueFromRefreshToken refresh_token hash %s scope %s", Hash::compute('sha256', $refresh_token->getValue()), $scope));
+
+        // a refresh token must not outlive the account that owns it: if the owner was locked
+        // (deactivated) after the token was issued, the grant is no longer valid
+        // (the description is static: the error reaches the client and the logs, and must not echo
+        // the token)
+        $owner_id = $refresh_token->getUserId();
+        $owner = $this->lockActiveOwner
+        (
+            is_null($owner_id) ? null : intval($owner_id),
+            "Owner of refresh token is not active."
+        );
+
+        $refresh_token_value = $refresh_token->getValue();
+        $refresh_token_hashed_value = Hash::compute('sha256', $refresh_token_value);
+
+        // the grant loaded the refresh token before this transaction (and maybe from the second level
+        // cache): read it again under its row lock, so a revocation that committed in between is seen and
+        // one that starts now waits for this issuance to commit (and then finds its access token)
+        $refresh_token_db = $this->refresh_token_repository->getByValueForUpdate($refresh_token_hashed_value);
+        if (is_null($refresh_token_db)) {
+            throw new InvalidGrantTypeException("Refresh token does not exist.");
+        }
+        if ($refresh_token_db->isVoid()) {
+            throw new InvalidGrantTypeException("Refresh token is revoked or expired.");
+        }
+
+        //validate scope if present...
+        if (!is_null($scope) && empty($scope)) {
+            $original_scope = $refresh_token->getScope();
+            $aux_original_scope = explode(OAuth2Protocol::OAuth2Protocol_Scope_Delimiter, $original_scope);
+            $aux_scope = explode(OAuth2Protocol::OAuth2Protocol_Scope_Delimiter, $scope);
+            //compare original scope with given one, and validate if its included on original one
+            //or not
+            if (count(array_diff($aux_scope, $aux_original_scope)) !== 0) {
+                throw new InvalidGrantTypeException
+                (
+                    sprintf
+                    (
+                        "requested scope %s is not contained on original one %s",
+                        $scope,
+                        $original_scope
+                    )
+                );
+            }
+        } else {
+            //get original scope
+            $scope = $refresh_token->getScope();
+        }
+
+        //create new access token
+        $access_token = $this->identifier_generator->generate
+        (
+            AccessToken::createFromRefreshToken
+            (
+                $refresh_token,
+                $scope,
+                $this->getRefreshedAccessTokenLifetime()
+            )
+        );
+
+        $value = $access_token->getValue();
+        $hashed_value = Hash::compute('sha256', $value);
+
+        $this->storesAccessTokenOnCache($access_token);
+
+        //get user id
+        $user_id = $access_token->getUserId();
+        //get current client
+        $client_id = $access_token->getClientId();
+        $client = $this->client_repository->getClientById($client_id);
+
+        //todo : move to a factory
+
+        $access_token_db = new AccessTokenDB();
+        $access_token_db->setValue($hashed_value);
+        $access_token_db->setFromIp($this->ip_helper->getCurrentUserIpAddress());
+        $access_token_db->setLifetime($access_token->getLifetime());
+        $access_token_db->setScope($access_token->getScope());
+        $access_token_db->setAudience($access_token->getAudience());
+
+        //save relationships
+        $access_token_db->setRefreshToken($refresh_token_db);
+        $access_token_db->setClient($client);
+
+        if (!is_null($owner)) {
+            $access_token_db->setOwner($owner);
+            $owner_id = $owner->getId();
+            $action = sprintf("Access token renewed from Refresh Token %s Client %s", $refresh_token_db->getId(), $client_id);
+            // runs once the issuance is committed (dropped with a rolled back attempt); best effort: a queue
+            // that rejects it is logged and does not fail the response that carries the new tokens
+            $this->tx_service->afterCommit(function () use ($owner_id, $action) {
+                AddUserAction::dispatch($owner_id, IPHelper::getUserIp(), $action);
+            });
+        }
+
+        // flushed now: a rotation looks it up (createRefreshToken) in this same transaction
+        $this->access_token_repository->add($access_token_db, true);
+
+        //stores brand-new access token hash value on a set by client id...
+        $this->cache_service->addMemberSet($client_id . TokenService::ClientAccessTokenPrefixList, $hashed_value);
+        $this->cache_service->incCounter
+        (
+            $client_id . TokenService::ClientAccessTokensQty,
+            TokenService::ClientAccessTokensQtyLifetime
+        );
+
+        return [$access_token, $refresh_token_db];
     }
 
     /**
