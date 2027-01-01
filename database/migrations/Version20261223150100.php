@@ -17,7 +17,7 @@ use Database\Seeders\SeedUtils;
 use Doctrine\Migrations\AbstractMigration;
 use Doctrine\DBAL\Schema\Schema as Schema;
 use LaravelDoctrine\ORM\Facades\EntityManager;
-use Models\OAuth2\Api;
+use Models\OAuth2\ApiEndpoint;
 
 /**
  * Class Version20261223150100
@@ -31,8 +31,10 @@ class Version20261223150100 extends AbstractMigration
      */
     public function up(Schema $schema): void
     {
-        // down() leaves the seeded rows in place, so a migrate after a rollback must not insert them again
-        if (!is_null(EntityManager::getRepository(Api::class)->findOneBy(['name' => 'clients']))) return;
+        // down() leaves the seeded rows in place, so a migrate after a rollback must not insert them again.
+        // The guard checks the endpoint and not the API: the endpoints are saved last, and another
+        // resource server may already have an API named "clients".
+        if (!is_null(EntityManager::getRepository(ApiEndpoint::class)->findOneBy(['route' => '/api/v1/clients', 'http_method' => 'POST']))) return;
         if (!SeedUtils::seedApi("clients", "OAuth2 Clients API")) return;
 
         SeedUtils::seedScopes([
