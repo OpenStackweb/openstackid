@@ -18,6 +18,7 @@ use App\Jobs\RevokeUserGrantsOnAdminRequest;
 use App\Jobs\RevokeUserGrantsOnUserLocked;
 use Auth\User;
 use Illuminate\Support\Facades\Config;
+use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Session;
 use Illuminate\Support\Testing\Fakes\QueueFake;
@@ -370,6 +371,37 @@ final class LockUserRevokeTokenTest extends OpenStackIDBaseTestCase
         $response = $this->introspect($access_token);
         $this->assertResponseStatus(400);
         $this->assertEquals(OAuth2Protocol::OAuth2Protocol_Error_InvalidToken, json_decode($response->getContent())->error);
+    }
+
+    /**
+     * A new password and unchecking Active in the same save: a failure queuing the password email does not
+     * skip the revocation, the deactivation is already committed.
+     */
+    public function testDeactivationSchedulesRevocationWhenThePasswordEmailCannotBeQueued(): void
+    {
+        Mail::shouldReceive('queue')->andThrow(new \RuntimeException('the mail cannot be queued'));
+
+        // every seeded user is a super admin, and the password of an admin cannot be set without its
+        // current one: take the groups away from the user to edit
+        $target = EntityManager::getRepository(User::class)->findOneBy(['email' => 'mkiss@tipit.net']);
+        foreach ($target->getGroups()->toArray() as $group) {
+            $target->removeFromGroup($group);
+        }
+        EntityManager::flush();
+        $target_id = $target->getId();
+
+        $password = '1qaz2wsx!QAZ@WSX';
+        $this->call('PUT', sprintf('/admin/api/v1/users/%s', $target_id), [
+            'active'                => 0,
+            'password'              => $password,
+            'password_confirmation' => $password,
+        ]);
+
+        // the email failure reaches the caller
+        $this->assertResponseStatus(500);
+        EntityManager::clear();
+        $this->assertFalse(EntityManager::getRepository(User::class)->find($target_id)->isActive());
+        Queue::assertPushed(RevokeUserGrantsOnUserLocked::class);
     }
 
     /**

@@ -537,6 +537,13 @@ final class UserService extends AbstractService implements IUserService
             return $user;
         });
 
+        // deactivating the user (the "Active" checkbox of the edit user page) is an administrative lock:
+        // revoke the tokens it holds, queued once the update is committed (the worker retries a failed revocation).
+        // First of the after commit effects: one that fails must not skip it, the deactivation is already stored.
+        if ($deactivated) {
+            $this->revokeGrantsOnLock($user);
+        }
+
         // the verification token and the email are generated once the new email is stored
         if ($email_changed) {
             // the email change is already committed, a failure queuing the verification email must not
@@ -564,12 +571,6 @@ final class UserService extends AbstractService implements IUserService
             if ($own_session)
                 Session::regenerate();
             Event::dispatch(new UserPasswordResetSuccessful($user->getId()));
-        }
-
-        // deactivating the user (the "Active" checkbox of the edit user page) is an administrative lock:
-        // revoke the tokens it holds, queued once the update is committed (the worker retries a failed revocation)
-        if ($deactivated) {
-            $this->revokeGrantsOnLock($user);
         }
 
         // after the update transaction: the recovery code service runs its own (it locks the
