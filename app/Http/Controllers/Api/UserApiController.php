@@ -182,7 +182,7 @@ final class UserApiController extends APICRUDController
     public function lock($id)
     {
         try {
-            $entity = $this->service->lockUser($id);
+            $entity = $this->service->lockUserAndRevokeTokens($id);
             return $this->updated(SerializerRegistry::getInstance()->getSerializer($entity)->serialize());
         } catch (ValidationException $ex1) {
             Log::warning($ex1);

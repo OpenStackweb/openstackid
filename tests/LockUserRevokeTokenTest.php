@@ -197,7 +197,7 @@ final class LockUserRevokeTokenTest extends OpenStackIDBaseTestCase
         $this->assertNotEmpty($refresh_token);
 
         // automatic lock: nothing is revoked, only the account is deactivated
-        app(IUserService::class)->lockUser($this->user->getId(), false);
+        app(IUserService::class)->lockUser($this->user->getId());
 
         $response = $this->refresh($refresh_token);
         $this->assertResponseStatus(400);
@@ -219,7 +219,7 @@ final class LockUserRevokeTokenTest extends OpenStackIDBaseTestCase
     {
         $code = $this->issueCode();
 
-        app(IUserService::class)->lockUser($this->user->getId(), false);
+        app(IUserService::class)->lockUser($this->user->getId());
 
         $this->asClientOnly();
         $response = $this->exchangeCode($code);
@@ -269,7 +269,7 @@ final class LockUserRevokeTokenTest extends OpenStackIDBaseTestCase
         $this->be($this->user, 'web');
         $code = $this->issueHybridCode();
 
-        app(IUserService::class)->lockUser($this->user->getId(), false);
+        app(IUserService::class)->lockUser($this->user->getId());
 
         $this->asClientOnly();
         $response = $this->exchangeCode($code);
@@ -289,7 +289,7 @@ final class LockUserRevokeTokenTest extends OpenStackIDBaseTestCase
         // sanity check: the session gets a code while the user is active
         $this->issueCode();
 
-        app(IUserService::class)->lockUser($this->user->getId(), false);
+        app(IUserService::class)->lockUser($this->user->getId());
 
         $this->be($this->user, 'web');
         $response = $this->authorize();
@@ -315,7 +315,7 @@ final class LockUserRevokeTokenTest extends OpenStackIDBaseTestCase
         // sanity check: the request is pending on the consent page
         $this->assertStringContainsString('/accounts/user/consent', $response->getTargetUrl());
 
-        app(IUserService::class)->lockUser($this->user->getId(), false);
+        app(IUserService::class)->lockUser($this->user->getId());
 
         $this->be($this->user, 'web');
         $response = $this->call('GET', '/auth/login');
@@ -462,7 +462,7 @@ final class LockUserRevokeTokenTest extends OpenStackIDBaseTestCase
 
     public function testAdministrativeLockSchedulesTokensRevocation(): void
     {
-        app(IUserService::class)->lockUser($this->user->getId());
+        app(IUserService::class)->lockUserAndRevokeTokens($this->user->getId());
 
         Queue::assertPushed(RevokeUserGrantsOnUserLocked::class);
     }
@@ -507,7 +507,7 @@ final class LockUserRevokeTokenTest extends OpenStackIDBaseTestCase
         Config::set('opentelemetry.enabled', true);
         $target = $this->otherUser();
 
-        app(IUserService::class)->lockUser($target->getId());
+        app(IUserService::class)->lockUserAndRevokeTokens($target->getId());
 
         $service = Mockery::mock(ITokenService::class);
         $service->shouldReceive('revokeUsersToken')->once();
@@ -537,7 +537,7 @@ final class LockUserRevokeTokenTest extends OpenStackIDBaseTestCase
         });
 
         $this->freshRequestContext();
-        app(IUserService::class)->lockUser($this->user->getId());
+        app(IUserService::class)->lockUserAndRevokeTokens($this->user->getId());
 
         $this->introspect($access_token);
         $this->assertResponseStatus(400);
@@ -554,7 +554,7 @@ final class LockUserRevokeTokenTest extends OpenStackIDBaseTestCase
     public function testLockedServerAdminSessionCannotUseTheAdminApi(): void
     {
         $this->assertTrue($this->user->isOpenIdServerAdmin());
-        app(IUserService::class)->lockUser($this->user->getId(), false);
+        app(IUserService::class)->lockUser($this->user->getId());
 
         $this->be($this->user, 'web');
         $this->put(sprintf('/admin/api/v1/users/%s/locked', $this->user->getId()));
@@ -570,7 +570,7 @@ final class LockUserRevokeTokenTest extends OpenStackIDBaseTestCase
      */
     public function testLockedUserSessionIsSentToTheLogin(): void
     {
-        app(IUserService::class)->lockUser($this->user->getId(), false);
+        app(IUserService::class)->lockUser($this->user->getId());
 
         $this->be($this->user, 'web');
         $this->get('/accounts/user/profile');
@@ -630,7 +630,7 @@ final class LockUserRevokeTokenTest extends OpenStackIDBaseTestCase
      */
     public function testOpenId2ImmediateModeDoesNotAssertALockedUser(): void
     {
-        app(IUserService::class)->lockUser($this->user->getId(), false);
+        app(IUserService::class)->lockUser($this->user->getId());
         $this->be($this->user, 'web');
 
         $response = $this->openId2Authentication(OpenIdProtocol::ImmediateMode);
@@ -644,7 +644,7 @@ final class LockUserRevokeTokenTest extends OpenStackIDBaseTestCase
      */
     public function testOpenId2SetupModeDoesNotAssertALockedUser(): void
     {
-        app(IUserService::class)->lockUser($this->user->getId(), false);
+        app(IUserService::class)->lockUser($this->user->getId());
         $this->be($this->user, 'web');
 
         $response = $this->openId2Authentication(OpenIdProtocol::SetupMode);

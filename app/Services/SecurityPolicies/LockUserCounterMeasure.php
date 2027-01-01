@@ -91,7 +91,7 @@ class LockUserCounterMeasure implements ISecurityPolicyCounterMeasure
             // ends on its next request. Only an administrator unlocks the account. Anyone who knows
             // an email can trigger this lock with wrong passwords: revoking here would only make
             // it immediate.
-            $this->user_service->lockUser($user_id, false);
+            $this->user_service->lockUser($user_id);
             return $this;
         });
     }

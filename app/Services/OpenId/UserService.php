@@ -226,14 +226,12 @@ final class UserService extends AbstractService implements IUserService
 
     /**
      * @param int $user_id
-     * @param bool $revoke_tokens revoke the OAuth2 grants the user holds (administrative lock);
-     *                            the lock caused by failed login attempts does not revoke them
      * @return User
      * @throws EntityNotFoundException
      */
-    public function lockUser(int $user_id, bool $revoke_tokens = true): User
+    public function lockUser(int $user_id): User
     {
-        $user = $this->tx_service->transaction(function () use ($user_id) {
+        return $this->tx_service->transaction(function () use ($user_id) {
             $user = $this->repository->getById($user_id);
             if (!$user instanceof User) throw new EntityNotFoundException();
             $user->lock();
@@ -253,10 +251,17 @@ final class UserService extends AbstractService implements IUserService
             });
             return $user;
         });
+    }
 
-        if ($revoke_tokens)
-            $this->revokeGrantsOnLock($user);
-
+    /**
+     * @param int $user_id
+     * @return User
+     * @throws EntityNotFoundException
+     */
+    public function lockUserAndRevokeTokens(int $user_id): User
+    {
+        $user = $this->lockUser($user_id);
+        $this->revokeGrantsOnLock($user);
         return $user;
     }
 
