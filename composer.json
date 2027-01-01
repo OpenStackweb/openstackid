@@ -56,7 +56,7 @@
     "socialiteproviders/manager": "^4.8.1",
     "socialiteproviders/okta": "^4.5.0",
     "socialiteproviders/zoho": "^4.1",
-    "sokil/php-isocodes": "^3.0",
+    "sokil/php-isocodes": "^4.4",
     "vladimir-yuldashev/laravel-queue-rabbitmq": "v14.5.3",
     "zircote/swagger-php": "^5.8"
   },
