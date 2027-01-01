@@ -580,14 +580,6 @@ final class LockUserRevokeTokenTest extends OpenStackIDBaseTestCase
     }
 
     /**
-     * Signs the user in the way the application does (the Login event stamps the session).
-     */
-    private function signIn(): void
-    {
-        $this->app['auth']->guard('web')->login($this->user);
-    }
-
-    /**
      * An active user keeps its session.
      */
     public function testActiveUserSessionReachesTheProfile(): void
@@ -671,10 +663,6 @@ final class LockUserRevokeTokenTest extends OpenStackIDBaseTestCase
 
         $this->assertEquals(OpenIdProtocol::IdMode, $this->openId2ResponseMode($response));
     }
-
-    // -------------------------------------------------------------------------
-    // The owner of an account cannot change its admin fields
-    // -------------------------------------------------------------------------
 
     // -------------------------------------------------------------------------
     // Revoke every token of a user
