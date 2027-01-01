@@ -375,15 +375,15 @@ final class LockUserRevokeTokenTest extends OpenStackIDBaseTestCase
         $this->user->setLoginFailedAttempt(0);
         EntityManager::flush();
 
-        // the failed attempts up to the threshold only count: the user is still active
+        // the failed attempts below the threshold only count: the user is still active
         $counter_measure = app(LockUserCounterMeasure::class);
-        for ($i = 0; $i < $max_attempts; $i++)
+        for ($i = 0; $i < $max_attempts - 1; $i++)
             $counter_measure->trigger(['user_id' => $this->user->getId()]);
 
         EntityManager::refresh($this->user);
         $this->assertTrue($this->user->isActive());
 
-        // the next failed attempt past the threshold locks the user
+        // the failed attempt that reaches the threshold locks the user
         $counter_measure->trigger(['user_id' => $this->user->getId()]);
 
         EntityManager::refresh($this->user);
