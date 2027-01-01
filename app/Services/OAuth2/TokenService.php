@@ -46,6 +46,7 @@ use OAuth2\Exceptions\ExpiredAccessTokenException;
 use OAuth2\Exceptions\InvalidAccessTokenException;
 use OAuth2\Exceptions\InvalidAuthorizationCodeException;
 use OAuth2\Exceptions\InvalidClientCredentials;
+use OAuth2\AssertsActiveOwner;
 use OAuth2\Exceptions\InvalidGrantTypeException;
 use OAuth2\Exceptions\ReplayAttackAuthCodeException;
 use OAuth2\Exceptions\ReplayAttackException;
@@ -97,6 +98,8 @@ use Exception;
  */
 final class TokenService extends AbstractService implements ITokenService
 {
+    use AssertsActiveOwner;
+
     const ClientAccessTokenPrefixList = '.atokens';
     const ClientAuthCodePrefixList = '.acodes';
 
@@ -425,12 +428,7 @@ final class TokenService extends AbstractService implements ITokenService
             $client = $this->client_repository->getClientById($client_id);
             $user = $this->auth_service->getUserById($user_id);
 
-            // an authorization code issued before the owner was locked (deactivated) must not be
-            // exchanged for tokens once the lock is in place. The description is static: the error
-            // reaches the client and the logs, and must not echo the authorization code
-            if (!is_null($user_id) && (is_null($user) || !$user->isActive())) {
-                throw new InvalidGrantTypeException("Owner of authorization code is not active.");
-            }
+            $this->assertOwnerIsActive($user_id, 'authorization code');
 
             // TODO; move to a factory
 
@@ -587,17 +585,8 @@ final class TokenService extends AbstractService implements ITokenService
 
             Log::debug(sprintf("TokenService::createAccessTokenFromRefreshToken refresh_token %s scope %s", $refresh_token->getValue(), $scope));
 
-            // a refresh token must not outlive the account that owns it: if the owner was locked
-            // (deactivated) after the token was issued, the grant is no longer valid
-            // (the description is static: the error reaches the client and the logs, and must not echo
-            // the token)
-            $owner_id = $refresh_token->getUserId();
-            if (!is_null($owner_id)) {
-                $owner = $this->auth_service->getUserById($owner_id);
-                if (is_null($owner) || !$owner->isActive()) {
-                    throw new InvalidGrantTypeException("Owner of refresh token is not active.");
-                }
-            }
+            // a refresh token must not outlive the account that owns it
+            $this->assertOwnerIsActive($refresh_token->getUserId(), 'refresh token');
 
             $refresh_token_value = $refresh_token->getValue();
             $refresh_token_hashed_value = Hash::compute('sha256', $refresh_token_value);

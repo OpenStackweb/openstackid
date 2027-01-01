@@ -15,6 +15,7 @@
 use App\libs\Utils\URLUtils;
 use Exception;
 use Illuminate\Support\Facades\Log;
+use OAuth2\AssertsActiveOwner;
 use OAuth2\Exceptions\ExpiredAuthorizationCodeException;
 use OAuth2\Exceptions\InvalidApplicationType;
 use OAuth2\Exceptions\InvalidAuthorizationCodeException;
@@ -64,6 +65,7 @@ use Utils\Services\ILogService;
  */
 class AuthorizationCodeGrantType extends InteractiveGrantType
 {
+    use AssertsActiveOwner;
 
     /**
      * AuthorizationCodeGrantType constructor.
@@ -287,22 +289,8 @@ class AuthorizationCodeGrantType extends InteractiveGrantType
             // a code issued before its owner was locked (deactivated) cannot be exchanged for anything: this
             // also covers the hybrid flow with response_type "code id_token", whose exchange issues an id_token
             // and no access token (TokenService::createAccessToken checks the owner again when it
-            // stores one). The description is static: it must not echo the authorization code
-            $owner_id = $auth_code->getUserId();
-            if (!is_null($owner_id) && intval($owner_id) > 0) {
-                $owner = $this->auth_service->getUserById(intval($owner_id));
-                if (is_null($owner) || !$owner->isActive()) {
-                    Log::warning
-                    (
-                        sprintf
-                        (
-                            "AuthorizationCodeGrantType::completeFlow owner %s of the authorization code is not active",
-                            $owner_id
-                        )
-                    );
-                    throw new InvalidGrantTypeException("Owner of authorization code is not active.");
-                }
-            }
+            // stores one).
+            $this->assertOwnerIsActive($auth_code->getUserId(), 'authorization code');
 
             // the session this exchange runs on is the one an id_token_hint of the token maps to:
             // it keeps whether auth_time is an authentication or a remember me restoration, or a
