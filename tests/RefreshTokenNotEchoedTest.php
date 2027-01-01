@@ -38,11 +38,18 @@ final class RefreshTokenNotEchoedTest extends OpenStackIDBaseTestCase
             'refresh, of another client'             => ['token', 'foreign'],
             'revocation, unknown'                    => ['revoke', 'unknown'],
             'revocation with hint, of another client' => ['revoke', 'foreign'],
+            // without the right hint the token is looked up as an access token first
+            'revocation without hint, of another client'           => ['revoke', 'foreign', null],
+            'revocation with access token hint, of another client' => ['revoke', 'foreign', OAuth2Protocol::OAuth2Protocol_AccessToken],
         ];
     }
 
     #[DataProvider('rejectedTokenProvider')]
-    public function testTheErrorDoesNotEchoTheRefreshToken(string $endpoint, string $case): void
+    public function testTheErrorDoesNotEchoTheRefreshToken(
+        string $endpoint,
+        string $case,
+        ?string $hint = OAuth2Protocol::OAuth2Protocol_RefreshToken
+    ): void
     {
         [, $refresh_token] = $this->issueTokens();
         $row = DB::table('oauth2_refresh_token')->where('value', hash('sha256', $refresh_token));
@@ -69,10 +76,10 @@ final class RefreshTokenNotEchoedTest extends OpenStackIDBaseTestCase
             $response = $this->refresh($refresh_token);
         } else {
             $this->asClientOnly();
-            $response = $this->action("POST", "OAuth2\OAuth2ProviderController@revoke", [
-                'token'           => $refresh_token,
-                'token_type_hint' => OAuth2Protocol::OAuth2Protocol_RefreshToken,
-            ], [], [], [], $this->clientAuthHeader());
+            $params = ['token' => $refresh_token];
+            if (!is_null($hint)) $params['token_type_hint'] = $hint;
+            $response = $this->action("POST", "OAuth2\OAuth2ProviderController@revoke", $params, [], [], [],
+                $this->clientAuthHeader());
         }
 
         // the revocation endpoint always answers OK

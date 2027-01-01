@@ -982,14 +982,16 @@ final class TokenService extends AbstractService implements ITokenService
     public function getAccessToken($value, $is_hashed = false)
     {
 
-        Log::debug(sprintf("TokenService::getAccessToken value %s is_hashed %b", $value, $is_hashed));
+        // only the hash goes to the logs and the errors: the revocation endpoint looks here for any token it is
+        // given without the right hint, and that can be a refresh token still valid for its client
+        // tokens values are stored hashed on DB
+        $hashed_value = !$is_hashed ? Hash::compute('sha256', $value) : $value;
+        Log::debug(sprintf("TokenService::getAccessToken hash %s is_hashed %b", $hashed_value, $is_hashed));
 
         return $this->tx_service->transaction(function () use (
             $value,
-            $is_hashed
+            $hashed_value
         ) {
-            //hash the given value, bc tokens values are stored hashed on DB
-            $hashed_value = !$is_hashed ? Hash::compute('sha256', $value) : $value;
             $access_token = null;
 
             try {
@@ -999,20 +1001,20 @@ final class TokenService extends AbstractService implements ITokenService
                         // check on DB...
                         $access_token_db = $this->access_token_repository->getByValueCacheable($hashed_value);
                         if (is_null($access_token_db)) {
-                            Log::warning(sprintf("TokenService::getAccessToken access token %s not found on DB", $value));
+                            Log::warning(sprintf("TokenService::getAccessToken access token hash %s not found on DB", $hashed_value));
                             if ($this->isAccessTokenRevoked($hashed_value)) {
-                                throw new RevokedAccessTokenException(sprintf('Access token %s is revoked!', $value));
+                                throw new RevokedAccessTokenException('Access token is revoked!');
                             } else if ($this->isAccessTokenVoid($hashed_value)) // check if its marked on cache as expired ...
                             {
-                                throw new ExpiredAccessTokenException(sprintf('Access token %s is expired!', $value));
+                                throw new ExpiredAccessTokenException('Access token is expired!');
                             } else {
-                                throw new InvalidGrantTypeException(sprintf("Access token %s is invalid!", $value));
+                                throw new InvalidGrantTypeException('Access token is invalid!');
                             }
                         }
 
                         if ($access_token_db->isVoid()) {
                             // invalid one ...
-                            throw new ExpiredAccessTokenException(sprintf('Access token %s is expired!', $value));
+                            throw new ExpiredAccessTokenException('Access token is expired!');
                         }
                         //reload on cache
                         $this->storeAccessTokenDBOnCache($access_token_db);
@@ -1062,13 +1064,13 @@ final class TokenService extends AbstractService implements ITokenService
                     // fail if the refresh token was explicitly invalidated (rotation / replay detection)
                     $refresh_token = $this->loadRefreshToken($refresh_token_value, true, true);
                     if (is_null($refresh_token)) {
-                        Log::debug(sprintf("TokenService::getAccessToken access token %s: associated refresh token is expired, ignoring it", $value));
+                        Log::debug(sprintf("TokenService::getAccessToken access token hash %s: associated refresh token is expired, ignoring it", $hashed_value));
                     } else {
                         $access_token->setRefreshToken($refresh_token);
                     }
                 }
             } catch (UnacquiredLockException $ex1) {
-                throw new InvalidAccessTokenException(sprintf("Access token %s. ", $value));
+                throw new InvalidAccessTokenException('Access token is invalid!');
             }
 
             return $access_token;
