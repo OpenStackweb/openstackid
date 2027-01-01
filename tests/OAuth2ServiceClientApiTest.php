@@ -14,11 +14,14 @@
 
 use App\libs\OAuth2\IClientScopes;
 use App\libs\OAuth2\IGroupScopes;
+use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\URL;
+use LaravelDoctrine\ORM\Facades\EntityManager;
 use OAuth2\Models\ClientAssertionAuthenticationContext;
 use OAuth2\OAuth2Protocol;
+use OAuth2\Repositories\IClientRepository;
 
 /**
  * Class OAuth2ServiceClientApiTest
@@ -329,5 +332,67 @@ final class OAuth2ServiceClientApiTest extends OpenStackIDBaseTestCase
 
         $this->assertSame(204, $this->revokeClient($client_id)->getStatusCode());
         $this->assertSame(404, $this->revokeClient($client_id)->getStatusCode());
+    }
+
+    // ------------------------------------------------------------------
+    // idp:delete-client, for a client the caller can no longer revoke
+    // ------------------------------------------------------------------
+
+    /**
+     * the created client is reassigned to another creator, as when the caller is replaced by a client
+     * with another client_id: the caller's revoke answers 412 from then on
+     */
+    private function orphan(string $client_id): void
+    {
+        $clients = $this->app->make(IClientRepository::class);
+        $clients->getClientById($client_id)->setCreatedByClient($clients->getClientById(self::ConsoleClientId));
+        EntityManager::flush();
+        EntityManager::clear();
+    }
+
+    public function testTheDeleteCommandDeletesAClientTheCallerCanNoLongerRevoke(): void
+    {
+        $client_id = $this->createClient($this->signPayload())['client_id'];
+        $this->assertResponseStatus(201);
+        $token = $this->requestTokenAs($client_id, 'sign-42');
+        $this->assertSame(200, $this->getGroupsWith($token->access_token));
+        $this->orphan($client_id);
+        $this->assertSame(412, $this->revokeClient($client_id)->getStatusCode());
+        $before = $this->clientCount();
+
+        $code = Artisan::call('idp:delete-client', ['client_id' => $client_id, '--reason' => 'sign 42 stolen']);
+
+        $this->assertSame(0, $code);
+        $this->assertStringContainsString($client_id, Artisan::output());
+        $this->assertSame($before - 1, $this->clientCount());
+        // its token is rejected, no new one is issued, and the caller reads it as already deleted
+        $this->assertNotEquals(200, $this->getGroupsWith($token->access_token));
+        $this->requestTokenAs($client_id, 'sign-42');
+        $this->assertResponseStatus(400);
+        $this->assertSame(404, $this->revokeClient($client_id)->getStatusCode());
+    }
+
+    public function testTheDeleteCommandWithoutAReasonDeletesNothing(): void
+    {
+        $before = $this->clientCount();
+
+        foreach ([[], ['--reason' => '  ']] as $options) {
+            $code = Artisan::call('idp:delete-client', ['client_id' => self::ConsoleClientId] + $options);
+            $this->assertSame(1, $code);
+        }
+
+        $this->assertSame($before, $this->clientCount());
+        $this->assertSame(1, intval(DB::table('oauth2_client')->where('client_id', self::ConsoleClientId)->count()));
+    }
+
+    public function testTheDeleteCommandOfAnUnknownClientFails(): void
+    {
+        $before = $this->clientCount();
+
+        $code = Artisan::call('idp:delete-client', ['client_id' => 'does-not-exist.openstack.client', '--reason' => 'cleanup']);
+
+        $this->assertSame(1, $code);
+        $this->assertStringContainsString('not found', Artisan::output());
+        $this->assertSame($before, $this->clientCount());
     }
 }
