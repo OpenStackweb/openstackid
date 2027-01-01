@@ -60,10 +60,10 @@ trait OAuth2CodeFlow
     }
 
     /**
-     * Runs the authorization endpoint (offline access) for the current user.
+     * Runs the authorization endpoint (offline access by default) for the current user.
      * @return \Illuminate\Http\Response|\Illuminate\Http\RedirectResponse
      */
-    private function authorize()
+    private function authorize(string $access_type = OAuth2Protocol::OAuth2Protocol_AccessType_Offline)
     {
         Session::put("openid.authorization.response", IAuthService::AuthorizationResponse_AllowOnce);
 
@@ -72,16 +72,16 @@ trait OAuth2CodeFlow
             OAuth2Protocol::OAuth2Protocol_RedirectUri  => 'https://www.test.com/oauth2',
             OAuth2Protocol::OAuth2Protocol_ResponseType => OAuth2Protocol::OAuth2Protocol_ResponseType_Code,
             OAuth2Protocol::OAuth2Protocol_Scope        => sprintf('%s/resource-server/read', $this->current_realm),
-            OAuth2Protocol::OAuth2Protocol_AccessType   => OAuth2Protocol::OAuth2Protocol_AccessType_Offline,
+            OAuth2Protocol::OAuth2Protocol_AccessType   => $access_type,
         ], [], [], []);
     }
 
     /**
      * @return string the authorization code issued to the current user
      */
-    private function issueCode(): string
+    private function issueCode(string $access_type = OAuth2Protocol::OAuth2Protocol_AccessType_Offline): string
     {
-        $response = $this->authorize();
+        $response = $this->authorize($access_type);
         $query = [];
         parse_str(parse_url($response->getTargetUrl())['query'], $query);
         $this->assertArrayHasKey('code', $query);

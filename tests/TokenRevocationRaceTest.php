@@ -13,6 +13,7 @@
  **/
 
 use App\Jobs\AddUserAction;
+use Auth\User;
 use Doctrine\ORM\Event\OnFlushEventArgs;
 use Doctrine\ORM\Events;
 use Illuminate\Contracts\Bus\Dispatcher as BusDispatcher;
@@ -31,6 +32,7 @@ use OAuth2\Models\AccessToken;
 use OAuth2\OAuth2Protocol;
 use OAuth2\Repositories\IClientRepository;
 use OAuth2\Services\ITokenService;
+use Services\OAuth2\ClientService;
 use Services\OAuth2\TokenService;
 use ReflectionMethod;
 use ReflectionProperty;
@@ -715,6 +717,143 @@ final class TokenRevocationRaceTest extends OpenStackIDBaseTestCase
             $cache->delete('access.token:revoked:' . $hashed_value);
         } finally {
             unset($_ENV['access.token.revoked.lifetime']);
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // The other revocations: a replayed authorization code, the secret of a client regenerated
+    // -------------------------------------------------------------------------
+
+    /**
+     * An access token without a refresh token: with one, the voided refresh token rejects the access token even
+     * when its cache entry survives the revocation.
+     * @return array [authorization code, access token]
+     */
+    private function issueOnlineAccessToken(): array
+    {
+        $code = $this->issueCode(OAuth2Protocol::OAuth2Protocol_AccessType_Online);
+        $content = json_decode($this->exchangeCode($code)->getContent());
+        $this->assertResponseStatus(200);
+        $this->assertObjectNotHasProperty('refresh_token', $content);
+        return [$code, $content->access_token];
+    }
+
+    /**
+     * As an administrator request does: it starts with an empty entity manager. The client this process loaded
+     * to issue the tokens may keep a collection of access tokens without them, and they would not be deleted.
+     */
+    private function regenerateTheClientSecret(): void
+    {
+        EntityManager::clear();
+        $this->user = EntityManager::find(User::class, $this->user->getId());
+        $this->be($this->user, 'web');
+        app(ClientService::class)->regenerateClientSecret(
+            DB::table('oauth2_client')->where('client_id', self::ClientId)->value('id')
+        );
+    }
+
+    private function assertRevokedAndNotCached(string $access_token): void
+    {
+        $hashed_value = hash('sha256', $access_token);
+        $this->assertFalse($this->isStoredOnTheDB($hashed_value), 'the revocation did not delete the access token');
+        $this->assertFalse(
+            app(ICacheService::class)->exists($hashed_value),
+            'the access token read during the revocation is still on the cache'
+        );
+        try {
+            app(ITokenService::class)->getAccessToken($access_token);
+            $this->fail('the access token read during the revocation is still valid');
+        } catch (RevokedAccessTokenException $ex) {
+            $this->assertStringContainsString('is revoked', $ex->getMessage());
+        }
+    }
+
+    /**
+     * The access token of a replayed code is read after its cache entry was deleted and before its row is.
+     */
+    public function testAccessTokenReadWhileItsReplayedCodeIsRevokedDoesNotSurviveOnTheCache(): void
+    {
+        [$code, $access_token] = $this->issueOnlineAccessToken();
+
+        $read = null;
+        $listener = new class(function () use (&$read, $access_token) {
+            $read ??= $this->introspectFromAnotherProcess($access_token);
+        }) {
+            public function __construct(private \Closure $on_delete)
+            {
+            }
+
+            public function onFlush(OnFlushEventArgs $args): void
+            {
+                foreach ($args->getObjectManager()->getUnitOfWork()->getScheduledEntityDeletions() as $entity)
+                    if ($entity instanceof AccessTokenDB) ($this->on_delete)();
+            }
+        };
+        EntityManager::getEventManager()->addEventListener([Events::onFlush], $listener);
+        try {
+            $this->asClientOnly();
+            $this->exchangeCode($code);
+            $this->assertResponseStatus(400);
+        } finally {
+            EntityManager::getEventManager()->removeEventListener([Events::onFlush], $listener);
+        }
+
+        $this->assertNotNull($read, 'the read in the middle of the revocation did not run');
+        $this->assertRevokedAndNotCached($access_token);
+    }
+
+    /**
+     * The access tokens of a client are read right after their cache entries were deleted, when the secret of the
+     * client is regenerated: the rows are deleted later, at commit.
+     */
+    public function testAccessTokenReadWhileTheClientSecretIsRegeneratedDoesNotSurviveOnTheCache(): void
+    {
+        [, $access_token] = $this->issueOnlineAccessToken();
+        $hashed_value = hash('sha256', $access_token);
+
+        $read = null;
+        $this->hookTheCacheOfTheTokenService()->after_delete_array =
+            function (array $keys) use (&$read, $hashed_value, $access_token) {
+                if (in_array($hashed_value, $keys))
+                    $read = $this->introspectFromAnotherProcess($access_token);
+            };
+        $this->regenerateTheClientSecret();
+
+        $this->assertNotNull($read, 'the read in the middle of the revocation did not run');
+        $this->assertRevokedAndNotCached($access_token);
+    }
+
+    public static function revocations(): array
+    {
+        return [
+            'tokens of the user'        => ['user'],
+            'replayed code'             => ['code'],
+            'regenerated client secret' => ['client'],
+        ];
+    }
+
+    /**
+     * The mark must last as long as the access token, also when the configured lifetime of the mark is shorter:
+     * the second level cache can still hold the deleted row when the mark expires.
+     */
+    #[DataProvider('revocations')]
+    public function testRevokedMarkLastsAsLongAsTheAccessToken(string $revocation): void
+    {
+        $_ENV['access.token.lifetime'] = 7200;
+        $_ENV['access.token.revoked.lifetime'] = 600;
+        try {
+            [$code, $access_token] = $this->issueOnlineAccessToken();
+            match ($revocation) {
+                'user'   => app(ITokenService::class)->revokeUsersToken($this->user->getId()),
+                'code'   => app(ITokenService::class)->revokeAuthCodeRelatedTokens($code),
+                'client' => $this->regenerateTheClientSecret(),
+            };
+            $this->assertGreaterThan(
+                7000,
+                app(ICacheService::class)->ttl('access.token:revoked:' . hash('sha256', $access_token))
+            );
+        } finally {
+            unset($_ENV['access.token.lifetime'], $_ENV['access.token.revoked.lifetime']);
         }
     }
 }

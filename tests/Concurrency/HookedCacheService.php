@@ -17,9 +17,9 @@ use Utils\Services\ICacheService;
 
 /**
  * Class HookedCacheService
- * Forwards everything to the cache service it wraps, and runs a callback right before the conditional store of a
- * hash: the point where a reader that already read the DB is paused, in the scenarios that need another actor to
- * run in that gap.
+ * Forwards everything to the cache service it wraps, and runs a callback at the points where a scenario needs
+ * another actor to run: right before the conditional store of a hash (a reader that already read the DB is paused
+ * there) and right after several keys are deleted at once (a revocation dropped the cache entries).
  * @package Tests\Concurrency
  */
 final class HookedCacheService implements ICacheService
@@ -28,6 +28,11 @@ final class HookedCacheService implements ICacheService
      * @var Closure|null called with the name of the hash, once, before the next conditional store
      */
     public ?Closure $before_conditional_store = null;
+
+    /**
+     * @var Closure|null called with the deleted keys, after each delete of several keys
+     */
+    public ?Closure $after_delete_array = null;
 
     public function __construct(private ICacheService $cache)
     {
@@ -45,7 +50,10 @@ final class HookedCacheService implements ICacheService
 
     public function deleteArray(array $keys)
     {
-        return $this->cache->deleteArray($keys);
+        $res = $this->cache->deleteArray($keys);
+        if (!is_null($this->after_delete_array))
+            ($this->after_delete_array)($keys);
+        return $res;
     }
 
     public function getHash($name, array $values)

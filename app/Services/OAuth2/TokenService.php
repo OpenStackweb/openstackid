@@ -125,7 +125,7 @@ final class TokenService extends AbstractService implements ITokenService
      * config form asks for 600 at least, but the server accepts any integer). Besides telling "revoked" from
      * "unknown" once the row is gone, the mark is what refuses the cache entry of a reader that read the row before
      * the revocation committed (see storeAccessTokenDBOnCache): it must outlive that read, which lasts a fraction
-     * of a request.
+     * of a request. A token with a longer remaining lifetime gets a longer mark (see markAccessTokenDBAsRevoked).
      */
     const MinAccessTokenRevokedMarkLifetime = 600;
 
@@ -1312,7 +1312,6 @@ final class TokenService extends AbstractService implements ITokenService
             if (is_null($db_access_token)) return;
 
             $client = $db_access_token->getClient();
-            $access_token_value = $db_access_token->getValue();
             $refresh_token_db = $db_access_token->getRefreshToken();
             //remove auth code from client list on cache
             $this->cache_service->deleteMemberSet
@@ -1320,16 +1319,8 @@ final class TokenService extends AbstractService implements ITokenService
                 $client->getClientId() . TokenService::ClientAuthCodePrefixList,
                 $auth_code_hashed_value
             );
-            //remove access token from client list on cache
-            $this->cache_service->deleteMemberSet
-            (
-                $client->getClientId() . TokenService::ClientAccessTokenPrefixList,
-                $access_token_value
-            );
 
-            $this->cache_service->delete($access_token_value);
-
-            $this->access_token_repository->delete($db_access_token);
+            $this->deleteRevokedAccessToken($db_access_token, $this->getAccessTokenRevokedMarkLifetime());
 
             if (!is_null($refresh_token_db)) {
                 $this->revokeRefreshToken($refresh_token_db->getValue(), true);
@@ -1549,11 +1540,14 @@ final class TokenService extends AbstractService implements ITokenService
             }
             //revoke on cache
             $this->cache_service->deleteArray($auth_codes);
+            // read once: getConfigValue runs a transaction of its own, which flushes every token loaded below
+            $mark_lifetime = $this->getAccessTokenRevokedMarkLifetime();
+            // mark them all first, then delete the cache entries (see deleteRevokedAccessToken)
+            foreach ($client->getValidAccessTokens() as $at) {
+                $this->markAccessTokenDBAsRevoked($at, $mark_lifetime);
+            }
             $this->cache_service->deleteArray($access_tokens);
             //revoke on db
-            foreach ($client->getValidAccessTokens() as $at) {
-                $this->markAccessTokenAsRevoked($at->getValue());
-            }
 
             foreach ($client->getRefreshTokens() as $rt) {
                 $this->markRefreshTokenAsRevoked($rt->getValue());
@@ -1595,6 +1589,22 @@ final class TokenService extends AbstractService implements ITokenService
     }
 
     /**
+     * The mark lasts at least as long as the access token: the second level cache of Doctrine can keep the row of
+     * a revoked token (a read between the flush and the commit of the revocation stores it again), and once the
+     * mark is gone getAccessToken would serve it from there while its lifetime has not elapsed.
+     * @param AccessTokenDB $access_token_db
+     * @param int $mark_lifetime see getAccessTokenRevokedMarkLifetime
+     */
+    private function markAccessTokenDBAsRevoked(AccessTokenDB $access_token_db, int $mark_lifetime): void
+    {
+        $this->addAccessTokenRevokedMark
+        (
+            $access_token_db->getValue(),
+            max($mark_lifetime, $access_token_db->getRemainingLifetime())
+        );
+    }
+
+    /**
      * Marks an access token as revoked, drops it from the cache and removes it (not flushed: the caller's
      * transaction does it).
      * @param AccessTokenDB $access_token_db
@@ -1606,7 +1616,7 @@ final class TokenService extends AbstractService implements ITokenService
 
         // mark first, then delete the cache entry: a read that misses the cache while the transaction is open
         // still finds the row, and its conditional store must find the mark (see storeAccessTokenDBOnCache)
-        $this->addAccessTokenRevokedMark($hashed_value, $mark_lifetime);
+        $this->markAccessTokenDBAsRevoked($access_token_db, $mark_lifetime);
 
         //delete from cache
         $this->cache_service->delete($hashed_value);
