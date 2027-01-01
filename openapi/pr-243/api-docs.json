@@ -3182,7 +3182,7 @@
                         ]
                     },
                     "kid": {
-                        "description": "Key id of the public key; defaults to app_name",
+                        "description": "Key id of the public key: letters, digits, blanks and - . , / _, as in the console; defaults to app_name",
                         "type": "string",
                         "maxLength": 255
                     },
