@@ -31,7 +31,7 @@
     "ircmaxell/random-lib": "1.2.0",
     "jenssegers/agent": "2.6.4",
     "keepsuit/laravel-opentelemetry": "^1.14",
-    "laminas/laminas-crypt": "3.11.0",
+    "laminas/laminas-crypt": "4.0.0",
     "laminas/laminas-math": "3.8.1",
     "laravel-doctrine/extensions": "2.0.1",
     "laravel-doctrine/migrations": "3.4.0",
