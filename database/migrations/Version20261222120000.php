@@ -44,6 +44,29 @@ final class Version20261222120000 extends AbstractMigration
         }
     }
 
+    /**
+     * Backfill of the accounts locked before these columns existed: deActivate() only writes on an active
+     * user, so they would keep their remember me token and sessions without epoch, both valid again after an
+     * unlock. tokens_revoked_before stays null: the rows do not say whether the lock was the automatic one.
+     *
+     * It runs in postUp() because the columns do not exist yet while up() executes. The previous code keeps
+     * locking accounts until the new one is live: run the same UPDATE again then (it only touches the
+     * accounts it has not covered).
+     */
+    public function postUp(Schema $schema): void
+    {
+        if (!$schema->hasTable("users")) {
+            return;
+        }
+
+        $this->connection->executeStatement(
+            "UPDATE users
+             SET remember_token = NULL,
+                 sessions_invalid_before = CAST(UNIX_TIMESTAMP(NOW(6)) * 1000000 AS UNSIGNED)
+             WHERE active = 0 AND sessions_invalid_before IS NULL"
+        );
+    }
+
     public function down(Schema $schema): void
     {
         $builder = new Builder($schema);

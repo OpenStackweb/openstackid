@@ -18,6 +18,7 @@ use App\Jobs\RevokeUserGrantsOnAdminRequest;
 use App\Jobs\RevokeUserGrantsOnUserLocked;
 use Auth\Repositories\IUserRepository;
 use Auth\User;
+use Database\Migrations\Version20261222120000;
 use Illuminate\Cookie\CookieValuePrefix;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Cache;
@@ -31,6 +32,7 @@ use Illuminate\Support\Facades\Session;
 use Illuminate\Support\Str;
 use Illuminate\Support\Testing\Fakes\QueueFake;
 use Mockery;
+use Psr\Log\NullLogger;
 use LaravelDoctrine\ORM\Facades\EntityManager;
 use Models\OpenId\OpenIdTrustedSite;
 use OpenId\OpenIdProtocol;
@@ -965,6 +967,65 @@ final class LockUserRevokeTokenTest extends OpenStackIDBaseTestCase
             EntityManager::refresh($this->user);
             $this->signIn();
         }
+    }
+
+    /**
+     * Leaves the user as a lock of before the lock columns did: inactive, with its remember me token and no
+     * instant of the lock. Then runs the backfill of the migration that adds the columns.
+     */
+    private function lockAsBeforeTheColumnsAndBackfill(): void
+    {
+        DB::table('users')->where('id', $this->user->getId())->update(['active' => 0]);
+
+        $connection = EntityManager::getConnection();
+        $migration = new Version20261222120000($connection, new NullLogger());
+        $migration->postUp($connection->createSchemaManager()->introspectSchema());
+
+        EntityManager::refresh($this->user);
+    }
+
+    public function testRememberMeCookieOfAnAccountLockedBeforeTheMigrationDoesNotSignInAfterTheUnlock(): void
+    {
+        [$name, $value] = $this->rememberMeCookieAndDropTheSession();
+
+        $this->lockAsBeforeTheColumnsAndBackfill();
+        app(IUserService::class)->unlockUser($this->user->getId());
+
+        $this->getProfileWithOnlyTheCookie($name, $value);
+
+        $this->assertRedirectedToAction('UserController@getLogin');
+        $this->assertFalse(Auth::guard('web')->check());
+    }
+
+    public function testSessionOfAnAccountLockedBeforeTheMigrationStaysEndedAfterTheUnlock(): void
+    {
+        $this->signIn();
+
+        $this->lockAsBeforeTheColumnsAndBackfill();
+        app(IUserService::class)->unlockUser($this->user->getId());
+
+        $this->get('/accounts/user/profile');
+
+        $this->assertRedirectedToAction('UserController@getLogin');
+        $this->assertFalse($this->app['auth']->guard('web')->check());
+    }
+
+    /**
+     * The backfill leaves the active accounts alone.
+     */
+    public function testTheBackfillOfTheMigrationKeepsTheActiveAccountsSignedIn(): void
+    {
+        [$name, $value] = $this->rememberMeCookieAndDropTheSession();
+
+        $connection = EntityManager::getConnection();
+        (new Version20261222120000($connection, new NullLogger()))
+            ->postUp($connection->createSchemaManager()->introspectSchema());
+        EntityManager::refresh($this->user);
+
+        $this->assertNull($this->user->getSessionsInvalidBefore());
+        $this->getProfileWithOnlyTheCookie($name, $value);
+        $this->assertResponseOk();
+        $this->assertTrue(Auth::viaRemember());
     }
 
     /**
