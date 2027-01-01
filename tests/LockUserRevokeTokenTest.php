@@ -299,6 +299,30 @@ final class LockUserRevokeTokenTest extends OpenStackIDBaseTestCase
         $this->assertFalse($this->app['auth']->guard('web')->check());
     }
 
+    /**
+     * A user locked while an authorization request waits on the consent page gets the login page: ending the
+     * session drops the pending request, so the login strategy must not be chosen from it.
+     */
+    public function testLoginPageAfterLockWithPendingAuthorizationRequest(): void
+    {
+        $response = $this->action("POST", "OAuth2\\OAuth2ProviderController@auth", [
+            OAuth2Protocol::OAuth2Protocol_ClientId     => self::ClientId,
+            OAuth2Protocol::OAuth2Protocol_RedirectUri  => 'https://www.test.com/oauth2',
+            OAuth2Protocol::OAuth2Protocol_ResponseType => OAuth2Protocol::OAuth2Protocol_ResponseType_Code,
+            OAuth2Protocol::OAuth2Protocol_Scope        => sprintf('%s/resource-server/read', $this->current_realm),
+        ], [], [], []);
+        // sanity check: the request is pending on the consent page
+        $this->assertStringContainsString('/accounts/user/consent', $response->getTargetUrl());
+
+        app(IUserService::class)->lockUser($this->user->getId(), false);
+
+        $this->be($this->user, 'web');
+        $response = $this->call('GET', '/auth/login');
+
+        $this->assertEquals(200, $response->getStatusCode());
+        $this->assertFalse($this->app['auth']->guard('web')->check());
+    }
+
     // -------------------------------------------------------------------------
     // Lock revokes the tokens
     // -------------------------------------------------------------------------
