@@ -891,7 +891,9 @@ final class TokenService extends AbstractService implements ITokenService
 
         $this->trackCachedByIssuance($hashed_value, $access_token->getClientId());
 
-        $this->cache_service->storeHash($hashed_value, [
+        // refused when a revocation marked the token already (see storeAccessTokenDBOnCache): this store must stay
+        // safe when it runs after the issuance committed, without the lock of the owner
+        $stored = $this->cache_service->storeHashUnlessKeyExists($hashed_value, [
             'user_id' => $user_id,
             'client_id' => $access_token->getClientId(),
             'scope' => $access_token->getScope(),
@@ -901,7 +903,11 @@ final class TokenService extends AbstractService implements ITokenService
             'audience' => $access_token->getAudience(),
             'from_ip' => $this->ip_helper->getCurrentUserIpAddress(),
             'refresh_token' => $refresh_token_value
-        ], intval($access_token->getLifetime()));
+        ], intval($access_token->getLifetime()), $this->getAccessTokenRevokedKey($hashed_value));
+
+        if (!$stored) {
+            throw new InvalidAccessTokenException;
+        }
     }
 
     /**

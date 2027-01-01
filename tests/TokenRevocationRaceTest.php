@@ -24,12 +24,15 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use Models\OAuth2\AccessToken as AccessTokenDB;
 use Models\OAuth2\Client;
 use Models\OAuth2\RefreshToken as RefreshTokenDB;
+use OAuth2\Exceptions\InvalidAccessTokenException;
 use OAuth2\Exceptions\InvalidGrantTypeException;
 use OAuth2\Exceptions\RevokedAccessTokenException;
+use OAuth2\Models\AccessToken;
 use OAuth2\OAuth2Protocol;
 use OAuth2\Repositories\IClientRepository;
 use OAuth2\Services\ITokenService;
 use Services\OAuth2\TokenService;
+use ReflectionMethod;
 use ReflectionProperty;
 use Tests\Concurrency\HookedCacheService;
 use Tests\Traits\FailsFlush;
@@ -266,6 +269,27 @@ final class TokenRevocationRaceTest extends OpenStackIDBaseTestCase
         }
 
         $this->assertEquals($access_tokens_before, DB::table('oauth2_access_token')->count());
+    }
+
+    /**
+     * A token revoked before the issuance writes it to the cache is not written: a writer that runs after its
+     * commit (no lock of the owner held) would otherwise publish a revoked token.
+     */
+    public function testAnIssuanceDoesNotCacheATokenRevokedAlready(): void
+    {
+        $token_service = app(ITokenService::class);
+        $access_token = AccessToken::createFromParams('openid', self::ClientId, '', $this->user->getId(), 3600);
+        $access_token->generateValue();
+        $hashed_value = hash('sha256', $access_token->getValue());
+
+        $token_service->markAccessTokenAsRevoked($hashed_value);
+
+        try {
+            (new ReflectionMethod(TokenService::class, 'storesAccessTokenOnCache'))->invoke($token_service, $access_token);
+            $this->fail('a revoked access token must not be written to the cache');
+        } catch (InvalidAccessTokenException $ex) {
+            $this->assertFalse(app(ICacheService::class)->exists($hashed_value));
+        }
     }
 
     // -------------------------------------------------------------------------
