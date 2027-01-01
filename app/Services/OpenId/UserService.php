@@ -263,8 +263,10 @@ final class UserService extends AbstractService implements IUserService
     /**
      * Revokes the tokens of a user the administrator just locked (the lock is committed). It is queued, so
      * the worker retries a failed revocation. The lock cannot be taken back and nothing would retry the
-     * push, so if the queue does not accept the job (broker down) it runs here and now: the account is
-     * never left inactive with its tokens in place. A failure of that too reaches the caller.
+     * push, so if the queue does not accept the job it runs here and now. That covers a push that fails
+     * once. If the broker stays down this fails too, because revoking a refresh token queues an
+     * AddUserAction: the error reaches the caller, the refresh grant still rejects the owner, and the access
+     * tokens last until they expire or an administrator runs Revoke All Tokens once the broker is back.
      * @param User $user
      * @return void
      */
