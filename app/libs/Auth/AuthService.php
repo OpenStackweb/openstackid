@@ -794,12 +794,18 @@ final class AuthService extends AbstractService implements IAuthService
     }
 
     /**
-     * Whether the user logged out at or after $auth_time (see markUserLoggedOut()).
+     * Whether the user logged out (see markUserLoggedOut()) or its account was locked at or after $auth_time.
+     * The instant of the lock is read from the user too: the cutoff the lock writes to the cache can be lost.
      */
     private function userLoggedOutSince(int $user_id, int $auth_time): bool
     {
         $logged_out_at = $this->cache_service->getSingleValue(self::userLogoutKey($user_id));
-        return !empty($logged_out_at) && $auth_time <= intval($logged_out_at);
+        if (!empty($logged_out_at) && $auth_time <= intval($logged_out_at))
+            return true;
+
+        $locked_at = $this->getUserById($user_id)?->getSessionsInvalidBefore();
+        // microseconds to seconds, the resolution of auth_time
+        return !is_null($locked_at) && $auth_time <= intdiv($locked_at, 1000000);
     }
 
     private static function sessionRevocationKey(string $session_id): string

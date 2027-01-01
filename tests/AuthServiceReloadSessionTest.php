@@ -116,6 +116,7 @@ final class AuthServiceReloadSessionTest extends PHPUnitTestCase
         $user = Mockery::mock(User::class);
         $user->shouldReceive('getId')->andReturn($id);
         $user->shouldReceive('canLogin')->andReturn($can_login);
+        $user->shouldReceive('getSessionsInvalidBefore')->andReturn(null)->byDefault(); // never locked
         return $user;
     }
 
@@ -156,6 +157,35 @@ final class AuthServiceReloadSessionTest extends PHPUnitTestCase
         $this->mock_principal_service->expects($this->once())->method('register')->with(42, 1700000000);
 
         $this->service->reloadSession(SessionReloadHint::withSubFallback('jti-1', 42, 1700000000));
+    }
+
+    public static function hintsAroundALock(): array
+    {
+        return [
+            'authenticated before the lock'           => [1700000000, false],
+            'authenticated in the second of the lock' => [1700000100, false],
+            'authenticated after the lock'            => [1700000101, true],
+        ];
+    }
+
+    /**
+     * The sub fallback with no logout cutoff in the cache (it was lost): the instant of the lock stored in the
+     * user rejects the hints of before it, and only those.
+     */
+    #[\PHPUnit\Framework\Attributes\DataProvider('hintsAroundALock')]
+    public function testCacheMissFallbackComparesTheHintWithTheLockOfTheUser(int $auth_time, bool $restored): void
+    {
+        $this->mock_cache_service->method('getSingleValue')->willReturnMap([['jti-1', null]]);
+
+        $user = $this->mockUser(42, can_login: true);
+        $user->shouldReceive('getSessionsInvalidBefore')->andReturn(1700000100 * 1000000 + 500000);
+        $this->mock_user_repository->method('getByIdWithGroups')->with(42)->willReturn($user);
+
+        $this->session_mock->shouldReceive('getId')->once()->andReturn('former-session-id');
+        $this->auth_mock->shouldReceive('login')->times($restored ? 1 : 0)->with($user);
+        if (!$restored) $this->expectException(ReloadSessionException::class);
+
+        $this->service->reloadSession(SessionReloadHint::withSubFallback('jti-1', 42, $auth_time));
     }
 
     /**

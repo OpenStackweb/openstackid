@@ -41,6 +41,7 @@ use OAuth2\Services\IPrincipalService;
 use OAuth2\Services\ITokenService;
 use OAuth2\Services\OAuth2ServiceCatalog;
 use OpenId\Services\IUserService;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Services\SecurityPolicies\LockUserCounterMeasure;
 use Tests\Traits\OAuth2CodeFlow;
 use Utils\Services\IAuthService;
@@ -1192,5 +1193,45 @@ final class LockUserRevokeTokenTest extends OpenStackIDBaseTestCase
         // the tokens of the user are untouched
         $this->introspect($access_token);
         $this->assertResponseStatus(200);
+    }
+
+    public static function locksThatRaceASignIn(): array
+    {
+        return ['locked and unlocked' => [1], 'still locked' => [0]];
+    }
+
+    /**
+     * A sign in with remember me reads the user, another request locks the account (and may unlock it), and then
+     * the sign in goes on: it must not store a remember me token, the lock already voided them.
+     */
+    #[DataProvider('locksThatRaceASignIn')]
+    public function testRememberMeSignInThatRacesALockStoresNoToken(int $active): void
+    {
+        $user_id = $this->user->getId();
+        $this->user->setRememberToken(null);
+        EntityManager::flush();
+
+        // straight to the row, as another request does: the user of this one keeps what it read
+        DB::table('users')->where('id', $user_id)->update([
+            'active'                  => $active,
+            'sessions_invalid_before' => intval(microtime(true) * 1000000),
+        ]);
+
+        app(IAuthService::class)->loginUser($this->user, true);
+        $this->assertEmpty(DB::table('users')->where('id', $user_id)->value('remember_token'));
+        $this->assertEmpty($this->user->getRememberToken());
+
+        $name = Auth::guard('web')->getRecallerName();
+        $cookie = collect(Cookie::getQueuedCookies())->last(fn($cookie) => $cookie->getName() === $name)->getValue();
+
+        // unlocked, and only the cookie is left
+        DB::table('users')->where('id', $user_id)->update(['active' => 1]);
+        EntityManager::clear();
+        Session::flush();
+        Auth::forgetGuards();
+        $this->getProfileWithOnlyTheCookie($name, encrypt(CookieValuePrefix::create($name, app('encrypter')->getKey()) . $cookie, false));
+
+        $this->assertRedirectedToAction('UserController@getLogin');
+        $this->assertFalse(Auth::guard('web')->check());
     }
 }

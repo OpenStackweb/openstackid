@@ -233,6 +233,20 @@ class CustomAuthProvider implements UserProvider
         $this->tx_service->transaction(function () use ($user, $token) {
             $dbUser = $this->user_repository->getById($user->getAuthIdentifier());
             if(is_null($dbUser)) return;
+
+            // a lock can commit after this request read the user: it voided the remember me token, and the one
+            // stored now would outlive it. Compared with $user (what this request read) and not with $dbUser,
+            // which is read again when the transaction is retried
+            $state = $this->user_repository->getLockStateForUpdate(intval($dbUser->getId()));
+            if (is_null($state) || !$state['active'] ||
+                ($user instanceof User && intval($state['sessions_invalid_before']) !== UserSessionsInvalidation::epochOf($user))) {
+                Log::warning(sprintf("CustomAuthProvider::updateRememberToken user %s is not active, or was locked after this request read it, no remember me token is stored", $dbUser->getId()));
+                // without a token the cookie the guard queues is not valid
+                $dbUser->setRememberToken(null);
+                $user->setRememberToken(null);
+                return;
+            }
+
             $dbUser->setRememberToken($user->getRememberToken());
         });
     }
