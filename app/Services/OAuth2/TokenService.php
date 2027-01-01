@@ -351,7 +351,7 @@ final class TokenService extends AbstractService implements ITokenService
     }
 
     /**
-     * Locks the owner of the tokens being issued (see IUserRepository::getByIdForUpdate) and checks that it is
+     * Locks the owner of the tokens being issued (see IUserRepository::getByIdExclusiveLock) and checks that it is
      * still active, inside the transaction of the issuance: a deactivation (lock or "Active" unchecked) or a
      * revocation of the tokens of the owner waits for the issuance to commit, and an issuance that starts after
      * a deactivation sees the owner inactive.
@@ -371,7 +371,7 @@ final class TokenService extends AbstractService implements ITokenService
         // no owner (see AssertsActiveOwner)
         if (is_null($user_id) || $user_id <= 0) return null;
 
-        $owner = $this->user_repository->getByIdForUpdate($user_id);
+        $owner = $this->user_repository->getByIdExclusiveLock($user_id);
         if (is_null($owner) || !$owner->isActive()) {
             Log::warning(sprintf("TokenService::lockActiveOwner user %s is not active.", $user_id));
             throw new $error_class($error_message);
@@ -1438,14 +1438,14 @@ final class TokenService extends AbstractService implements ITokenService
             )
         );
 
-        // one transaction under the lock of the user (see IUserRepository::getByIdForUpdate): an issuance for
+        // one transaction under the lock of the user (see IUserRepository::getByIdExclusiveLock): an issuance for
         // the user running now (a refresh, with its rotated refresh token, or a code exchange) commits before
         // the tokens are read, so they are all found; a refresh that starts now waits and then sees its refresh
         // token void (or the owner inactive, after a lock). Authorization codes are not revoked: while the owner
         // is active, a code issued before can still be exchanged until it expires (OAuth2.AuthorizationCode.Lifetime)
         $this->tx_service->transaction(function () use ($user_id, $client_id) {
 
-            $user = $this->user_repository->getByIdForUpdate($user_id);
+            $user = $this->user_repository->getByIdExclusiveLock($user_id);
             if (is_null($user))
                 throw new EntityNotFoundException("User not found.");
 
