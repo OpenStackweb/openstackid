@@ -1856,18 +1856,6 @@ final class TokenService extends AbstractService implements ITokenService
     }
 
     /**
-     * @param string $client_id
-     * @param AccessToken|null $access_token
-     * @param string|null $nonce
-     * @param AuthorizationCode|null $auth_code
-     * @return IBasicJWT
-     * @throws AbsentClientException
-     * @throws AbsentCurrentUserException
-     * @throws ConfigurationException
-     * @throws InvalidClientCredentials
-     * @throws \jwt\exceptions\ClaimAlreadyExistsException
-     */
-    /**
      * The id_token of a code exchange that issues no access token: nothing else checks the owner again for it,
      * so it is built under the row lock of the owner, like the tokens that are stored.
      * @param AuthorizationCode $auth_code
@@ -1889,6 +1877,18 @@ final class TokenService extends AbstractService implements ITokenService
         });
     }
 
+    /**
+     * @param string $client_id
+     * @param AccessToken|null $access_token
+     * @param string|null $nonce
+     * @param AuthorizationCode|null $auth_code
+     * @return IBasicJWT
+     * @throws AbsentClientException
+     * @throws AbsentCurrentUserException
+     * @throws ConfigurationException
+     * @throws InvalidClientCredentials
+     * @throws \jwt\exceptions\ClaimAlreadyExistsException
+     */
     public function createIdToken
     (
         string             $client_id,
