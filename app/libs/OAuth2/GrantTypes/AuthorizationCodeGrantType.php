@@ -286,8 +286,8 @@ class AuthorizationCodeGrantType extends InteractiveGrantType
 
             // a code issued before its owner was locked (deactivated) cannot be exchanged for anything: this
             // also covers the hybrid flow with response_type "code id_token", whose exchange issues an id_token
-            // and no access token (TokenService::createAccessToken checks the owner again, under a row lock,
-            // when it stores one). The description is static: it must not echo the authorization code
+            // and no access token (TokenService::createAccessToken checks the owner again when it
+            // stores one). The description is static: it must not echo the authorization code
             $owner_id = $auth_code->getUserId();
             if (!is_null($owner_id) && intval($owner_id) > 0) {
                 $owner = $this->auth_service->getUserById(intval($owner_id));
