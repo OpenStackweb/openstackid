@@ -40,6 +40,7 @@ use OAuth2\Exceptions\InvalidOTPException;
 use OAuth2\Models\AccessToken;
 use Models\OAuth2\AccessToken as AccessTokenDB;
 use Models\OAuth2\RefreshToken as RefreshTokenDB;
+use OAuth2\AssertsActiveOwner;
 use OAuth2\Builders\IdTokenBuilder;
 use OAuth2\Exceptions\AbsentClientException;
 use OAuth2\Exceptions\AccessDeniedException;
@@ -100,6 +101,8 @@ use Exception;
  */
 final class TokenService extends AbstractService implements ITokenService
 {
+    use AssertsActiveOwner;
+
     const ClientAccessTokenPrefixList = '.atokens';
     const ClientAuthCodePrefixList = '.acodes';
 
@@ -372,10 +375,7 @@ final class TokenService extends AbstractService implements ITokenService
         if (is_null($user_id) || $user_id <= 0) return null;
 
         $owner = $this->user_repository->getByIdExclusiveLock($user_id);
-        if (is_null($owner) || !$owner->isActive()) {
-            Log::warning(sprintf("TokenService::lockActiveOwner user %s is not active.", $user_id));
-            throw new $error_class($error_message);
-        }
+        $this->assertActiveOwner($owner, $user_id, $error_message, $error_class);
         return $owner;
     }
 
