@@ -88,7 +88,8 @@ final class OAuth2ClientApiController extends OAuth2ProtectedController
                 // bail: the key rules expect a string, and a value of another type would reach them
                 'public_key_pem' => 'bail|required|string|public_key_pem|public_key_pem_length',
                 'alg'            => 'sometimes|string|in:' . implode(',', OAuth2Protocol::$supported_signing_algorithms_rsa),
-                'kid'            => 'sometimes|string|max:255',
+                // text, as the console: the client editor shows the key id unescaped
+                'kid'            => 'bail|sometimes|string|text|max:255',
                 'scopes'         => 'required|array|min:1',
                 'scopes.*'       => 'required|string',
             ]);

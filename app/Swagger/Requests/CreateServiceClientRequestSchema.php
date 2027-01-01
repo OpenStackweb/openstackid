@@ -25,7 +25,7 @@ use OpenApi\Attributes as OA;
         new OA\Property(property: 'app_name', type: 'string', maxLength: 255, description: 'Unique application name', example: 'sign-42'),
         new OA\Property(property: 'public_key_pem', type: 'string', description: 'RSA public key (PEM), longer than 1024 bits; the matching private key signs the client assertions', example: "-----BEGIN PUBLIC KEY-----\n...\n-----END PUBLIC KEY-----"),
         new OA\Property(property: 'alg', type: 'string', enum: ['RS256', 'RS384', 'RS512', 'PS256', 'PS384', 'PS512'], default: 'RS256', description: 'Algorithm the client signs its assertions with'),
-        new OA\Property(property: 'kid', type: 'string', maxLength: 255, description: 'Key id of the public key; defaults to app_name'),
+        new OA\Property(property: 'kid', type: 'string', maxLength: 255, description: 'Key id of the public key: letters, digits, blanks and - . , / _, as in the console; defaults to app_name'),
         new OA\Property(property: 'scopes', type: 'array', minItems: 1, items: new OA\Items(type: 'string'), description: 'Scopes for the new client; each must be in the list configured for the calling client', example: ['signage/read']),
     ]
 )]

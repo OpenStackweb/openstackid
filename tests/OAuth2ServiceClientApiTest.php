@@ -266,6 +266,21 @@ final class OAuth2ServiceClientApiTest extends OpenStackIDBaseTestCase
         $this->assertSame($before, $this->clientCount());
     }
 
+    public function testAKeyIdWithHtmlIsRejected(): void
+    {
+        $before = $this->clientCount();
+
+        // the key id is shown unescaped in the client editor
+        foreach (['<img src=x onerror=alert(1)>', '"><script>alert(1)</script>', ['sign-42-key']] as $kid) {
+            $this->createClient($this->signPayload(['kid' => $kid]));
+            $this->assertResponseStatus(412);
+        }
+        $this->assertSame($before, $this->clientCount());
+
+        $this->createClient($this->signPayload(['kid' => 'sign-42-key']));
+        $this->assertResponseStatus(201);
+    }
+
     public function testAMissingFieldIsRejected(): void
     {
         $payload = $this->signPayload();
