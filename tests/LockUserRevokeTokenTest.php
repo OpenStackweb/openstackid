@@ -39,6 +39,7 @@ use LaravelDoctrine\ORM\Facades\EntityManager;
 use Models\OpenId\OpenIdTrustedSite;
 use OpenId\OpenIdProtocol;
 use OAuth2\OAuth2Protocol;
+use libs\utils\ITransactionService;
 use OAuth2\Services\IPrincipalService;
 use OAuth2\Services\ITokenService;
 use OAuth2\Services\OAuth2ServiceCatalog;
@@ -357,6 +358,26 @@ final class LockUserRevokeTokenTest extends OpenStackIDBaseTestCase
         $content = json_decode($response->getContent());
         $this->assertEquals(OAuth2Protocol::OAuth2Protocol_Error_InvalidGrant, $content->error);
         $this->assertStringContainsString('is not active', $content->error_description);
+    }
+
+    /**
+     * The automatic lock runs inside the transaction of its caller (CheckPointService::trackException): a
+     * cache that refuses the logout cutoff must not roll back the lock nor the count of the failed attempt.
+     */
+    public function testAutomaticLockIsKeptWhenTheLogoutCutoffFails(): void
+    {
+        $max_attempts = intval(app(UtilsServiceCatalog::ServerConfigurationService)->getConfigValue('MaxFailed.Login.Attempts'));
+        $this->user->setLoginFailedAttempt($max_attempts - 1);
+        EntityManager::flush();
+        $this->breakTheLogoutCutoff();
+
+        app(ITransactionService::class)->transaction(function () {
+            app(LockUserCounterMeasure::class)->trigger(['user_id' => $this->user->getId()]);
+        });
+
+        $row = DB::table('users')->where('id', $this->user->getId())->first(['active', 'login_failed_attempt']);
+        $this->assertEquals(0, $row->active);
+        $this->assertEquals($max_attempts, $row->login_failed_attempt);
     }
 
     public function testAdministrativeLockSchedulesTokensRevocation(): void

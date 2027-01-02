@@ -242,7 +242,10 @@ final class UserService extends AbstractService implements IUserService
     {
         $user = $this->tx_service->transaction(fn() => $this->lockUnderRowLock($user_id));
 
-        $this->moveLogoutCutoff($user);
+        // the automatic lock runs inside the transaction of its caller, where the transaction above commits
+        // nothing: the cutoff waits for the outermost commit, so a cache that is down cannot roll the lock back
+        // (the failure is then logged). With no outer transaction it runs now and the failure reaches the caller.
+        $this->tx_service->afterCommit(fn() => $this->moveLogoutCutoff($user));
 
         return $user;
     }
