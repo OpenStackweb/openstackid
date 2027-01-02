@@ -23,7 +23,7 @@
  *  introspect      {"token": "...", "client_id": "...", "client_secret": "..."}  POST /oauth2/token/introspection
  *  revoke_all      {"user_id": 1}                                                  ITokenService::revokeUsersToken
  *  revoke_refresh_token {"refresh_token": "..."}   ITokenService::revokeRefreshToken (takes no lock of the user)
- *  lock_and_revoke {"user_id": 1}         IUserService::lockUser, then the revocation, in this process
+ *  lock_and_revoke {"user_id": 1}         IUserService::lockUserAndRevokeTokens, then the revocation, in this process
  */
 
 use Illuminate\Contracts\Console\Kernel as ConsoleKernel;
@@ -68,7 +68,7 @@ try {
             break;
         case 'lock_and_revoke':
             // lockUserAndRevokeTokens queues the revocation; here it runs in this process, right after the lock commits
-            $app->make(IUserService::class)->lockUser(intval($args['user_id']));
+            $app->make(IUserService::class)->lockUserAndRevokeTokens(intval($args['user_id']));
             $app->make(ITokenService::class)->revokeUsersToken(intval($args['user_id']));
             $result = ['status' => 'done'];
             break;

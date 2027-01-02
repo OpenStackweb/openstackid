@@ -240,42 +240,11 @@ final class UserService extends AbstractService implements IUserService
      */
     public function lockUser(int $user_id): User
     {
-        return $this->lockAccount($user_id, false);
-    }
+        $user = $this->tx_service->transaction(fn() => $this->lockUnderRowLock($user_id));
 
-    /**
-     * @param int $user_id
-     * @return User
-     * @throws EntityNotFoundException
-     */
-    private function commitLock(int $user_id, bool $revoke_tokens): User
-    {
-        return $this->tx_service->transaction(function () use ($user_id, $revoke_tokens) {
-            // under the lock of the user: an issuance of tokens running now commits before the lock does,
-            // so the revocation that follows sees its tokens (see IUserRepository::getByIdExclusiveLock)
-            $user = $this->repository->getByIdExclusiveLock($user_id);
-            if (!$user instanceof User) throw new EntityNotFoundException();
-            $user->lock();
-            $action = 'User Locked.';
-            $current_user = Auth::user();
-            if ($current_user instanceof User) {
-                $action = sprintf
-                (
-                    "User Locked by user  %s (%s)",
-                    $current_user->getEmail(),
-                    $current_user->getId()
-                );
-            }
-            // after the commit, so a retried transaction does not repeat it
-            $this->tx_service->afterCommit(function () use ($user_id, $action) {
-                AddUserAction::dispatch($user_id, IPHelper::getUserIp(), $action);
-            });
-            // the instant of the lock is taken here, under the lock of the row: the revocation job, its fallback,
-            // the refresh and the code exchange all read it from the user (the automatic lock revokes nothing)
-            if ($revoke_tokens)
-                $user->markTokensRevoked();
-            return $user;
-        });
+        $this->moveLogoutCutoff($user);
+
+        return $user;
     }
 
     /**
@@ -285,51 +254,81 @@ final class UserService extends AbstractService implements IUserService
      */
     public function lockUserAndRevokeTokens(int $user_id): User
     {
-        return $this->lockAccount($user_id, true);
-    }
+        $user = $this->tx_service->transaction(function () use ($user_id) {
+            $user = $this->lockUnderRowLock($user_id);
+            // the instant of the lock is taken here, under the lock of the row: the revocation job, its fallback,
+            // the refresh and the code exchange all read it from the user
+            $user->markTokensRevoked();
+            return $user;
+        });
 
-    /**
-     * Locks the account and, once the lock is committed, ends its sessions and, when asked, revokes its tokens.
-     * @param int $user_id
-     * @param bool $revoke_tokens
-     * @return User
-     * @throws EntityNotFoundException
-     */
-    private function lockAccount(int $user_id, bool $revoke_tokens): User
-    {
-        $user = $this->commitLock($user_id, $revoke_tokens);
-
-        $this->onUserLocked($user, $revoke_tokens);
+        $this->moveLogoutCutoffAndRevokeGrants($user);
 
         return $user;
     }
 
     /**
-     * What follows a lock once it is committed: the logout cutoff of the id_tokens and, when asked, the
-     * revocation of the tokens. Neither may keep the other from running: the cutoff is written to the cache,
-     * and a cache that is down must not leave the account inactive with its tokens in place. A failure of the
-     * cutoff is not swallowed (an id_token_hint minted before the lock could still restore a session): it
-     * reaches the caller once the revocation was attempted.
+     * Locks the account. It must run inside a transaction.
+     * @param int $user_id
+     * @return User
+     * @throws EntityNotFoundException
+     */
+    private function lockUnderRowLock(int $user_id): User
+    {
+        // under the lock of the user: an issuance of tokens running now commits before the lock does,
+        // so a revocation that follows sees its tokens (see IUserRepository::getByIdExclusiveLock)
+        $user = $this->repository->getByIdExclusiveLock($user_id);
+        if (!$user instanceof User) throw new EntityNotFoundException();
+        $user->lock();
+        $action = 'User Locked.';
+        $current_user = Auth::user();
+        if ($current_user instanceof User) {
+            $action = sprintf
+            (
+                "User Locked by user  %s (%s)",
+                $current_user->getEmail(),
+                $current_user->getId()
+            );
+        }
+        // after the commit, so a retried transaction does not repeat it
+        $this->tx_service->afterCommit(function () use ($user_id, $action) {
+            AddUserAction::dispatch($user_id, IPHelper::getUserIp(), $action);
+        });
+        return $user;
+    }
+
+    /**
+     * Moves the logout cutoff of the id_tokens, once the lock is committed. A failure is not swallowed: an
+     * id_token_hint minted before the lock could still restore a session.
+     * (the web sessions opened before the lock are ended by the epoch written in the lock itself)
      * @param User $user
-     * @param bool $revoke_tokens
      * @return void
      */
-    private function onUserLocked(User $user, bool $revoke_tokens): void
+    private function moveLogoutCutoff(User $user): void
     {
-        $marker_failure = null;
         try {
-            // (the web sessions opened before the lock are ended by the epoch written in the lock itself)
             UserSessionsInvalidation::markLoggedOut($this->cache_service, $user->getId());
         } catch (\Throwable $ex) {
-            Log::error(sprintf("UserService::onUserLocked could not move the logout cutoff of user %s: %s", $user->getId(), $ex->getMessage()));
-            $marker_failure = $ex;
+            Log::error(sprintf("UserService::moveLogoutCutoff could not move the logout cutoff of user %s: %s", $user->getId(), $ex->getMessage()));
+            throw $ex;
         }
+    }
 
-        if ($revoke_tokens)
+    /**
+     * What follows an administrative lock once it is committed: the logout cutoff of the id_tokens and the
+     * revocation of the tokens. Neither may keep the other from running: the cutoff is written to the cache,
+     * and a cache that is down must not leave the account inactive with its tokens in place. A failure of the
+     * cutoff reaches the caller once the revocation was attempted.
+     * @param User $user
+     * @return void
+     */
+    private function moveLogoutCutoffAndRevokeGrants(User $user): void
+    {
+        try {
+            $this->moveLogoutCutoff($user);
+        } finally {
             $this->revokeGrantsOnLock($user);
-
-        if (!is_null($marker_failure))
-            throw $marker_failure;
+        }
     }
 
     /**
@@ -616,7 +615,7 @@ final class UserService extends AbstractService implements IUserService
         // revoke the tokens it holds, queued once the update is committed (the worker retries a failed revocation).
         // First of the after commit effects: one that fails must not skip it, the deactivation is already stored.
         if ($deactivated) {
-            $this->onUserLocked($user, true);
+            $this->moveLogoutCutoffAndRevokeGrants($user);
         }
 
         // the verification token and the email are generated once the new email is stored

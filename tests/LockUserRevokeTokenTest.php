@@ -823,7 +823,7 @@ final class LockUserRevokeTokenTest extends OpenStackIDBaseTestCase
         $this->signIn();
 
         $user_service = app(IUserService::class);
-        $user_service->lockUser($this->user->getId(), false);
+        $user_service->lockUser($this->user->getId());
         $user_service->unlockUser($this->user->getId());
 
         // the remember me token another browser got when it signed in after the unlock
