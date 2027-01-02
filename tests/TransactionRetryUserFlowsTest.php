@@ -44,11 +44,14 @@ use Models\OAuth2\Client;
 use Models\OAuth2\OAuth2OTP;
 use Models\OAuth2\RefreshToken as RefreshTokenDB;
 use OAuth2\OAuth2Message;
+use OAuth2\Models\AuthorizationCode;
 use OAuth2\Models\IClient;
 use OAuth2\OAuth2Protocol;
 use OAuth2\Requests\OAuth2AuthorizationRequest;
 use OAuth2\Requests\OAuth2PasswordlessAuthenticationRequest;
 use OAuth2\Services\ITokenService;
+use Illuminate\Log\Events\MessageLogged;
+use Illuminate\Support\Facades\Log;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\Concerns\InjectsDeadlock;
 use Utils\Services\IAuthService;
@@ -282,6 +285,50 @@ final class TransactionRetryUserFlowsTest extends OpenStackIDBaseTestCase
         $this->assertSame($before + 1, DB::table('oauth2_access_token')->count());
     }
 
+    public function testARetriedIssuanceDoesNotReturnARolledBackRefreshToken(): void
+    {
+        $scope = 'openid ' . OAuth2Protocol::OfflineAccess_Scope;
+        $client = $this->client();
+        $client->setUseRefreshToken(true);
+        EntityManager::flush();
+        $client_id = $client->getId();
+        $code = $this->emitCode(self::USER_EMAIL, $client, $scope);
+        $otp = $this->claim(self::USER_EMAIL, $code, $scope);
+        $client = $this->client();
+        $before = DB::table('oauth2_refresh_token')->count();
+        $state = $this->deadlockOnceOnInsertOf(RefreshTokenDB::class);
+        $this->turnOffRefreshTokensBeforeTheRetry($client_id);
+
+        $token = App::make(ITokenService::class)->createAccessTokenFromOTP($otp, $client);
+
+        $this->assertTrue($state->raised, 'the deadlock was not injected');
+        $this->assertSame($before, DB::table('oauth2_refresh_token')->count());
+        $this->assertNull($token->getRefreshToken(), 'the refresh token of the rolled back attempt was returned');
+    }
+
+    public function testARetriedCodeExchangeDoesNotReturnARolledBackRefreshToken(): void
+    {
+        $client = $this->client();
+        $client->setUseRefreshToken(true);
+        EntityManager::flush();
+        $auth_code = AuthorizationCode::create(
+            $this->user()->getId(),
+            $client->getClientId(),
+            'openid ' . OAuth2Protocol::OfflineAccess_Scope
+        );
+        $auth_code->generateValue();
+        $before = DB::table('oauth2_refresh_token')->count();
+        $state = $this->deadlockOnceOnInsertOf(RefreshTokenDB::class);
+        $this->turnOffRefreshTokensBeforeTheRetry($client->getId());
+
+        // the offline access is granted on the first consent
+        $token = App::make(ITokenService::class)->createAccessToken($auth_code);
+
+        $this->assertTrue($state->raised, 'the deadlock was not injected');
+        $this->assertSame($before, DB::table('oauth2_refresh_token')->count());
+        $this->assertNull($token->getRefreshToken(), 'the refresh token of the rolled back attempt was returned');
+    }
+
     public function testACodeIssuedToAClientIsSentWhenRetriedAfterTheMailWasBuilt(): void
     {
         $client = $this->reloadedClient();
@@ -450,27 +497,38 @@ final class TransactionRetryUserFlowsTest extends OpenStackIDBaseTestCase
         ])));
     }
 
+    /**
+     * Between the rollback and the retry: during an attempt the row of the client is locked.
+     */
+    private function turnOffRefreshTokensBeforeTheRetry(int $client_id): void
+    {
+        Log::listen(function (MessageLogged $log) use ($client_id): void {
+            if (str_contains($log->message, 'reconnectable error'))
+                DB::table('oauth2_client')->where('id', $client_id)->update(['use_refresh_token' => 0]);
+        });
+    }
+
     private function updateUserRow(int $id, array $values): void
     {
         DB::table('users')->where('id', $id)->update($values);
         EntityManager::clear();
     }
 
-    private function emitCode(string $email, ?Client $client = null): string
+    private function emitCode(string $email, ?Client $client = null, string $scope = 'openid'): string
     {
         $code = App::make(ITokenService::class)->createOTPFromPayload([
             'connection' => OAuth2Protocol::OAuth2PasswordlessConnectionEmail,
             'send'       => OAuth2Protocol::OAuth2PasswordlessSendCode,
             'email'      => $email,
-            'scope'      => 'openid',
+            'scope'      => $scope,
         ], $client)->getValue();
         Bus::fake([AddUserAction::class, PublishUserCreated::class, PublishUserUpdated::class]);
         return $code;
     }
 
-    private function claim(string $email, string $code): OAuth2OTP
+    private function claim(string $email, string $code, string $scope = 'openid'): OAuth2OTP
     {
-        return OAuth2OTP::fromParams($email, OAuth2Protocol::OAuth2PasswordlessConnectionEmail, $code, 'openid');
+        return OAuth2OTP::fromParams($email, OAuth2Protocol::OAuth2PasswordlessConnectionEmail, $code, $scope);
     }
 
     private function assertCodeRedeemed(string $code): void
