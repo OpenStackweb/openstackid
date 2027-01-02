@@ -23,6 +23,7 @@ use Mockery;
 use Models\OAuth2\Client;
 use Models\OAuth2\RefreshToken as RefreshTokenDB;
 use OAuth2\Exceptions\ReplayAttackRefreshTokenException;
+use Auth\Repositories\IUserRepository;
 use OAuth2\Repositories\IAccessTokenRepository;
 use OAuth2\Repositories\IClientRepository;
 use App\libs\OAuth2\Repositories\IOAuth2OTPRepository;
@@ -115,7 +116,8 @@ final class TokenServiceExpiredRefreshTokenTest extends TestCase
             Mockery::mock(IUserIPHelperProvider::class),
             Mockery::mock(IApiScopeService::class),
             Mockery::mock(IUserService::class),
-            $tx_service
+            $tx_service,
+            Mockery::mock(IUserRepository::class)
         );
     }
 

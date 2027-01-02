@@ -84,6 +84,15 @@ interface ITokenService {
     public function createAccessTokenFromRefreshToken(RefreshToken $refresh_token, $scope=null);
 
     /**
+     * Rotation: as createAccessTokenFromRefreshToken, and it also issues a new refresh token (set on the
+     * returned access token) and invalidates the given one, all in the same transaction
+     * @param RefreshToken $refresh_token
+     * @param null $scope
+     * @return AccessToken
+     */
+    public function rotateRefreshToken(RefreshToken $refresh_token, $scope=null);
+
+    /**
      * Retrieves a given Access Token
      * @param $value
      * @param $is_hashed

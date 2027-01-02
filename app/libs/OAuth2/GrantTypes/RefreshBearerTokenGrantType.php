@@ -133,14 +133,7 @@ final class RefreshBearerTokenGrantType extends AbstractGrantType
         $refresh_token = $this->token_service->getRefreshToken($refresh_token_value);
 
         if (is_null($refresh_token)) {
-            throw new InvalidGrantTypeException
-            (
-                sprintf
-                (
-                    "Refresh token %s does not exists.",
-                    $refresh_token_value
-                )
-            );
+            throw new InvalidGrantTypeException("Refresh token does not exist.");
         }
 
         if ($refresh_token->getClientId() !== $this->current_client->getClientId()) {
@@ -148,14 +141,13 @@ final class RefreshBearerTokenGrantType extends AbstractGrantType
             (
                 sprintf
                 (
-                    "Refresh token %s does not belongs to client %s.",
-                    $refresh_token_value, $this->current_client->getClientId()
+                    "Refresh token does not belong to client %s.",
+                    $this->current_client->getClientId()
                 )
             );
         }
 
         $new_refresh_token = null;
-        $access_token = $this->token_service->createAccessTokenFromRefreshToken($refresh_token, $scope);
         /*
          * the authorization server could employ refresh token
          * rotation in which a new refresh token is issued with every access
@@ -164,10 +156,13 @@ final class RefreshBearerTokenGrantType extends AbstractGrantType
          * compromised and subsequently used by both the attacker and the
          * legitimate client, one of them will present an invalidated refresh
          * token, which will inform the authorization server of the breach.
+         * The new refresh token is issued, and the former one invalidated, together with the access token.
          */
         if ($this->current_client->useRotateRefreshTokenPolicy()) {
-            $new_refresh_token = $this->token_service->createRefreshToken($access_token, true);
-            $this->token_service->invalidateRefreshToken($refresh_token_value);
+            $access_token = $this->token_service->rotateRefreshToken($refresh_token, $scope);
+            $new_refresh_token = $access_token->getRefreshToken();
+        } else {
+            $access_token = $this->token_service->createAccessTokenFromRefreshToken($refresh_token, $scope);
         }
 
         // add id token on response ( new id token )

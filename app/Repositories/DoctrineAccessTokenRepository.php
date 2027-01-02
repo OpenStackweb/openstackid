@@ -127,4 +127,21 @@ class DoctrineAccessTokenRepository
             ->setParameter("refresh_token_d", $refresh_token_id)->getQuery()->execute();
     }
 
+    /**
+     * @param int $user_id
+     * @return AccessToken[]
+     */
+    function getAllByOwnerId(int $user_id):array
+    {
+        return $this->getEntityManager()
+            ->createQueryBuilder()
+            ->select("e")
+            ->from($this->getBaseEntity(), "e")
+            ->join("e.owner", "owner")
+            ->where("owner.id = (:owner_id)")
+            ->setParameter("owner_id", $user_id)
+            ->getQuery()
+            ->execute();
+    }
+
 }

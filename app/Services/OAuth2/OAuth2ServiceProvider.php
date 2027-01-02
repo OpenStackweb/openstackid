@@ -85,6 +85,7 @@ final class OAuth2ServiceProvider extends ServiceProvider implements DeferrableP
                 App::make(IApiScopeService::class),
                 App::make(IUserService::class),
                 App::make(UtilsServiceCatalog::TransactionService),
+                App::make(\Auth\Repositories\IUserRepository::class),
             );
         });
 

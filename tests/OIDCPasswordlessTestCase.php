@@ -14,6 +14,7 @@
 use App\Http\Middleware\Authenticate;
 use App\Mail\OAuth2PasswordlessOTPMail;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Mail;
 use jwe\IJWE;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -38,6 +39,7 @@ use Illuminate\Support\Facades\Session;
 class OIDCPasswordlessTestCase extends OpenStackIDBaseTestCase
 {
     use \Tests\Concerns\RememberedAccountsCookie;
+    use \Tests\Traits\FailsFlush;
 
     /**
      * @var Client
@@ -511,6 +513,59 @@ class OIDCPasswordlessTestCase extends OpenStackIDBaseTestCase
             'never expires' => [0],
             'one hour' => [3600],
         ];
+    }
+
+    /**
+     * The code is redeemed before the tokens are issued, so an issuance rolled back by a deadlock must succeed
+     * on its retry: the user cannot send the same code again.
+     */
+    public function testRetriedCodeExchangeIssuesTheTokens()
+    {
+        $scope = sprintf('%s profile email address %s',
+            OAuth2Protocol::OpenIdConnect_Scope,
+            OAuth2Protocol::OfflineAccess_Scope
+        );
+
+        $this->action("POST", "OAuth2\\OAuth2ProviderController@auth", [
+            'client_id' => self::$client->getClientId(),
+            'scope' => $scope,
+            OAuth2Protocol::OAuth2Protocol_Nonce => '123456',
+            OAuth2Protocol::OAuth2Protocol_ResponseType => OAuth2Protocol::OAuth2Protocol_ResponseType_OTP,
+            OAuth2Protocol::OAuth2PasswordlessConnection => OAuth2Protocol::OAuth2PasswordlessConnectionEmail,
+            OAuth2Protocol::OAuth2PasswordlessSend => OAuth2Protocol::OAuth2PasswordlessSendCode,
+            OAuth2Protocol::OAuth2PasswordlessEmail => "test@test.com",
+        ], [], [], []);
+
+        $this->assertResponseStatus(200);
+        $otp = null;
+        Mail::assertNotQueued(OAuth2PasswordlessOTPMail::class, function (OAuth2PasswordlessOTPMail $email) use (&$otp) {
+            $otp = $email->otp;
+        });
+
+        $deadlock = $this->failNextAccessTokenInsertWithADeadlock();
+
+        $response = $this->action("POST", "OAuth2\\OAuth2ProviderController@token", [
+            'grant_type' => OAuth2Protocol::OAuth2Protocol_GrantType_Passwordless,
+            OAuth2Protocol::OAuth2PasswordlessConnection => OAuth2Protocol::OAuth2PasswordlessConnectionEmail,
+            OAuth2Protocol::OAuth2PasswordlessEmail => "test@test.com",
+            OAuth2Protocol::OAuth2Protocol_ResponseType_OTP => $otp,
+            OAuth2Protocol::OAuth2Protocol_Scope => $scope
+        ], [], [], [],
+            ["HTTP_Authorization" => " Basic " . base64_encode(self::$client->getClientId() . ':' . self::$client->getClientSecret())]);
+
+        $this->assertTrue($deadlock->thrown, 'the first attempt was not rolled back');
+        $this->assertResponseStatus(200);
+        $json = json_decode($response->getContent());
+
+        $access_token = DB::table('oauth2_access_token')
+            ->where('value', hash('sha256', $json->access_token))
+            ->first();
+        $this->assertNotNull($access_token);
+        $client_id = DB::table('oauth2_client')->where('client_id', self::$client->getClientId())->value('id');
+        $this->assertEquals($client_id, $access_token->client_id);
+        $this->assertTrue(
+            DB::table('oauth2_refresh_token')->where('value', hash('sha256', $json->refresh_token))->exists()
+        );
     }
 
     public function testCodeInlineFlow()

@@ -156,8 +156,7 @@ class RevokeBearerTokenGrantType extends AbstractGrantType
                             (
                                 sprintf
                                 (
-                                    'refresh token %s does not belongs to client id %s',
-                                    $token_value,
+                                    'refresh token does not belong to client id %s',
                                     $this->client_auth_context->getId()
                                 )
                             );
@@ -228,8 +227,7 @@ class RevokeBearerTokenGrantType extends AbstractGrantType
                         (
                             sprintf
                             (
-                                'refresh token %s does not belongs to client id %s',
-                                $token_value,
+                                'refresh token does not belong to client id %s',
                                 $this->client_auth_context->getId()
                             )
                         );

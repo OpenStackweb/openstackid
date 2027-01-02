@@ -12,12 +12,14 @@
  * limitations under the License.
  **/
 
+use Auth\User;
 use Illuminate\Support\Facades\Log;
 use OAuth2\Exceptions\InvalidGrantTypeException;
 
 /**
  * Trait AssertsActiveOwner
  * For the classes that issue tokens from a credential of a user. The using class provides $this->auth_service.
+ * assertActiveOwner holds the check; assertOwnerIsActive also loads the owner.
  * @package OAuth2
  */
 trait AssertsActiveOwner
@@ -34,10 +36,34 @@ trait AssertsActiveOwner
     {
         if (intval($owner_id) <= 0) return;
 
-        $owner = $this->auth_service->getUserById(intval($owner_id));
+        $this->assertActiveOwner
+        (
+            $this->auth_service->getUserById(intval($owner_id)),
+            intval($owner_id),
+            sprintf("Owner of %s is not active.", $credential)
+        );
+    }
+
+    /**
+     * For an owner the caller already loaded, for instance under its row lock.
+     * @param User|null $owner null when there is no user with that id
+     * @param int $owner_id
+     * @param string $error_message reaches the client and the logs: never the value of a code or token
+     * @param string $error_class the OAuth2 exception to throw
+     * @return void
+     * @throws \Exception an instance of $error_class
+     */
+    private function assertActiveOwner
+    (
+        ?User  $owner,
+        int    $owner_id,
+        string $error_message,
+        string $error_class = InvalidGrantTypeException::class
+    ): void
+    {
         if (is_null($owner) || !$owner->isActive()) {
-            Log::warning(sprintf("assertOwnerIsActive owner %s of the %s is not active", $owner_id, $credential));
-            throw new InvalidGrantTypeException(sprintf("Owner of %s is not active.", $credential));
+            Log::warning(sprintf("assertActiveOwner owner %s: %s", $owner_id, $error_message));
+            throw new $error_class($error_message);
         }
     }
 }
