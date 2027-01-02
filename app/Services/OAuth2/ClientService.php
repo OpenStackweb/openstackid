@@ -659,14 +659,20 @@ final class ClientService extends AbstractService implements IClientService
      */
     public function delete(int $id):void
     {
-         $this->tx_service->transaction(function () use ($id) {
+        $client_id = $this->tx_service->transaction(function () use ($id) {
             $client = $this->client_repository->getById($id);
             if (is_null($client) || !$client instanceof Client) {
                 throw new EntityNotFoundException(sprintf("client id %s does not exists!", $id));
             }
-            Event::dispatch('oauth2.client.delete', [$client->getClientId()]);
+            $client_id = $client->getClientId();
+            Event::dispatch('oauth2.client.delete', [$client_id]);
             $this->client_repository->delete($client);
+            return $client_id;
         });
+
+        // introspection loads the client through a result cache (10 min TTL): evict it once the delete is
+        // committed, as update() does, or a revoked client's token could still pass until the entry expires
+        $this->client_repository->evictClientByIdCache($client_id);
     }
 
     /**

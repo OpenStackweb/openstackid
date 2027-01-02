@@ -31,6 +31,7 @@ class Kernel extends ConsoleKernel
         Commands\CreateSuperAdmin::class,
         Commands\EnforceAdmin2FACommand::class,
         Commands\Reset2FACommand::class,
+        Commands\DeleteClientCommand::class,
         Commands\CreateRawUser::class,
         Commands\CreateOAuth2TestClient::class,
         Commands\GetLatestOtp::class,

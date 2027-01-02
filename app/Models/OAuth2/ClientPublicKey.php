@@ -32,6 +32,24 @@ class ClientPublicKey extends AsymmetricKey implements IClientPublicKey
     private $owner;
 
     /**
+     * SHA-256 of the canonical PEM, set only for keys registered through the service-client API; unique,
+     * so two registrations of one key can not both commit a client
+     * @var string|null
+     */
+    #[ORM\Column(name: 'fingerprint', type: 'string', length: 64, nullable: true)]
+    private $fingerprint;
+
+    public function getFingerprint(): ?string
+    {
+        return $this->fingerprint;
+    }
+
+    public function setFingerprint(string $fingerprint): void
+    {
+        $this->fingerprint = $fingerprint;
+    }
+
+    /**
      * @return Client
      */
     public function getOwner():Client

@@ -15,6 +15,7 @@ use Illuminate\Support\Facades\App;
 use Illuminate\Support\Facades\DB;
 use LaravelDoctrine\ORM\Facades\EntityManager;
 use OAuth2\Repositories\IClientRepository;
+use OAuth2\Services\IClientService;
 /**
  * Class OAuth2ClientCacheTest
  */
@@ -98,5 +99,26 @@ final class OAuth2ClientCacheTest extends BrowserKitTestCase
         // leave no stale entry behind for other tests
         DB::table('oauth2_client')->where('client_id', $client_id)->update(['refresh_token_lifetime' => null]);
         $this->repo->evictClientByIdCache($client_id);
+    }
+
+    /**
+     * A deleted client must stop being served by getClientByIdCacheable() at once: introspection reads it
+     * through that cache, so a cached entry would let the revoked client's tokens pass for up to 10 min.
+     */
+    public function testDeleteEvictsTheCachedClient(): void
+    {
+        $client_id = '.-_~87D8/Vcvr6fvQbH4HyNgwTlfSyQ3x.openstack.client';
+
+        // populate the cache with the stored row
+        $this->repo->evictClientByIdCache($client_id);
+        EntityManager::clear();
+        $client = $this->repo->getClientByIdCacheable($client_id);
+        $this->assertNotNull($client);
+
+        App::make(IClientService::class)->delete(intval($client->getId()));
+
+        // a new request (empty identity map) must not get the deleted client from the cache
+        EntityManager::clear();
+        $this->assertNull($this->repo->getClientByIdCacheable($client_id));
     }
 }

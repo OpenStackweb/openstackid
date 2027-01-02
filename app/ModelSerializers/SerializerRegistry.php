@@ -48,6 +48,7 @@ final class SerializerRegistry implements ISerializerRegistry
     const SerializerType_Public  = 'PUBLIC';
     const SerializerType_Private = 'PRIVATE';
     const SerializerType_Admin   = 'ADMIN';
+    const SerializerType_Service = 'SERVICE';
 
     private function __clone(){}
 
@@ -112,6 +113,7 @@ final class SerializerRegistry implements ISerializerRegistry
         $this->registry["Client"] = [
             self::SerializerType_Public => ClientSerializer::class,
             self::SerializerType_Private => ClientAdminSerializer::class,
+            self::SerializerType_Service => \App\ModelSerializers\OAuth2\ServiceClientSerializer::class,
         ];
     }
 
