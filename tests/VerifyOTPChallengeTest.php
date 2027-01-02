@@ -275,7 +275,7 @@ final class VerifyOTPChallengeTest extends PHPUnitTestCase
             return !$lock_acquired;
         });
 
-        $this->mock_otp_repository->method('getById')->with(7)->willReturn($otp);
+        $this->mock_otp_repository->method('getByIdOrFail')->with(7)->willReturn($otp);
         $this->mock_otp_repository
             ->method('getNotRedeemedByValueUserNameConnectionAndPurpose')
             ->willReturn($otp);
@@ -333,7 +333,7 @@ final class VerifyOTPChallengeTest extends PHPUnitTestCase
         $otp->shouldReceive('allowScope')->andReturn(true);
         $otp->shouldReceive('hasClient')->andReturn(false);
         // the code is loaded again inside the transaction that redeems it
-        $this->mock_otp_repository->method('getById')->with(7)->willReturn($otp);
+        $this->mock_otp_repository->method('getByIdOrFail')->with(7)->willReturn($otp);
         return $otp;
     }
 }

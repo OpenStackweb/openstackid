@@ -2056,8 +2056,7 @@ final class TokenService extends AbstractService implements ITokenService
 
             if (!is_null($client)) {
                 // loaded again inside the transaction, see createOTPFromPayload()
-                $client = $this->client_repository->getById($client->getId());
-                if (is_null($client)) throw new EntityNotFoundException('Client not found.');
+                $client = $this->client_repository->getByIdOrFail($client->getId());
             }
 
             $otp = OTPFactory::buildFromRequest($request, $this->identifier_generator, $client);
@@ -2096,8 +2095,7 @@ final class TokenService extends AbstractService implements ITokenService
         return $this->tx_service->transaction(function () use ($otp_id) {
             // loaded by id: after a retry the instance of the transaction above is detached and its
             // client cannot be read, a failure the email channel only logs
-            $otp = $this->otp_repository->getById($otp_id);
-            if (!$otp instanceof OAuth2OTP) throw new EntityNotFoundException('OTP not found.');
+            $otp = $this->otp_repository->getByIdOrFail($otp_id);
             // create channel and value to send ( depending on connection and send params )
             OTPChannelStrategyFactory::build($otp->getConnection())->send
             (
@@ -2125,8 +2123,7 @@ final class TokenService extends AbstractService implements ITokenService
             if (!is_null($client)) {
                 // loaded again inside the transaction: after a retry the one the caller passed belongs
                 // to the entity manager that was discarded, and the code added to it would not be stored
-                $client = $this->client_repository->getById($client->getId());
-                if (is_null($client)) throw new EntityNotFoundException('Client not found.');
+                $client = $this->client_repository->getByIdOrFail($client->getId());
             }
 
             $otp = OTPFactory::buildFromPayload($payload, $this->identifier_generator, $client, $lifetime_override);
@@ -2166,8 +2163,7 @@ final class TokenService extends AbstractService implements ITokenService
         return $this->tx_service->transaction(function () use ($otp_id) {
             // loaded by id: after a retry the instance of the transaction above is detached and its
             // client cannot be read, a failure the email channel only logs
-            $otp = $this->otp_repository->getById($otp_id);
-            if (!$otp instanceof OAuth2OTP) throw new EntityNotFoundException('OTP not found.');
+            $otp = $this->otp_repository->getByIdOrFail($otp_id);
             // create channel and value to send ( depending on connection and send params )
             OTPChannelStrategyFactory::build($otp->getConnection())->send
             (

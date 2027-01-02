@@ -14,6 +14,7 @@ namespace Auth;
  **/
 
 use App\Audit\AuditContext;
+use models\exceptions\EntityNotFoundException;
 use App\libs\OAuth2\Exceptions\ReloadSessionException;
 use App\libs\OAuth2\Repositories\IOAuth2OTPRepository;
 use App\Services\AbstractService;
@@ -419,7 +420,7 @@ final class AuthService extends AbstractService implements IAuthService
 
         // the session is not part of the transaction: the user is signed in once the code is
         // redeemed, with the instance the current EntityManager manages
-        $user = $this->user_repository->getById($user_id);
+        $user = $this->user_repository->getByIdOrFail($user_id);
         Auth::login($user, $remember);
         $this->registerPrincipal($user);
         Log::debug(sprintf("AuthService::loginWithOTP user %s logged in.", $user->getId()));
@@ -436,10 +437,11 @@ final class AuthService extends AbstractService implements IAuthService
      */
     private function loadOTP(int $otp_id): OAuth2OTP
     {
-        $otp = $this->otp_repository->getById($otp_id);
-        if (!$otp instanceof OAuth2OTP)
+        try {
+            return $this->otp_repository->getByIdOrFail($otp_id);
+        } catch (EntityNotFoundException $ex) {
             throw new AuthenticationException("Non existent single-use code.");
-        return $otp;
+        }
     }
 
     /**

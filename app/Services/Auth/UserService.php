@@ -649,10 +649,7 @@ final class UserService extends AbstractService implements IUserService
      */
     private function loadUser(User $user): User
     {
-        $managed = $this->user_repository->getById($user->getId());
-        if (!$managed instanceof User)
-            throw new EntityNotFoundException("User not found.");
-        return $managed;
+        return $this->user_repository->getByIdOrFail($user->getId());
     }
 
     /**

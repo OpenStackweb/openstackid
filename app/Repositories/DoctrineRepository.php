@@ -28,6 +28,7 @@ use utils\Order;
 use utils\PagingInfo;
 use utils\PagingResponse;
 use Doctrine\ORM\Tools\Pagination\Paginator;
+use models\exceptions\EntityNotFoundException;
 /**
  * Class DoctrineRepository
  * @package App\Repositories
@@ -50,6 +51,19 @@ abstract class DoctrineRepository extends EntityRepository implements IBaseRepos
     public function getById($id)
     {
         return $this->find($id);
+    }
+
+    /**
+     * @param int $id
+     * @return IEntity|object
+     * @throws EntityNotFoundException
+     */
+    public function getByIdOrFail(int $id)
+    {
+        $entity = $this->getById($id);
+        if (is_null($entity))
+            throw new EntityNotFoundException(sprintf("%s %s not found.", class_basename($this->getClassName()), $id));
+        return $entity;
     }
 
     /**

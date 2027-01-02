@@ -27,6 +27,13 @@ interface IBaseRepository
     public function getById($id);
 
     /**
+     * @param int $id
+     * @return IEntity
+     * @throws \models\exceptions\EntityNotFoundException
+     */
+    public function getByIdOrFail(int $id);
+
+    /**
      * @param $entity
      * @param bool $sync
      * @return mixed
