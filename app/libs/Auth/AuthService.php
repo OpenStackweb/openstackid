@@ -402,7 +402,7 @@ final class AuthService extends AbstractService implements IAuthService
         $otp_id = $otp->getId();
 
         try {
-            [$otp, $user] = $this->tx_service->transaction(function () use ($otp_id, $client) {
+            [$otp, $user_id] = $this->tx_service->transaction(function () use ($otp_id, $client) {
                 // a former attempt may have left a user that was rolled back
                 AuditContext::setActor(null);
                 $otp = $this->loadOTP($otp_id);
@@ -411,7 +411,7 @@ final class AuthService extends AbstractService implements IAuthService
                 // the redemption is flushed before the sign-in below: the audit cannot read
                 // its author from the session
                 AuditContext::setActor($user);
-                return [$otp, $user];
+                return [$otp, $user->getId()];
             });
         } finally {
             AuditContext::setActor(null);
@@ -419,7 +419,7 @@ final class AuthService extends AbstractService implements IAuthService
 
         // the session is not part of the transaction: the user is signed in once the code is
         // redeemed, with the instance the current EntityManager manages
-        $user = $this->user_repository->getById($user->getId());
+        $user = $this->user_repository->getById($user_id);
         Auth::login($user, $remember);
         $this->registerPrincipal($user);
         Log::debug(sprintf("AuthService::loginWithOTP user %s logged in.", $user->getId()));
