@@ -379,26 +379,6 @@ final class TokenService extends AbstractService implements ITokenService
         return $owner;
     }
 
-    /**
-     * The grant checks the code before the owner is locked, and a lock followed by an unlock can commit in
-     * between: what would be issued then is newer than the cutoff of the revocation job, so the job would leave
-     * it alone. Call it with the owner returned by lockActiveOwner(), in the transaction of the issuance.
-     * @param User|null $owner
-     * @param AuthorizationCode $auth_code
-     * @return void
-     * @throws InvalidGrantTypeException
-     */
-    private function checkAuthorizationCodeNotRevokedByLock(?User $owner, AuthorizationCode $auth_code): void
-    {
-        $issued = $auth_code->getIssued();
-        if (is_null($owner) || empty($issued)) return;
-
-        if ($owner->hasLockRevokedGrantsCreatedAt(new \DateTimeImmutable($issued, new \DateTimeZone('UTC')))) {
-            Log::warning(sprintf("TokenService::checkAuthorizationCodeNotRevokedByLock authorization code of user %s was issued before a lock that revoked the tokens.", $owner->getId()));
-            throw new InvalidGrantTypeException("Authorization code was revoked by a lock of its owner.");
-        }
-    }
-
     private function trackCachedByIssuance(string $hashed_value, ?string $client_id): void
     {
         if (!is_null($this->cached_by_issuance))
@@ -554,7 +534,9 @@ final class TokenService extends AbstractService implements ITokenService
                 is_null($user_id) ? null : intval($user_id),
                 "Owner of authorization code is not active."
             );
-            $this->checkAuthorizationCodeNotRevokedByLock($user, $auth_code);
+            // the grant checked this before the owner was locked, and a lock followed by an unlock can commit in
+            // between: check again with the locked owner
+            $this->assertNotRevokedByLock($user, $auth_code->getIssued(), 'authorization code');
             $client = $this->client_repository->getClientById($client_id);
 
             // TODO; move to a factory
@@ -759,11 +741,7 @@ final class TokenService extends AbstractService implements ITokenService
         // revocation job ran or not: the account can be unlocked before it does, and what this refresh
         // issues (and a rotated refresh token) is newer than its cutoff, so the job would leave it alone.
         // The owner row is locked, so the instant read here is the committed one
-        $issued = $refresh_token->getIssued();
-        if (!is_null($owner) && !empty($issued) && $owner->hasLockRevokedGrantsCreatedAt(new \DateTimeImmutable($issued, new \DateTimeZone('UTC')))) {
-            Log::warning(sprintf("TokenService::issueFromRefreshToken refresh token of user %s was created before a lock that revoked the tokens.", $owner->getId()));
-            throw new InvalidGrantTypeException("Refresh token was revoked by a lock of its owner.");
-        }
+        $this->assertNotRevokedByLock($owner, $refresh_token->getIssued(), 'refresh token');
 
         $refresh_token_value = $refresh_token->getValue();
         $refresh_token_hashed_value = Hash::compute('sha256', $refresh_token_value);
@@ -1871,7 +1849,7 @@ final class TokenService extends AbstractService implements ITokenService
                 is_null($user_id) ? null : intval($user_id),
                 "Owner of authorization code is not active."
             );
-            $this->checkAuthorizationCodeNotRevokedByLock($owner, $auth_code);
+            $this->assertNotRevokedByLock($owner, $auth_code->getIssued(), 'authorization code');
 
             return $this->createIdToken($auth_code->getClientId(), null, $auth_code->getNonce());
         });

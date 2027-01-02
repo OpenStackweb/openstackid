@@ -295,21 +295,12 @@ class AuthorizationCodeGrantType extends InteractiveGrantType
             // a lock that revokes the tokens also ends the codes issued before it: the account can be unlocked
             // before the revocation job runs, and the tokens this exchange issues are newer than its cutoff
             $owner_id = intval($auth_code->getUserId());
-            $issued = $auth_code->getIssued();
-            if ($owner_id > 0 && !empty($issued)) {
-                $owner = $this->auth_service->getUserById($owner_id);
-                if (!is_null($owner) && $owner->hasLockRevokedGrantsCreatedAt(new \DateTimeImmutable($issued, new \DateTimeZone('UTC')))) {
-                    Log::warning
-                    (
-                        sprintf
-                        (
-                            "AuthorizationCodeGrantType::completeFlow the authorization code of owner %s was issued before a lock that revoked the tokens",
-                            $owner_id
-                        )
-                    );
-                    throw new InvalidGrantTypeException("Authorization code was revoked by a lock of its owner.");
-                }
-            }
+            $this->assertNotRevokedByLock
+            (
+                $owner_id > 0 ? $this->auth_service->getUserById($owner_id) : null,
+                $auth_code->getIssued(),
+                'authorization code'
+            );
 
             // the session this exchange runs on is the one an id_token_hint of the token maps to:
             // it keeps whether auth_time is an authentication or a remember me restoration, or a
