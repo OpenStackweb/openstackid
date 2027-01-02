@@ -458,6 +458,10 @@ final class TransactionRetryUserFlowsTest extends OpenStackIDBaseTestCase
         $this->assertSame(0, Artisan::call('idp:create-oauth2-test-client'), Artisan::output());
 
         $this->assertTrue($state->raised, 'the deadlock was not injected');
+        $this->assertSame(1, DB::table('oauth2_client')
+            ->join('users', 'users.id', '=', 'oauth2_client.user_id')
+            ->where('oauth2_client.client_id', '.-_~87D8/Vcvr6fvQbH4HyNgwTlfSyQ3x.openstack.client')
+            ->count(), 'the client has no stored owner');
     }
 
     private function user(): User
