@@ -46,6 +46,7 @@ use OAuth2\Exceptions\ExpiredAccessTokenException;
 use OAuth2\Exceptions\InvalidAccessTokenException;
 use OAuth2\Exceptions\InvalidAuthorizationCodeException;
 use OAuth2\Exceptions\InvalidClientCredentials;
+use OAuth2\AssertsActiveOwner;
 use OAuth2\Exceptions\InvalidGrantTypeException;
 use OAuth2\Exceptions\ReplayAttackAuthCodeException;
 use OAuth2\Exceptions\ReplayAttackException;
@@ -97,6 +98,8 @@ use Exception;
  */
 final class TokenService extends AbstractService implements ITokenService
 {
+    use AssertsActiveOwner;
+
     const ClientAccessTokenPrefixList = '.atokens';
     const ClientAuthCodePrefixList = '.acodes';
 
@@ -425,6 +428,8 @@ final class TokenService extends AbstractService implements ITokenService
             $client = $this->client_repository->getClientById($client_id);
             $user = $this->auth_service->getUserById($user_id);
 
+            $this->assertOwnerIsActive($user_id, 'authorization code');
+
             // TODO; move to a factory
 
             $access_token_db = new AccessTokenDB();
@@ -579,6 +584,9 @@ final class TokenService extends AbstractService implements ITokenService
         ) {
 
             Log::debug(sprintf("TokenService::createAccessTokenFromRefreshToken refresh_token %s scope %s", $refresh_token->getValue(), $scope));
+
+            // a refresh token must not outlive the account that owns it
+            $this->assertOwnerIsActive($refresh_token->getUserId(), 'refresh token');
 
             $refresh_token_value = $refresh_token->getValue();
             $refresh_token_hashed_value = Hash::compute('sha256', $refresh_token_value);

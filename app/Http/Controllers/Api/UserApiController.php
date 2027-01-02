@@ -182,7 +182,7 @@ final class UserApiController extends APICRUDController
     public function lock($id)
     {
         try {
-            $entity = $this->service->lockUser($id);
+            $entity = $this->service->lockUserAndRevokeTokens($id);
             return $this->updated(SerializerRegistry::getInstance()->getSerializer($entity)->serialize());
         } catch (ValidationException $ex1) {
             Log::warning($ex1);
@@ -244,6 +244,19 @@ final class UserApiController extends APICRUDController
             if(!$user instanceof User)
                 throw new EntityNotFoundException();
             $this->token_service->revokeAccessToken(trim($value), true, $user);
+            return $this->deleted();
+        });
+    }
+
+    /**
+     * Revokes every access and refresh token held by the given user (server admin only).
+     * @param $id
+     * @return mixed
+     */
+    public function revokeAllTokens($id)
+    {
+        return $this->processRequest(function () use ($id) {
+            $this->service->revokeAllGrantsOnAdminRequest(intval($id));
             return $this->deleted();
         });
     }

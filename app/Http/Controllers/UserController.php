@@ -248,6 +248,9 @@ final class UserController extends OpenIdController
 
             Log::debug(sprintf("UserController::middleware route %s %s", $request->getMethod(), $request->getRequestUri()));
 
+            // ends the session of a locked user, so the strategy is not chosen from a request it drops
+            $this->auth_service->isUserLogged();
+
             if ($this->openid_memento_service->exists()) {
                 //openid stuff
                 Log::debug(sprintf("UserController::middleware OIDC"));

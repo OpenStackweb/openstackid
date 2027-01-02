@@ -1,4 +1,4 @@
-import {getRawRequest, putFile, putRawRequest} from "../../base_actions";
+import {deleteRawRequest, getRawRequest, putFile, putRawRequest} from "../../base_actions";
 import moment from "moment";
 
 export const PAGE_SIZE = 10;
@@ -54,6 +54,18 @@ export const getUserActions = async (page = 1, order = 'created_at', orderDir = 
 
     const {response} = await getRawRequest(window.GET_USER_ACTIONS_ENDPOINT)(params);
     return response;
+}
+
+// revokes every access token and refresh token the user holds.
+// The server answers 204 when it did it: the server admin middleware answers a denial as a 200 with an
+// error body, which is not a success
+export const revokeAllUserTokens = async (token) => {
+    const result = await deleteRawRequest(window.REVOKE_ALL_USER_TOKENS_ENDPOINT)({'X-CSRF-TOKEN': token});
+    if (result.status !== 204) {
+        const message = (result.response && result.response.error) || 'The tokens were not revoked.';
+        throw new Error(message);
+    }
+    return result;
 }
 
 export const fetchGroups = async (url, query) => {
