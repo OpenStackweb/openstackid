@@ -534,6 +534,9 @@ final class TokenService extends AbstractService implements ITokenService
                 is_null($user_id) ? null : intval($user_id),
                 "Owner of authorization code is not active."
             );
+            // the grant checked this before the owner was locked, and a lock followed by an unlock can commit in
+            // between: check again with the locked owner
+            $this->assertNotRevokedByLock($user, $auth_code->getIssued(), 'authorization code');
             $client = $this->client_repository->getClientById($client_id);
 
             // TODO; move to a factory
@@ -733,6 +736,12 @@ final class TokenService extends AbstractService implements ITokenService
             is_null($owner_id) ? null : intval($owner_id),
             "Owner of refresh token is not active."
         );
+
+        // a lock that revokes the tokens also ends the refresh tokens created before it, whether the
+        // revocation job ran or not: the account can be unlocked before it does, and what this refresh
+        // issues (and a rotated refresh token) is newer than its cutoff, so the job would leave it alone.
+        // The owner row is locked, so the instant read here is the committed one
+        $this->assertNotRevokedByLock($owner, $refresh_token->getIssued(), 'refresh token');
 
         $refresh_token_value = $refresh_token->getValue();
         $refresh_token_hashed_value = Hash::compute('sha256', $refresh_token_value);
@@ -1425,7 +1434,7 @@ final class TokenService extends AbstractService implements ITokenService
      * @return void
      * @throws Exception
      */
-    public function revokeUsersToken(int $user_id, ?string $client_id = null): void
+    public function revokeUsersToken(int $user_id, ?string $client_id = null, ?\DateTimeInterface $issued_before = null): void
     {
         Log::debug
         (
@@ -1441,8 +1450,10 @@ final class TokenService extends AbstractService implements ITokenService
         // the user running now (a refresh, with its rotated refresh token, or a code exchange) commits before
         // the tokens are read, so they are all found; a refresh that starts now waits and then sees its refresh
         // token void (or the owner inactive, after a lock). Authorization codes are not revoked: while the owner
-        // is active, a code issued before can still be exchanged until it expires (OAuth2.AuthorizationCode.Lifetime)
-        $this->tx_service->transaction(function () use ($user_id, $client_id) {
+        // is active, a code issued before can still be exchanged until it expires (OAuth2.AuthorizationCode.Lifetime).
+        // The cutoff of a lock is applied under that lock too: a token created after it was not there when the
+        // account was locked, and is not revoked by a late run of the job
+        $this->tx_service->transaction(function () use ($user_id, $client_id, $issued_before) {
 
             $user = $this->user_repository->getByIdExclusiveLock($user_id);
             if (is_null($user))
@@ -1454,6 +1465,11 @@ final class TokenService extends AbstractService implements ITokenService
 
             // read from the DB, not from the collections of the user, which can be loaded since before
             foreach ($this->refresh_token_repository->getAllNotVoidByOwnerId($user_id) as $refreshToken) {
+
+                if ($this->wasIssuedAfter($refreshToken, $issued_before)) {
+                    Log::debug(sprintf("TokenService::revokeUsersToken refresh token %s was issued after the cutoff, skipping", $refreshToken->getId()));
+                    continue;
+                }
 
                 if (!empty($client_id) && $refreshToken->hasClient() && $refreshToken->getClient()->getClientId() != $client_id) {
                     Log::debug
@@ -1488,6 +1504,11 @@ final class TokenService extends AbstractService implements ITokenService
             // all the access tokens of the user, the ones of the refresh tokens above included
             foreach ($this->access_token_repository->getAllByOwnerId($user_id) as $accessToken) {
 
+                if ($this->wasIssuedAfter($accessToken, $issued_before)) {
+                    Log::debug(sprintf("TokenService::revokeUsersToken access token %s was issued after the cutoff, skipping", $accessToken->getId()));
+                    continue;
+                }
+
                 if (!empty($client_id) && $accessToken->hasClient() && $accessToken->getClient()->getClientId() != $client_id) {
                     Log::debug
                     (
@@ -1514,6 +1535,21 @@ final class TokenService extends AbstractService implements ITokenService
                 $this->deleteRevokedAccessToken($accessToken, $mark_lifetime);
             }
         });
+    }
+
+    /**
+     * @param \App\Models\Utils\BaseEntity $token
+     * @param \DateTimeInterface|null $issued_before
+     * @return bool whether the token was created after the cutoff
+     */
+    private function wasIssuedAfter($token, ?\DateTimeInterface $issued_before): bool
+    {
+        if (is_null($issued_before)) return false;
+        $created_at = $token->getCreatedAt();
+        if (is_null($created_at)) return false;
+        // the column holds UTC, Doctrine reads it in the timezone of the application
+        $created_at_utc = new \DateTimeImmutable($created_at->format('Y-m-d H:i:s.u'), new \DateTimeZone('UTC'));
+        return $created_at_utc > $issued_before;
     }
 
     /**
@@ -1798,6 +1834,28 @@ final class TokenService extends AbstractService implements ITokenService
 
         return true;
 
+    }
+
+    /**
+     * The id_token of a code exchange that issues no access token: nothing else checks the owner again for it,
+     * so it is built under the row lock of the owner, like the tokens that are stored.
+     * @param AuthorizationCode $auth_code
+     * @return IBasicJWT
+     * @throws InvalidGrantTypeException
+     */
+    public function createIdTokenFromAuthorizationCode(AuthorizationCode $auth_code): IBasicJWT
+    {
+        return $this->tx_service->transaction(function () use ($auth_code) {
+            $user_id = $auth_code->getUserId();
+            $owner = $this->lockActiveOwner
+            (
+                is_null($user_id) ? null : intval($user_id),
+                "Owner of authorization code is not active."
+            );
+            $this->assertNotRevokedByLock($owner, $auth_code->getIssued(), 'authorization code');
+
+            return $this->createIdToken($auth_code->getClientId(), null, $auth_code->getNonce());
+        });
     }
 
     /**

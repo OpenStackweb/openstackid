@@ -144,7 +144,7 @@ final class AuthService extends AbstractService implements IAuthService
 
     /**
      * Whether a user is logged in, for the protocol endpoints that act on the session without the auth
-     * middleware (OAuth2 authorization, OpenID 2.0): the session of a user that was locked
+     * middleware (OAuth2 authorization, OpenID 2.0): a session opened before the user was locked
      * (deactivated) is ended, so the request goes to the login (which refuses locked users) or gets a
      * negative answer.
      * @return bool
@@ -155,20 +155,39 @@ final class AuthService extends AbstractService implements IAuthService
             return false;
 
         $current_user = $this->getCurrentUser();
-        if (is_null($current_user) || !$current_user->isActive()) {
+        if (is_null($current_user) || $this->isSessionOfLockedUser($current_user)) {
             Log::warning
             (
                 sprintf
                 (
-                    "AuthService::isUserLogged current user %s is not active, ending the session",
+                    "AuthService::isUserLogged current user %s is not active, or was locked after this session was opened, ending the session",
                     is_null($current_user) ? 'N/A' : $current_user->getId()
                 )
             );
-            $this->logout(false);
+            // this device only (see Authenticate::handle)
+            $this->logoutCurrentDevice(false);
             return false;
         }
 
         return true;
+    }
+
+    /**
+     * Whether the session of the user has to end: the account is inactive (locked), or it was locked after
+     * this session was opened (and unlocked since).
+     * @param User $user
+     * @return bool
+     */
+    public function isSessionOfLockedUser(User $user): bool
+    {
+        if (!$user->isActive())
+            return true;
+
+        return UserSessionsInvalidation::isInvalidated
+        (
+            $user,
+            Session::get(UserSessionsInvalidation::SessionEpochKey)
+        );
     }
 
     /**
@@ -766,21 +785,22 @@ final class AuthService extends AbstractService implements IAuthService
      */
     private function markUserLoggedOut(int $user_id): void
     {
-        $this->cache_service->setSingleValue
-        (
-            self::userLogoutKey($user_id),
-            (string)time(),
-            self::REVOCATION_MARKER_TTL
-        );
+        UserSessionsInvalidation::markLoggedOut($this->cache_service, $user_id);
     }
 
     /**
-     * Whether the user logged out at or after $auth_time (see markUserLoggedOut()).
+     * Whether the user logged out (see markUserLoggedOut()) or its account was locked at or after $auth_time.
+     * The instant of the lock is read from the user too: the cutoff the lock writes to the cache can be lost.
      */
     private function userLoggedOutSince(int $user_id, int $auth_time): bool
     {
         $logged_out_at = $this->cache_service->getSingleValue(self::userLogoutKey($user_id));
-        return !empty($logged_out_at) && $auth_time <= intval($logged_out_at);
+        if (!empty($logged_out_at) && $auth_time <= intval($logged_out_at))
+            return true;
+
+        $locked_at = $this->getUserById($user_id)?->getSessionsInvalidBefore();
+        // microseconds to seconds, the resolution of auth_time
+        return !is_null($locked_at) && $auth_time <= intdiv($locked_at, 1000000);
     }
 
     private static function sessionRevocationKey(string $session_id): string
@@ -790,7 +810,7 @@ final class AuthService extends AbstractService implements IAuthService
 
     private static function userLogoutKey(int $user_id): string
     {
-        return 'user.logged_out_at.' . $user_id;
+        return UserSessionsInvalidation::loggedOutAtKey($user_id);
     }
 
     /**

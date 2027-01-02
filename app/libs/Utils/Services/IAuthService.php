@@ -148,6 +148,14 @@ interface IAuthService
     public function getUserById(int $id):?User;
 
     /**
+     * Whether the current session of the user has to end: the account is inactive (locked), or it was locked
+     * after the session was opened, even if it was unlocked since.
+     * @param User $user
+     * @return bool
+     */
+    public function isSessionOfLockedUser(User $user): bool;
+
+    /**
      * @return string
      */
     public function getUserAuthorizationResponse();

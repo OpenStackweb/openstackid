@@ -53,19 +53,21 @@ class Authenticate
      */
     public function handle($request, Closure $next, $guard = null)
     {
-        // the session of a user that was locked (deactivated) is ended: the user is sent to the login as a
-        // guest, and the login refuses locked users
+        // a session opened before the user was locked (deactivated) is ended: the user is sent to the
+        // login as a guest, and the login refuses locked users
         $current_user = Auth::guard($guard)->user();
-        if (!is_null($current_user) && !$current_user->isActive()) {
+        if (!is_null($current_user) && $this->auth_service->isSessionOfLockedUser($current_user)) {
             Log::warning
             (
                 sprintf
                 (
-                    "Authenticate::handle current user %s is not active, ending the session",
+                    "Authenticate::handle current user %s is not active, or was locked after this session was opened, ending the session",
                     $current_user->getId()
                 )
             );
-            $this->auth_service->logout();
+            // this device only: logout() would rotate the remember me token and sign the user out of the
+            // devices that signed in after an unlock
+            $this->auth_service->logoutCurrentDevice();
         }
 
        if (Auth::guard($guard)->guest()) {

@@ -57,6 +57,15 @@ interface IUserRepository extends IBaseRepository
     public function getByIdExclusiveLock($id);
 
     /**
+     * Reads what a lock of the account writes, with SELECT ... FOR UPDATE and without touching the managed
+     * entity: the caller can compare the stored values with the ones it read before.
+     * Needs an active transaction.
+     * @param int $id
+     * @return array|null [active, sessions_invalid_before] as stored, null when the row is gone
+     */
+    public function getLockStateForUpdate(int $id): ?array;
+
+    /**
      * Nothing makes (external_provider, external_id) unique: social login
      * finds accounts by email, so one external identity can end up on more
      * than one account.

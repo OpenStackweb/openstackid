@@ -36,6 +36,7 @@ use LaravelDoctrine\ORM\Facades\EntityManager;
 use Models\OAuth2\ServerPrivateKey;
 use OAuth2\OAuth2Protocol;
 use OAuth2\Services\IPrincipalService;
+use OpenId\Services\IUserService;
 use PHPUnit\Framework\Attributes\DataProvider;
 use utils\factories\BasicJWTFactory;
 use utils\json_types\JsonValue;
@@ -1140,5 +1141,40 @@ final class OIDCColdSessionReloadTest extends OpenStackIDBaseTestCase
         $this->assertStringContainsString('/auth/login', $url,
             sprintf('a hint of an authentication before the sign-out must not log the user back in, got %s', $url));
         $this->assertFalse(Auth::check());
+    }
+
+    public static function accountsWithoutTheLogoutCutoff(): array
+    {
+        return ['locked' => [true], 'not locked' => [false]];
+    }
+
+    /**
+     * The logout cutoff a lock writes is kept in the cache and can be lost: the instant of the lock stored in the
+     * user still rejects an id_token_hint minted before it, once the account is unlocked. An account that was not
+     * locked is the control: its hint restores the session.
+     */
+    #[DataProvider('accountsWithoutTheLogoutCutoff')]
+    public function testHintOfBeforeALockIsRejectedAfterTheUnlockWithoutTheLogoutCutoff(bool $locked)
+    {
+        $id_token_hint = $this->mintIdTokenHint();
+
+        if ($locked) {
+            $user_service = app(IUserService::class);
+            $user_service->lockUser($this->user->getId());
+            $user_service->unlockUser($this->user->getId());
+            $this->assertNotNull($this->userLoggedOutAt(), 'precondition: the lock writes the cutoff');
+        }
+        app(ICacheService::class)->delete('user.logged_out_at.' . $this->user->getId());
+        $this->assertNull($this->userLoggedOutAt());
+
+        $url = $this->authorizeWithHintFromColdSession($id_token_hint);
+
+        if ($locked) {
+            $this->assertStringContainsString('/auth/login', $url);
+            $this->assertFalse(Auth::check());
+            return;
+        }
+        $this->assertStringStartsWith(self::RedirectUri, $url);
+        $this->assertTrue(Auth::check());
     }
 }

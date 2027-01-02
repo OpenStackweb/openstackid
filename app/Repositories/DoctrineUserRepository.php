@@ -88,6 +88,19 @@ final class DoctrineUserRepository
     }
 
     /**
+     * @inheritDoc
+     */
+    public function getLockStateForUpdate(int $id): ?array
+    {
+        $state = $this->getEntityManager()->getConnection()->fetchAssociative
+        (
+            'SELECT active, sessions_invalid_before FROM users WHERE id = ? FOR UPDATE',
+            [$id]
+        );
+        return $state === false ? null : $state;
+    }
+
+    /**
      * @param mixed $identifier
      * @param string $token
      * @return User|null

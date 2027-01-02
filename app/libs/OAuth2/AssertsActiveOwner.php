@@ -66,4 +66,23 @@ trait AssertsActiveOwner
             throw new $error_class($error_message);
         }
     }
+
+    /**
+     * A lock that revokes the tokens also ends the codes and refresh tokens issued before it, even after an
+     * unlock. A missing owner or issue date passes.
+     * @param User|null $owner
+     * @param string|null $issued UTC issue date of the credential
+     * @param string $credential names it in the error, which reaches the client and the logs: never its value
+     * @return void
+     * @throws InvalidGrantTypeException
+     */
+    private function assertNotRevokedByLock(?User $owner, $issued, string $credential): void
+    {
+        if (is_null($owner) || empty($issued)) return;
+
+        if ($owner->hasLockRevokedGrantsCreatedAt(new \DateTimeImmutable($issued, new \DateTimeZone('UTC')))) {
+            Log::warning(sprintf("assertNotRevokedByLock %s of user %s was issued before a lock that revoked the tokens", $credential, $owner->getId()));
+            throw new InvalidGrantTypeException(sprintf("%s was revoked by a lock of its owner.", ucfirst($credential)));
+        }
+    }
 }
