@@ -785,12 +785,7 @@ final class AuthService extends AbstractService implements IAuthService
      */
     private function markUserLoggedOut(int $user_id): void
     {
-        $this->cache_service->setSingleValue
-        (
-            self::userLogoutKey($user_id),
-            (string)time(),
-            self::REVOCATION_MARKER_TTL
-        );
+        UserSessionsInvalidation::markLoggedOut($this->cache_service, $user_id);
     }
 
     /**

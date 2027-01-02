@@ -81,6 +81,9 @@ final class AuthServiceLogoutTest extends PHPUnitTestCase
         $this->log_mock->shouldReceive('debug')->zeroOrMoreTimes();
         $this->log_mock->shouldReceive('debug_msg')->zeroOrMoreTimes();
 
+        // the TTL of the logout cutoff reads the session lifetime (UserSessionsInvalidation)
+        $this->config_mock->shouldReceive('get')->with('session.lifetime', 120)->andReturn(120)->byDefault();
+
         $this->service = new AuthService(
             $mock_user_repository,
             $mock_otp_repository,
