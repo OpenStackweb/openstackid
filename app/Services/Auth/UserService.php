@@ -32,9 +32,11 @@ use Auth\Repositories\IUserRepository;
 use Auth\User;
 use Auth\UserPasswordResetRequest;
 use Illuminate\Support\Facades\App;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Mail\Mailable;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\URL;
 use models\exceptions\EntityNotFoundException;
@@ -127,6 +129,12 @@ final class UserService extends AbstractService implements IUserService
     public function registerUser(array $payload, ?OAuth2OTP $otp = null):User
     {
         return $this->tx_service->transaction(function () use ($payload, $otp) {
+
+            // the factory and the user read the signed in user from the guard, which keeps the instance
+            // of the entity manager a retry discards
+            $current_user = Auth::user();
+            if ($current_user instanceof User)
+                Auth::setUser($this->loadUser($current_user));
 
             $email = trim($payload['email']);
 
@@ -250,12 +258,14 @@ final class UserService extends AbstractService implements IUserService
 
             $user->verifyEmail();
 
-            try {
-                if (Config::get("queue.enable_message_broker", false) == true)
-                    PublishUserUpdated::dispatch($user)->onConnection('message_broker');
-            } catch (\Exception $ex) {
-                Log::warning($ex);
-            }
+            $this->tx_service->afterCommit(function () use ($user) {
+                try {
+                    if (Config::get("queue.enable_message_broker", false) == true)
+                        PublishUserUpdated::dispatch($user)->onConnection('message_broker');
+                } catch (\Exception $ex) {
+                    Log::warning($ex);
+                }
+            });
 
             return $user;
         });
@@ -287,6 +297,8 @@ final class UserService extends AbstractService implements IUserService
 
         return $this->tx_service->transaction(function () use ($user) {
 
+            $user = $this->loadUser($user);
+
             //generate unique token
             do {
                 $token = $user->generateEmailVerificationToken();
@@ -307,6 +319,7 @@ final class UserService extends AbstractService implements IUserService
         if(Config::get("mail.send_welcome_email")) {
             $this->tx_service->transaction(function () use ($user) {
 
+                $user = $this->loadUser($user);
                 $reset_password_link = null;
 
                 if (!$user->hasPasswordSet()) {
@@ -314,7 +327,7 @@ final class UserService extends AbstractService implements IUserService
                     $reset_password_link = $request->getResetLink();
                 }
 
-                Mail::queue(new WelcomeNewUserEmail($user, $reset_password_link));
+                $this->queueMailAfterCommit(new WelcomeNewUserEmail($user, $reset_password_link));
             });
         }
     }
@@ -328,9 +341,10 @@ final class UserService extends AbstractService implements IUserService
     {
         return $this->tx_service->transaction(function () use ($user) {
 
+            $user = $this->loadUser($user);
             $verification_link = $this->generateVerificationLink($user);
 
-            Mail::queue(new UserEmailVerificationRequest($user, $verification_link));
+            $this->queueMailAfterCommit(new UserEmailVerificationRequest($user, $verification_link));
 
             return $user;
         });
@@ -386,7 +400,7 @@ final class UserService extends AbstractService implements IUserService
 
             $request = $this->generatePasswordResetRequest($user->getEmail());
 
-            Mail::queue(new UserPasswordResetRequestMail($user, $request->getResetLink()));
+            $this->queueMailAfterCommit(new UserPasswordResetRequestMail($user, $request->getResetLink()));
 
             return $request;
         });
@@ -417,7 +431,9 @@ final class UserService extends AbstractService implements IUserService
             $user = $request->getOwner();
             $user->setPassword($new_password);
             $request->redeem();
-            Event::dispatch(new UserPasswordResetSuccessful($user->getId()));
+            // its listener queues the notification mail and the grants revocation
+            $user_id = $user->getId();
+            $this->tx_service->afterCommit(fn() => Event::dispatch(new UserPasswordResetSuccessful($user_id)));
             return $user;
         });
     }
@@ -586,7 +602,7 @@ final class UserService extends AbstractService implements IUserService
                 $reset_password_link = $request->getResetLink();
             }
 
-            Mail::queue(new UserEmailVerificationSuccess($user, $reset_password_link));
+            $this->queueMailAfterCommit(new UserEmailVerificationSuccess($user, $reset_password_link));
 
             $this->sendWelcomeEmail($user);
 
@@ -610,14 +626,7 @@ final class UserService extends AbstractService implements IUserService
                 Log::debug(sprintf("UserService::initializeUser %s email not verified", $user_id));
 
                 $this->sendVerificationEmail($user);
-
-                try {
-                    if(Config::get("queue.enable_message_broker", false) == true)
-                        PublishUserCreated::dispatch($user)->onConnection('message_broker');
-                }
-                catch (\Exception $ex){
-                    Log::warning($ex);
-                }
+                $this->publishUserCreatedAfterCommit($user);
 
                 return $user;
             }
@@ -625,16 +634,45 @@ final class UserService extends AbstractService implements IUserService
             // email is already verified
 
             $this->sendWelcomeEmail($user);
-
-            try {
-                if(Config::get("queue.enable_message_broker", false) == true)
-                    PublishUserCreated::dispatch($user)->onConnection('message_broker');
-            }
-            catch (\Exception $ex){
-                Log::warning($ex);
-            }
+            $this->publishUserCreatedAfterCommit($user);
 
             return $user;
+        });
+    }
+
+    /**
+     * The entity the current EntityManager manages for a user received from the caller. A transaction
+     * that is retried runs on a new EntityManager, which does not know the caller's instance.
+     * @param User $user
+     * @return User
+     * @throws EntityNotFoundException
+     */
+    private function loadUser(User $user): User
+    {
+        return $this->user_repository->getByIdOrFail($user->getId());
+    }
+
+    /**
+     * Queued once the data the mail refers to is committed, and only once if the transaction is retried.
+     * @param Mailable $mail
+     */
+    private function queueMailAfterCommit(Mailable $mail): void
+    {
+        $this->tx_service->afterCommit(fn() => Mail::queue($mail));
+    }
+
+    /**
+     * @param User $user
+     */
+    private function publishUserCreatedAfterCommit(User $user): void
+    {
+        $this->tx_service->afterCommit(function () use ($user) {
+            try {
+                if (Config::get("queue.enable_message_broker", false) == true)
+                    PublishUserCreated::dispatch($user)->onConnection('message_broker');
+            } catch (\Exception $ex) {
+                Log::warning($ex);
+            }
         });
     }
 }

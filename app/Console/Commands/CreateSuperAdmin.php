@@ -15,7 +15,9 @@
 use Auth\Group;
 use Auth\User;
 use Illuminate\Console\Command;
-use LaravelDoctrine\ORM\Facades\EntityManager;
+use Illuminate\Support\Facades\App;
+use libs\utils\ITransactionService;
+use LaravelDoctrine\ORM\Facades\Registry;
 /**
  * Class CreateSuperAdmin
  * @package App\Console\Commands
@@ -57,28 +59,32 @@ class CreateSuperAdmin extends Command
         $email = trim($this->argument('email'));
         $password = trim($this->argument('password'));
 
-        $user = EntityManager::getRepository(User::class)->findOneBy(['email' => $email]);
+        $user = Registry::getManager('model')->getRepository(User::class)->findOneBy(['email' => $email]);
         if(is_null($user)) {
-            $user = new User();
-            $user->setEmail($email);
-            $user->verifyEmail();
-            $user->setPassword($password);
-            $user->setFirstName($email);
-            $user->setLastName($email);
-            $user->setIdentifier($email);
-            EntityManager::persist($user);
-            EntityManager::flush();
+            // in a transaction of the service: the welcome mail and the jobs of a new user are queued
+            // after its commit, which never comes for a flush made outside of it
+            $user = App::make(ITransactionService::class)->transaction(function () use ($email, $password) {
+                $user = new User();
+                $user->setEmail($email);
+                $user->verifyEmail();
+                $user->setPassword($password);
+                $user->setFirstName($email);
+                $user->setLastName($email);
+                $user->setIdentifier($email);
+                Registry::getManager('model')->persist($user);
+                return $user;
+            });
         }
 
-        $group = EntityManager::getRepository(Group::class)->findOneBy(['name' => 'super admins']);
+        $group = Registry::getManager('model')->getRepository(Group::class)->findOneBy(['name' => 'super admins']);
         if(is_null($group)){
             $group = new Group();
             $group->setName('super admins');
             $group->setSlug('super-admins');
             $group->setDefault(false);
             $group->setActive(true);
-            EntityManager::persist($group);
-            EntityManager::flush();
+            Registry::getManager('model')->persist($group);
+            Registry::getManager('model')->flush();
         }
 
         try {
@@ -87,7 +93,7 @@ class CreateSuperAdmin extends Command
         catch (\Exception $ex){
             // already in group
         }
-        EntityManager::persist($user);
-        EntityManager::flush();
+        Registry::getManager('model')->persist($user);
+        Registry::getManager('model')->flush();
     }
 }

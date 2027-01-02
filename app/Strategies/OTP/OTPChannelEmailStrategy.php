@@ -15,10 +15,12 @@
 use App\Mail\OAuth2PasswordlessOTPMail;
 use App\Services\Auth\IUserService;
 use Auth\User;
+use Doctrine\DBAL\Exception\RetryableException;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
 use Models\OAuth2\OAuth2OTP;
 use Auth\Repositories\IUserRepository;
+use libs\utils\ITransactionService;
 /**
  * Class OTPChannelEmailStrategy
  * @package App\Strategies\OTP
@@ -37,15 +39,22 @@ implements IOTPChannelStrategy
     private $user_service;
 
     /**
+     * @var ITransactionService
+     */
+    private $tx_service;
+
+    /**
      * @param IUserService $user_service
      * @param IUserRepository $user_repository
      */
     public function __construct
     (
         IUserService $user_service,
-        IUserRepository $user_repository
+        IUserRepository $user_repository,
+        ITransactionService $tx_service
     )
     {
+        $this->tx_service = $tx_service;
         $this->user_repository = $user_repository;
         $this->user_service = $user_service;
     }
@@ -88,20 +97,23 @@ implements IOTPChannelStrategy
                 $client_scope_descriptions = array_map(function($scope) { return $scope->getShortDescription(); }, $client->getClientScopes());
             }
 
-            Mail::queue
+            $mail = new OAuth2PasswordlessOTPMail
             (
-                new OAuth2PasswordlessOTPMail
-                (
-                    $otp->getUserName(),
-                    $value,
-                    $otp->getLifetime(),
-                    $reset_password_link,
-                    $client_app_name,
-                    $client_terms_of_services_uri,
-                    $client_policy_uri,
-                    $client_scope_descriptions
-                )
+                $otp->getUserName(),
+                $value,
+                $otp->getLifetime(),
+                $reset_password_link,
+                $client_app_name,
+                $client_terms_of_services_uri,
+                $client_policy_uri,
+                $client_scope_descriptions
             );
+            // send() runs inside a transaction that can be retried
+            $this->tx_service->afterCommit(fn() => Mail::queue($mail));
+        }
+        catch (RetryableException $ex){
+            // a deadlock or a lock timeout: the transaction that runs send() has to be retried
+            throw $ex;
         }
         catch (\Exception $ex){
             Log::error($ex);

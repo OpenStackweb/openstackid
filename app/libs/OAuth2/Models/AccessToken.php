@@ -145,6 +145,11 @@ class AccessToken extends Token {
         return $this;
     }
 
+    public function clearRefreshToken(): void
+    {
+        $this->refresh_token = null;
+    }
+
 
     public function toJSON(){
         return '{}';

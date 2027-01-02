@@ -521,6 +521,8 @@ final class TokenService extends AbstractService implements ITokenService
             $redirect_uri,
             $access_token
         ) {
+            // an attempt that was rolled back may have left its refresh token on it
+            $access_token->clearRefreshToken();
 
             $value = $access_token->getValue();
             $hashed_value = Hash::compute('sha256', $value);
@@ -1217,11 +1219,12 @@ final class TokenService extends AbstractService implements ITokenService
                     $this->storeAccessTokenDBOnCache($access_token_db);
             }
 
-            $this->cache_service->incCounter
+            // not idempotent: counted once, whatever the number of attempts
+            $this->tx_service->afterCommit(fn() => $this->cache_service->incCounter
             (
                 $client_id . TokenService::ClientRefreshTokensQty,
                 TokenService::ClientRefreshTokensQtyLifetime
-            );
+            ));
 
             return $refresh_token;
         });
@@ -2050,6 +2053,12 @@ final class TokenService extends AbstractService implements ITokenService
     {
 
         $otp = $this->tx_service->transaction(function () use ($request, $client) {
+
+            if (!is_null($client)) {
+                // loaded again inside the transaction, see createOTPFromPayload()
+                $client = $this->client_repository->getByIdOrFail($client->getId());
+            }
+
             $otp = OTPFactory::buildFromRequest($request, $this->identifier_generator, $client);
 
             if (is_null($client)) {
@@ -2067,7 +2076,7 @@ final class TokenService extends AbstractService implements ITokenService
                         $user->getId()
                     )
                 );
-                AddUserAction::dispatch($user->getId(), IPHelper::getUserIp(), "Requested OTP");
+                $this->recordOTPRequest($user);
                 if (!$user->isActive())
                     throw new ValidationException
                     (
@@ -2081,7 +2090,12 @@ final class TokenService extends AbstractService implements ITokenService
             return $otp;
         });
 
-        return $this->tx_service->transaction(function () use ($otp) {
+        $otp_id = $otp->getId();
+
+        return $this->tx_service->transaction(function () use ($otp_id) {
+            // loaded by id: after a retry the instance of the transaction above is detached and its
+            // client cannot be read, a failure the email channel only logs
+            $otp = $this->otp_repository->getByIdOrFail($otp_id);
             // create channel and value to send ( depending on connection and send params )
             OTPChannelStrategyFactory::build($otp->getConnection())->send
             (
@@ -2109,8 +2123,7 @@ final class TokenService extends AbstractService implements ITokenService
             if (!is_null($client)) {
                 // loaded again inside the transaction: after a retry the one the caller passed belongs
                 // to the entity manager that was discarded, and the code added to it would not be stored
-                $client = $this->client_repository->getById($client->getId());
-                if (is_null($client)) throw new EntityNotFoundException('Client not found.');
+                $client = $this->client_repository->getByIdOrFail($client->getId());
             }
 
             $otp = OTPFactory::buildFromPayload($payload, $this->identifier_generator, $client, $lifetime_override);
@@ -2127,7 +2140,7 @@ final class TokenService extends AbstractService implements ITokenService
                         $user->getId()
                     )
                 );
-                AddUserAction::dispatch($user->getId(), IPHelper::getUserIp(), "Requested OTP");
+                $this->recordOTPRequest($user);
                 if (!$user->isActive())
                     throw new ValidationException
                     (
@@ -2145,7 +2158,12 @@ final class TokenService extends AbstractService implements ITokenService
             return $otp;
         });
 
-        return $this->tx_service->transaction(function () use ($otp) {
+        $otp_id = $otp->getId();
+
+        return $this->tx_service->transaction(function () use ($otp_id) {
+            // loaded by id: after a retry the instance of the transaction above is detached and its
+            // client cannot be read, a failure the email channel only logs
+            $otp = $this->otp_repository->getByIdOrFail($otp_id);
             // create channel and value to send ( depending on connection and send params )
             OTPChannelStrategyFactory::build($otp->getConnection())->send
             (
@@ -2158,6 +2176,23 @@ final class TokenService extends AbstractService implements ITokenService
 
     }
 
+
+    /**
+     * For a locked user the request is rejected, which discards the after commit actions: the action
+     * is queued right away, the rejection is not retried.
+     * @param User $user
+     */
+    private function recordOTPRequest(User $user): void
+    {
+        $user_id = $user->getId();
+        $ip = IPHelper::getUserIp();
+        $dispatch = fn() => AddUserAction::dispatch($user_id, $ip, "Requested OTP");
+
+        if ($user->isActive())
+            $this->tx_service->afterCommit($dispatch);
+        else
+            $dispatch();
+    }
 
     /**
      * @param OAuth2OTP $otp
@@ -2194,6 +2229,9 @@ final class TokenService extends AbstractService implements ITokenService
             $client_id = !is_null($client) ? $client->getClientId() : null;
 
             return $this->issueInTransaction(function () use ($access_token, $client_id) {
+                // an attempt that was rolled back may have left its refresh token on it
+                $access_token->clearRefreshToken();
+
                 // loaded here: a retried attempt runs on a new entity manager, and a client loaded
                 // outside the transaction would be detached from it
                 $client = is_null($client_id) ? null : $this->client_repository->getClientById($client_id);
@@ -2234,16 +2272,15 @@ final class TokenService extends AbstractService implements ITokenService
 
                 $this->storesAccessTokenOnCache($access_token);
                 // stores brand new access token hash value on a set by client id...
-                {
-                    if (!is_null($client))
-                        $this->cache_service->addMemberSet($client->getClientId() . TokenService::ClientAccessTokenPrefixList, $hashed_value);
+                $client_id = $client->getClientId();
+                $this->cache_service->addMemberSet($client_id . TokenService::ClientAccessTokenPrefixList, $hashed_value);
 
-                    $this->cache_service->incCounter
-                    (
-                        $client->getClientId() . TokenService::ClientAccessTokensQty,
-                        TokenService::ClientAccessTokensQtyLifetime
-                    );
-                }
+                // not idempotent: counted once, whatever the number of attempts
+                $this->tx_service->afterCommit(fn() => $this->cache_service->incCounter
+                (
+                    $client_id . TokenService::ClientAccessTokensQty,
+                    TokenService::ClientAccessTokensQtyLifetime
+                ));
 
                 return $access_token;
             });

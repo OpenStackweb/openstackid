@@ -13,6 +13,8 @@ namespace Auth;
  * limitations under the License.
  **/
 
+use App\Audit\AuditContext;
+use models\exceptions\EntityNotFoundException;
 use App\libs\OAuth2\Exceptions\ReloadSessionException;
 use App\libs\OAuth2\Repositories\IOAuth2OTPRepository;
 use App\Services\AbstractService;
@@ -205,6 +207,7 @@ final class AuthService extends AbstractService implements IAuthService
         // TX-A: it must not throw, that would roll the count back.
         $otp = $this->tx_service->transaction(function () use ($otp_value, $otp_conn, $user_name, $client, &$counted) {
 
+            $counted = false;
             $otp = $this->otp_repository->getNotRedeemedByValueUserNameConnectionAndPurpose(
                 $otp_value,
                 $user_name,
@@ -397,14 +400,48 @@ final class AuthService extends AbstractService implements IAuthService
         );
 
         // TX-C: resolve or create user, finalize, login
-        return $this->tx_service->transaction(function () use ($otp, $client, $remember) {
-            $user = $this->resolveOTPUser($otp);
-            $this->finalizeRedemption($otp, $user, $client);
-            Auth::login($user, $remember);
-            $this->registerPrincipal($user);
-            Log::debug(sprintf("AuthService::loginWithOTP user %s logged in.", $user->getId()));
-            return $otp;
-        });
+        $otp_id = $otp->getId();
+
+        try {
+            [$otp, $user_id] = $this->tx_service->transaction(function () use ($otp_id, $client) {
+                // a former attempt may have left a user that was rolled back
+                AuditContext::setActor(null);
+                $otp = $this->loadOTP($otp_id);
+                $user = $this->resolveOTPUser($otp);
+                $this->finalizeRedemption($otp, $user, $client);
+                // the redemption is flushed before the sign-in below: the audit cannot read
+                // its author from the session
+                AuditContext::setActor($user);
+                return [$otp, $user->getId()];
+            });
+        } finally {
+            AuditContext::setActor(null);
+        }
+
+        // the session is not part of the transaction: the user is signed in once the code is
+        // redeemed, with the instance the current EntityManager manages
+        $user = $this->user_repository->getByIdOrFail($user_id);
+        Auth::login($user, $remember);
+        $this->registerPrincipal($user);
+        Log::debug(sprintf("AuthService::loginWithOTP user %s logged in.", $user->getId()));
+
+        return $otp;
+    }
+
+    /**
+     * Loads again a code validated by a former transaction: one that is retried runs on a new
+     * EntityManager, which does not know the instance read before it.
+     * @param int $otp_id
+     * @return OAuth2OTP
+     * @throws AuthenticationException
+     */
+    private function loadOTP(int $otp_id): OAuth2OTP
+    {
+        try {
+            return $this->otp_repository->getByIdOrFail($otp_id);
+        } catch (EntityNotFoundException $ex) {
+            throw new AuthenticationException("Non existent single-use code.");
+        }
     }
 
     /**
@@ -482,9 +519,12 @@ final class AuthService extends AbstractService implements IAuthService
             $client
         );
 
-        // TX-C: resolve OTP's user, enforce session-user binding, then finalize.
-        return $this->tx_service->transaction(function () use ($otp, $sessionUser, $client) {
+        $otp_id = $otp->getId();
 
+        // TX-C: resolve OTP's user, enforce session-user binding, then finalize.
+        return $this->tx_service->transaction(function () use ($otp_id, $sessionUser, $client) {
+
+            $otp = $this->loadOTP($otp_id);
             $user = $this->getUserByUsername($otp->getUserName());
 
             if (is_null($user) || !$user->canLogin()) {
