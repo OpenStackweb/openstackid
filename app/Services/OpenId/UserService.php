@@ -614,8 +614,16 @@ final class UserService extends AbstractService implements IUserService
         // deactivating the user (the "Active" checkbox of the edit user page) is an administrative lock:
         // revoke the tokens it holds, queued once the update is committed (the worker retries a failed revocation).
         // First of the after commit effects: one that fails must not skip it, the deactivation is already stored.
+        // Its own failure reaches the caller at the end: the other effects are for changes already stored, which
+        // a retry of the same payload would not see as changes.
+        $lock_failure = null;
         if ($deactivated) {
-            $this->moveLogoutCutoffAndRevokeGrants($user);
+            try {
+                $this->moveLogoutCutoffAndRevokeGrants($user);
+            } catch (\Throwable $ex) {
+                Log::error($ex);
+                $lock_failure = $ex;
+            }
         }
 
         // the verification token and the email are generated once the new email is stored
@@ -672,6 +680,9 @@ final class UserService extends AbstractService implements IUserService
 
             $this->addUserCRUDAction($user, $payload, "UPDATE");
         }
+
+        if (!is_null($lock_failure))
+            throw $lock_failure;
 
         return $user;
     }

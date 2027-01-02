@@ -14,6 +14,7 @@
 
 use App\Jobs\AddUserAction;
 use App\Jobs\EmitAuditLogJob;
+use App\Events\UserEmailUpdated;
 use App\Jobs\RevokeUserGrantsOnAdminRequest;
 use App\Jobs\RevokeUserGrantsOnUserLocked;
 use Auth\Repositories\IUserRepository;
@@ -25,6 +26,7 @@ use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Cookie;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Redis;
@@ -770,6 +772,25 @@ final class LockUserRevokeTokenTest extends OpenStackIDBaseTestCase
 
         $this->assertEquals(0, DB::table('users')->where('id', $this->user->getId())->value('active'));
         Queue::assertPushed(RevokeUserGrantsOnUserLocked::class);
+    }
+
+    /**
+     * A retry of the same save sees no change of email, so what follows it cannot be left for a retry.
+     */
+    public function testAFailedLogoutCutoffDoesNotSkipTheOtherEffectsOfTheUpdate(): void
+    {
+        $this->breakTheLogoutCutoff();
+        $this->freshRequestContext();
+        Event::fake([UserEmailUpdated::class]);
+
+        try {
+            app(IUserService::class)->update($this->user->getId(), ['active' => 0, 'email' => 'new.email@test.com']);
+            $this->fail('the failure of the cache must reach the caller');
+        } catch (\RuntimeException $ex) {
+            $this->assertEquals('the cache is down', $ex->getMessage());
+        }
+
+        Event::assertDispatched(UserEmailUpdated::class);
     }
 
     /**
