@@ -17,11 +17,13 @@ use App\libs\OAuth2\IGroupScopes;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\URL;
 use LaravelDoctrine\ORM\Facades\EntityManager;
 use OAuth2\Models\ClientAssertionAuthenticationContext;
 use OAuth2\OAuth2Protocol;
 use OAuth2\Repositories\IClientRepository;
+use OAuth2\Services\ITokenService;
 
 /**
  * Class OAuth2ServiceClientApiTest
@@ -370,6 +372,31 @@ final class OAuth2ServiceClientApiTest extends OpenStackIDBaseTestCase
         $this->requestTokenAs($client_id, 'sign-42');
         $this->assertResponseStatus(400);
         $this->assertSame(404, $this->revokeClient($client_id)->getStatusCode());
+    }
+
+    /**
+     * as in a new Artisan process: nothing has built the token service yet, and its constructor is what
+     * registers the oauth2.client.delete listener that revokes a deleted client's tokens
+     */
+    private function startAsANewProcess(): void
+    {
+        $this->app->forgetInstance(ITokenService::class);
+        Event::forget('oauth2.client.delete');
+    }
+
+    public function testTheDeleteCommandRevokesTheClientsTokensInANewProcess(): void
+    {
+        $client_id = $this->createClient($this->signPayload())['client_id'];
+        $this->assertResponseStatus(201);
+        $token = $this->requestTokenAs($client_id, 'sign-42');
+        $this->assertSame(200, $this->getGroupsWith($token->access_token));
+        $this->startAsANewProcess();
+
+        $code = Artisan::call('idp:delete-client', ['client_id' => $client_id, '--reason' => 'sign 42 stolen']);
+
+        $this->assertSame(0, $code);
+        // the token the IdP keeps in its cache is revoked too, not only the client
+        $this->assertNotEquals(200, $this->getGroupsWith($token->access_token));
     }
 
     public function testTheDeleteCommandWithoutAReasonDeletesNothing(): void

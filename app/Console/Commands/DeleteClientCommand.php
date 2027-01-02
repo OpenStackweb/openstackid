@@ -16,6 +16,7 @@ use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Log;
 use OAuth2\Repositories\IClientRepository;
 use OAuth2\Services\IClientService;
+use OAuth2\Services\ITokenService;
 
 /**
  * Class DeleteClientCommand
@@ -37,7 +38,13 @@ final class DeleteClientCommand extends Command
      */
     protected $description = 'Delete an OAuth2 client, whoever owns it, and revoke its access and refresh tokens';
 
-    public function handle(IClientRepository $client_repository, IClientService $client_service): int
+    /**
+     * $token_service is taken for what building it does: its constructor registers the
+     * oauth2.client.delete listener that revokes a deleted client's tokens. Nothing else builds it in an
+     * Artisan process, so without it the client would go and its tokens would stay valid. The console's
+     * ClientApiController takes it for the same reason.
+     */
+    public function handle(IClientRepository $client_repository, IClientService $client_service, ITokenService $token_service): int
     {
         $reason = trim((string)$this->option('reason'));
         if ($reason === '') {
@@ -53,7 +60,8 @@ final class DeleteClientCommand extends Command
         }
         $app_name = $client->getApplicationName();
 
-        // the service dispatches oauth2.client.delete, which revokes the client's tokens, and evicts its cache entry
+        // the service dispatches oauth2.client.delete, which the token service's listener answers by revoking
+        // the client's tokens, and evicts the client's cache entry
         $client_service->delete(intval($client->getId()));
 
         $operator = ConsoleOperator::current();
