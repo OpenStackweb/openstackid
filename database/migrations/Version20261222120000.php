@@ -19,7 +19,8 @@ use LaravelDoctrine\Migrations\Schema\Table;
 /**
  * Class Version20261222120000
  * The instants of the last lock of a user, written in the transaction of the lock under the lock of its
- * row (unix time in microseconds, null if it was never locked):
+ * row (unix time in microseconds, null if it was never locked; Version20261222120001 fills the first one for
+ * the accounts already locked):
  *  - sessions_invalid_before: every lock. The web sessions that signed in before it are over for good, and so
  *    is a remember me cookie (the token is voided too).
  *  - tokens_revoked_before: the locks that revoke the tokens (the administrative lock and unchecking Active,
@@ -42,29 +43,6 @@ final class Version20261222120000 extends AbstractMigration
                 }
             }
         }
-    }
-
-    /**
-     * Backfill of the accounts locked before these columns existed: deActivate() only writes on an active
-     * user, so they would keep their remember me token and sessions without epoch, both valid again after an
-     * unlock. tokens_revoked_before stays null: the rows do not say whether the lock was the automatic one.
-     *
-     * It runs in postUp() because the columns do not exist yet while up() executes. The previous code keeps
-     * locking accounts until the new one is live: run the same UPDATE again then (it only touches the
-     * accounts it has not covered).
-     */
-    public function postUp(Schema $schema): void
-    {
-        if (!$schema->hasTable("users")) {
-            return;
-        }
-
-        $this->connection->executeStatement(
-            "UPDATE users
-             SET remember_token = NULL,
-                 sessions_invalid_before = CAST(UNIX_TIMESTAMP(NOW(6)) * 1000000 AS UNSIGNED)
-             WHERE active = 0 AND sessions_invalid_before IS NULL"
-        );
     }
 
     public function down(Schema $schema): void

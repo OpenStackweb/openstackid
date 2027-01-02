@@ -18,7 +18,7 @@ use App\Jobs\RevokeUserGrantsOnAdminRequest;
 use App\Jobs\RevokeUserGrantsOnUserLocked;
 use Auth\Repositories\IUserRepository;
 use Auth\User;
-use Database\Migrations\Version20261222120000;
+use Database\Migrations\Version20261222120001;
 use Illuminate\Cookie\CookieValuePrefix;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Cache;
@@ -994,6 +994,17 @@ final class LockUserRevokeTokenTest extends OpenStackIDBaseTestCase
         }
     }
 
+    private function runBackfill(): void
+    {
+        $connection = EntityManager::getConnection();
+        $migration = new Version20261222120001($connection, new NullLogger());
+        $migration->up($connection->createSchemaManager()->introspectSchema());
+        foreach ($migration->getSql() as $query) {
+            $connection->executeStatement($query->getStatement());
+        }
+        EntityManager::refresh($this->user);
+    }
+
     /**
      * Leaves the user as a lock of before the lock columns did: inactive, with its remember me token and no
      * instant of the lock. Then runs the backfill of the migration that adds the columns.
@@ -1002,11 +1013,7 @@ final class LockUserRevokeTokenTest extends OpenStackIDBaseTestCase
     {
         DB::table('users')->where('id', $this->user->getId())->update(['active' => 0]);
 
-        $connection = EntityManager::getConnection();
-        $migration = new Version20261222120000($connection, new NullLogger());
-        $migration->postUp($connection->createSchemaManager()->introspectSchema());
-
-        EntityManager::refresh($this->user);
+        $this->runBackfill();
     }
 
     public function testRememberMeCookieOfAnAccountLockedBeforeTheMigrationDoesNotSignInAfterTheUnlock(): void
@@ -1042,10 +1049,7 @@ final class LockUserRevokeTokenTest extends OpenStackIDBaseTestCase
     {
         [$name, $value] = $this->rememberMeCookieAndDropTheSession();
 
-        $connection = EntityManager::getConnection();
-        (new Version20261222120000($connection, new NullLogger()))
-            ->postUp($connection->createSchemaManager()->introspectSchema());
-        EntityManager::refresh($this->user);
+        $this->runBackfill();
 
         $this->assertNull($this->user->getSessionsInvalidBefore());
         $this->getProfileWithOnlyTheCookie($name, $value);
