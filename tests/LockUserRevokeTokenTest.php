@@ -451,6 +451,30 @@ final class LockUserRevokeTokenTest extends OpenStackIDBaseTestCase
     }
 
     /**
+     * created_at holds UTC but is read in the timezone of the application: west of UTC the tokens of before
+     * the lock must not pass for newer than its cutoff.
+     */
+    public function testRevocationOfALockReachesTheTokensWithAnApplicationTimezoneWestOfUtc(): void
+    {
+        $this->issueTokens();
+
+        app(IUserService::class)->lockUserAndRevokeTokens($this->user->getId());
+
+        $timezone = date_default_timezone_get();
+        date_default_timezone_set('America/Chicago');
+        try {
+            $this->runRevokeJob();
+        } finally {
+            date_default_timezone_set($timezone);
+        }
+
+        // the rows, not the introspection: it rejects the tokens of a locked owner whether they were revoked or not
+        $user_id = $this->user->getId();
+        $this->assertEquals(0, DB::table('oauth2_access_token')->where('user_id', $user_id)->count(), 'access tokens');
+        $this->assertEquals(0, DB::table('oauth2_refresh_token')->where('user_id', $user_id)->where('void', 0)->count(), 'refresh tokens');
+    }
+
+    /**
      * If the queue does not take the job (the broker is down) after the lock committed, the revocation runs
      * in the request instead of being lost: the account is not left inactive with its tokens in place.
      */

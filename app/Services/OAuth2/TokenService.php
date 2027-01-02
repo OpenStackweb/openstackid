@@ -1546,7 +1546,10 @@ final class TokenService extends AbstractService implements ITokenService
     {
         if (is_null($issued_before)) return false;
         $created_at = $token->getCreatedAt();
-        return !is_null($created_at) && $created_at > $issued_before;
+        if (is_null($created_at)) return false;
+        // the column holds UTC, Doctrine reads it in the timezone of the application
+        $created_at_utc = new \DateTimeImmutable($created_at->format('Y-m-d H:i:s.u'), new \DateTimeZone('UTC'));
+        return $created_at_utc > $issued_before;
     }
 
     /**
